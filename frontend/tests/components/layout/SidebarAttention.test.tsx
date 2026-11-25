@@ -14,6 +14,9 @@ jest.mock('@/utils/agents/pendingRequests', () => ({
 jest.mock('next/navigation', () => ({ usePathname: () => '/acme/apps' }))
 jest.mock('@apollo/client', () => ({ useQuery: () => ({ data: undefined }) }))
 jest.mock('@/graphql/queries/getApps.gql', () => ({ GetApps: 'GetApps' }))
+jest.mock('@/graphql/queries/billing/getOrganisationBillingIssue.gql', () => ({
+  GetOrganisationBillingIssue: 'GetOrganisationBillingIssue',
+}))
 jest.mock('@/utils/app', () => ({ sortApps: (apps: unknown[]) => apps }))
 jest.mock('@/apollo/client', () => ({ handleSignout: jest.fn() }))
 jest.mock('@/contexts/userContext', () => ({ useSession: () => ({ data: null }) }))

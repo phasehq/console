@@ -4,6 +4,10 @@ import { useQuery } from '@apollo/client'
 import { CreateGCPSecretManagerSync } from '@/components/syncing/GCP/CreateGCPSecretManagerSync'
 import GetSavedCredential from '@/graphql/queries/syncing/getSavedCredential.gql'
 
+jest.mock('@/graphql/queries/syncing/getSyncPathStats.gql', () => ({
+  __esModule: true,
+  default: Symbol('GetSyncPathStats'),
+}))
 jest.mock('@/graphql/queries/syncing/gcp/getGcpSecrets.gql', () => ({
   __esModule: true,
   default: Symbol('GetGcpSecrets'),
