@@ -1,5 +1,6 @@
 'use client'
 
+import { Alert } from '@/components/common/Alert'
 import { Checkbox } from '@/components/common/Checkbox'
 import { MAX_APP_ENVIRONMENTS, type EnvironmentRef } from '@/utils/agents/appAccess'
 
@@ -57,9 +58,24 @@ export function EnvironmentChecklist({
           )
         })}
       </div>
+      {productionTicked(environments, selected) && (
+        <Alert variant="warning" icon size="sm">
+          <span className="text-xs">
+            Production is ticked. The Agent will be able to read Production&apos;s secrets, and to
+            change them if it is given write access. Make sure that is what you want.
+          </span>
+        </Alert>
+      )}
     </div>
   )
 }
+
+/** Whether any ticked environment is a production one. */
+export const productionTicked = (environments: EnvironmentRef[], selected: string[]): boolean =>
+  environments.some(
+    (environment) =>
+      selected.includes(environment.id) && (environment.envType ?? '').toLowerCase() === 'prod'
+  )
 
 /** Why the chosen environments cannot be saved, or ''. */
 export const environmentsProblem = (ids: string[]): string =>
