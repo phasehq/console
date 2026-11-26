@@ -28,6 +28,12 @@ export type MeshConnectionReference = {
   serviceType: string
   state?: string | null
   authentication?: MeshAuthenticationInput | null
+  // An app Connection's app and environments, as the Connections list sends
+  // them; a grant alone carries none of these.
+  app?: { id: string; name: string } | null
+  environments?: { id: string; name: string }[] | null
+  appRestricted?: boolean | null
+  hiddenEnvironmentCount?: number | null
 }
 
 export type MeshGrantInput = {

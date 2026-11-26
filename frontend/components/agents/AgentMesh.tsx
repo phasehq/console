@@ -23,6 +23,7 @@ import {
   FaCog,
   FaExclamationTriangle,
   FaKey,
+  FaLayerGroup,
   FaLock,
   FaRobot,
   FaSearch,
@@ -32,6 +33,8 @@ import { FaArrowRotateLeft } from 'react-icons/fa6'
 import { Popover } from '@headlessui/react'
 import { agentsPath, requestsPath } from '@/utils/agents/routes'
 import { isCustomConnection } from '@/utils/agents/httpDefinition'
+import { isAppConnection } from '@/utils/agents/appAccess'
+import { AppEnvironments, WithheldApp } from '@/components/agents/WithheldAsset'
 import {
   GENERIC_MARK,
   MONOCHROME_MARK,
@@ -463,6 +466,8 @@ function ConnectionCard({
   const connectionKey = meshNodeKey.connection(connection.id)
   const dimmed = !!focus && !focus.has(connectionKey)
   const service = agentServiceMeta(connection.serviceType)
+  // An app Connection serves an app's secrets; it has no integration credential.
+  const appSecrets = isAppConnection(connection.serviceType)
 
   return (
     <MeshCard
@@ -493,23 +498,29 @@ function ConnectionCard({
           Connection it is about. */}
       <div className="space-y-1.5 border-t border-neutral-500/10 px-3 py-2.5">
         <div className="text-2xs font-medium uppercase tracking-wider text-neutral-500">
-          Integration credentials
+          {appSecrets ? 'App secrets' : 'Integration credentials'}
         </div>
         <div className="flex items-center justify-between gap-2">
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-zinc-700 dark:text-zinc-300">
-            <FaKey aria-hidden="true" className="shrink-0 text-neutral-500" />
+            {appSecrets ? (
+              <FaLayerGroup aria-hidden="true" className="shrink-0 text-neutral-500" />
+            ) : (
+              <FaKey aria-hidden="true" className="shrink-0 text-neutral-500" />
+            )}
             <span className="truncate">
-              {connection.authentication?.name ||
-                (isCustomConnection(connection.serviceType)
-                  ? 'Sealed secret'
-                  : 'Credentials needed')}
+              {appSecrets
+                ? appSecretsTarget(connection)
+                : connection.authentication?.name ||
+                  (isCustomConnection(connection.serviceType)
+                    ? 'Sealed secret'
+                    : 'Credentials needed')}
             </span>
           </span>
           <AgentBadge tone={connection.state?.toLowerCase() === 'active' ? 'green' : 'amber'}>
             {humanizeAgentValue(connection.state || 'pending_credentials')}
           </AgentBadge>
         </div>
-        {connection.authentication?.provider?.name && (
+        {!appSecrets && connection.authentication?.provider?.name && (
           <p className="text-2xs text-neutral-500">{connection.authentication.provider.name}</p>
         )}
       </div>
@@ -520,6 +531,24 @@ function ConnectionCard({
       </div>
     </MeshCard>
   )
+}
+
+/** What an app Connection reaches: the app and its environments, as far as the viewer may see them. */
+function appSecretsTarget(connection: MeshConnectionNode): ReactNode {
+  if (connection.appRestricted) return <WithheldApp />
+  if (connection.app) {
+    return (
+      <>
+        {connection.app.name} ·{' '}
+        <AppEnvironments
+          environments={connection.environments ?? []}
+          hiddenEnvironmentCount={connection.hiddenEnvironmentCount}
+        />
+      </>
+    )
+  }
+  // A grant names the Connection without its app; the Connections list says the app is gone.
+  return connection.fromGrantOnly ? 'App secrets' : 'App deleted'
 }
 
 /** On a filled chip a black mark would vanish, so marks without a brand colour take the text colour. */

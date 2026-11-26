@@ -139,6 +139,55 @@ describe('AgentMesh', () => {
     expect(container.querySelector('a[href="/phase/requests?request=request-1"]')).not.toBeNull()
   })
 
+  test('an app Connection card names the app and environments, not a credential', async () => {
+    const appConnection = {
+      id: 'connection-app',
+      name: 'example-app secrets (Development)',
+      serviceType: 'phase_app',
+      state: 'active',
+      authentication: null,
+      app: { id: 'app-1', name: 'example-app' },
+      environments: [{ id: 'env-1', name: 'Development' }],
+      appRestricted: false,
+      hiddenEnvironmentCount: 1,
+    }
+    await renderMesh(
+      {},
+      buildMeshModel({
+        agents: [
+          {
+            id: 'agent-1',
+            name: 'Deploy bot',
+            harnessType: 'CLAUDE_CODE',
+            status: 'ACTIVE',
+            lastSeenAt: null,
+            activeSessionCount: 0,
+            canMintToken: true,
+          },
+        ],
+        workflows: [
+          {
+            id: 'workflow-1',
+            name: 'Deploy',
+            agentId: 'agent-1',
+            grants: [{ id: 'grant-1', connection: appConnection }],
+          },
+        ],
+        connections: [appConnection],
+        requests: [],
+      })
+    )
+
+    const card = container.querySelector('[data-mesh-node="connection:connection-app"]')!
+    expect(card.textContent).toContain('App secrets')
+    expect(card.textContent).toContain('example-app · Development')
+    expect(card.textContent).toContain("+1 more you can't access")
+    expect(card.textContent).toContain('Active')
+    expect(card.textContent).toContain('1 workflow')
+    expect(card.textContent).not.toContain('Integration credentials')
+    expect(card.textContent).not.toContain('Credentials needed')
+  })
+
   test('fills canvas cards with the page background so no connector shows through them', async () => {
     await renderMesh()
 
