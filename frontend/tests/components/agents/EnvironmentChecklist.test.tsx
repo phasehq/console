@@ -48,20 +48,21 @@ describe('EnvironmentChecklist', () => {
 
   test('warns, without blocking, when Production is ticked', async () => {
     const onChange = await render(['dev'])
-    expect(container.textContent).not.toContain('Production is ticked')
+    expect(container.textContent).not.toContain('production environment')
 
     await act(async () => box('Production').click())
     // The parent decides; the warning follows the selection it is given.
     expect(onChange).toHaveBeenCalledWith(['dev', 'prod'])
     await render(['dev', 'prod'], onChange)
-    expect(container.textContent).toContain('Production is ticked')
-    expect(container.textContent).toContain('read Production')
+    expect(container.textContent).toContain(
+      'The Agent has requested access to your production environment. Please review this request carefully.'
+    )
     // Nothing is disabled: the person can still go ahead.
     expect(box('Production').getAttribute('aria-disabled')).not.toBe('true')
     expect(box('Production').disabled).toBe(false)
 
     await render(['dev'], onChange)
-    expect(container.textContent).not.toContain('Production is ticked')
+    expect(container.textContent).not.toContain('production environment')
   })
 
   test('the type is read whatever its case, and a missing type never warns', () => {

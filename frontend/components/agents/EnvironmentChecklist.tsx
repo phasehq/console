@@ -61,8 +61,8 @@ export function EnvironmentChecklist({
       {productionTicked(environments, selected) && (
         <Alert variant="warning" icon size="sm">
           <span className="text-xs">
-            Production is ticked. The Agent will be able to read Production&apos;s secrets, and to
-            change them if it is given write access. Make sure that is what you want.
+            The Agent has requested access to your production environment. Please review this
+            request carefully.
           </span>
         </Alert>
       )}
