@@ -706,6 +706,7 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
             "context_cache": {},
         }
         if request.auth.get("auth_type") == "Agent":
+            context["agent"] = True
             # Values as stored, references left unresolved.
             context["raw"] = raw
             # A write must not read back what the Workflow may not read.

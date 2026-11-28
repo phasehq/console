@@ -4,6 +4,7 @@ from api.utils.secrets import (
     SecretReferenceException,
     decrypt_secret_value,
     get_environment_keys,
+    split_references,
 )
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
@@ -281,7 +282,32 @@ class SecretSerializer(serializers.ModelSerializer):
         return None
 
     def get_type(self, obj):
+        # To an Agent, a config value that is made from references is as
+        # sensitive as what it points at. Config values are shown and handed
+        # out in the clear, and are not kept from a model, so a config key
+        # holding ``${DB_PASSWORD}`` would carry the password past both. The
+        # value is still resolved; its type says to treat it as a secret.
+        # Read as stored (``raw``), the reference text is all there is, and the
+        # key keeps its own type.
+        if (
+            obj.type == "config"
+            and self.context.get("agent")
+            and not self.context.get("raw")
+            and not self.context.get("hide_values")
+            and self._holds_references(obj)
+        ):
+            return "secret"
         return obj.type
+
+    def _holds_references(self, obj):
+        crypto_context = self.context.get("crypto_context")
+        if crypto_context:
+            _, env_pubkey, env_privkey = crypto_context
+        else:
+            env_pubkey, env_privkey = get_environment_keys(obj.environment.id)
+        stored = decrypt_asymmetric(obj.value, env_privkey, env_pubkey)
+        cross_app, cross_env, has_local = split_references(stored)
+        return bool(cross_app or cross_env or has_local)
 
     def get_lifecycle(self, obj):
         return "rotating" if obj.rotating_secret_id is not None else "static"

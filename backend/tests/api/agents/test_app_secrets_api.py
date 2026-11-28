@@ -518,6 +518,54 @@ def test_a_reference_to_an_environment_whose_reads_are_blocked_stays_unresolved(
     assert values["FROM_STAGING"] == "${Staging.SHARED}"
 
 
+def _types(response):
+    assert response.status_code == 200, response.content
+    return {item["key"]: item["type"] for item in response.json()}
+
+
+def _typed(secret, secret_type):
+    secret.type = secret_type
+    secret.save(update_fields=["type"])
+    return secret
+
+
+@pytest.mark.django_db
+def test_a_config_value_made_from_references_is_a_secret_to_an_agent(lab):
+    """Config values are shown and handed out in the clear, and are not kept
+    from a model. A config key holding ``${API_KEY}`` would carry the secret
+    past both: found live, where exporting that one key handed an Agent the
+    secret's value with nothing reading its model traffic. Its value still
+    resolves; its type tells the CLI to treat it as a secret."""
+
+    put_secret(lab.staging, "SHARED", "staging-value")
+    put_secret(lab.dev, "API_KEY", "the-secret-value")
+    _typed(put_secret(lab.dev, "LOG_LEVEL", "debug"), "config")
+    _typed(put_secret(lab.dev, "FROM_LOCAL", "${API_KEY}"), "config")
+    _typed(put_secret(lab.dev, "IN_A_URL", "https://user:${API_KEY}@db.internal/app"), "config")
+    _typed(put_secret(lab.dev, "FROM_STAGING", "${Staging.SHARED}"), "config")
+    _typed(put_secret(lab.dev, "LOOKS_LIKE_ONE", "costs $5 {really}"), "config")
+    grant_app(lab, app_connection(lab, [lab.dev, lab.staging]))
+    client = token_client(lab)
+
+    response = client.get(secrets_url(lab.app, "Development"))
+    values, types = _values(response), _types(response)
+
+    # Resolved as before, and marked.
+    assert values["FROM_LOCAL"] == "the-secret-value"
+    assert values["IN_A_URL"] == "https://user:the-secret-value@db.internal/app"
+    assert values["FROM_STAGING"] == "staging-value"
+    assert types["FROM_LOCAL"] == types["IN_A_URL"] == types["FROM_STAGING"] == "secret"
+    # A config value with no reference in it stays config, and so does a
+    # secret stay a secret.
+    assert types["LOG_LEVEL"] == types["LOOKS_LIKE_ONE"] == "config"
+    assert types["API_KEY"] == "secret"
+
+    # As stored, the reference text is all there is: the key keeps its type.
+    raw = client.get(secrets_url(lab.app, "Development", raw="true"))
+    assert _values(raw)["FROM_LOCAL"] == "${API_KEY}"
+    assert _types(raw)["FROM_LOCAL"] == "config"
+
+
 @pytest.mark.django_db
 def test_raw_returns_values_as_stored(lab):
     put_secret(lab.dev, "LOCAL", "local-value")
