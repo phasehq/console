@@ -340,6 +340,8 @@ export default function AgentRequestsPage(props: { params: Promise<{ team: strin
             const timing = requestTiming(request)
             const pending = isAgentRequestPending(requestStatus)
             const open = pending || openRequests.has(request.id)
+            const requestTitle: string =
+              hasAction && request.title ? request.title : agentRequestKindLabel(requestKind)
             const detailsId = `${agentRequestAnchorId(request.id)}-details`
             // Open requests come first; a rule sets the resolved ones apart.
             const firstResolved =
@@ -372,40 +374,62 @@ export default function AgentRequestsPage(props: { params: Promise<{ team: strin
                       open && 'border-b border-neutral-500/20'
                     )}
                   >
-                    <div className="flex min-w-0 items-start gap-3">
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
                       <AgentHarnessTile harnessType={request.agent.harnessType || 'other'} />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="font-semibold">
-                            {hasAction && request.title
-                              ? request.title
-                              : agentRequestKindLabel(requestKind)}
+                      {/* Closed, every card is two lines: the title and the trail each
+                          keep to one, cut short with the whole text on hover, so the
+                          list reads as rows of one height. Open, they wrap in full. */}
+                      <div className="min-w-0 flex-1">
+                        <div className={clsx('flex items-center gap-2', open && 'flex-wrap')}>
+                          <h2
+                            data-request-title
+                            className={clsx('min-w-0 font-semibold', !open && 'truncate')}
+                            title={open ? undefined : requestTitle}
+                          >
+                            {requestTitle}
                           </h2>
-                          <AgentBadge tone={requestStatusTone(requestStatus)}>
-                            {humanizeAgentValue(requestStatus)}
-                          </AgentBadge>
-                          {request.appRestricted && <WithheldApp className="text-xs" />}
+                          <span className="flex shrink-0 items-center gap-2">
+                            <AgentBadge tone={requestStatusTone(requestStatus)}>
+                              {humanizeAgentValue(requestStatus)}
+                            </AgentBadge>
+                            {request.appRestricted && <WithheldApp className="text-xs" />}
+                          </span>
                         </div>
-                        <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-neutral-500">
+                        <p
+                          data-request-trail
+                          className={clsx(
+                            'mt-1 flex items-center gap-1 text-xs text-neutral-500',
+                            open && 'flex-wrap'
+                          )}
+                        >
                           <Link
                             href={agentsPath(params.team, request.agent.id)}
-                            className="font-medium text-zinc-700 hover:text-emerald-500 dark:text-zinc-300"
+                            title={open ? undefined : request.agent.name}
+                            className={clsx(
+                              'font-medium text-zinc-700 hover:text-emerald-500 dark:text-zinc-300',
+                              !open && 'min-w-0 truncate'
+                            )}
                           >
                             {request.agent.name}
                           </Link>
-                          <FaChevronRight className="size-2" aria-hidden="true" />
+                          <FaChevronRight className="size-2 shrink-0" aria-hidden="true" />
                           <Link
                             href={`${agentsPath(params.team, request.agent.id)}?tab=workflows`}
-                            className="hover:text-emerald-500"
+                            title={open ? undefined : request.workflow.name}
+                            className={clsx('hover:text-emerald-500', !open && 'min-w-0 truncate')}
                           >
                             {request.workflow.name}
                           </Link>
                           {request.connection && (
                             <>
-                              <FaChevronRight className="size-2" aria-hidden="true" />
+                              <FaChevronRight className="size-2 shrink-0" aria-hidden="true" />
                               <Link
                                 href={agentsPath(params.team, 'connections')}
-                                className="hover:text-emerald-500"
+                                title={open ? undefined : request.connection.name}
+                                className={clsx(
+                                  'hover:text-emerald-500',
+                                  !open && 'min-w-0 truncate'
+                                )}
                               >
                                 {request.connection.name}
                               </Link>
@@ -416,7 +440,10 @@ export default function AgentRequestsPage(props: { params: Promise<{ team: strin
                     </div>
                     {!pending && (
                       // A resolved request needs only its outcome; the detail opens on demand.
-                      <div className="flex min-w-0 items-center gap-2 pl-12 text-xs text-neutral-500 sm:max-w-sm sm:shrink-0 sm:pl-0">
+                      <div
+                        data-request-outcome
+                        className="flex min-w-0 items-center gap-2 pl-12 text-xs text-neutral-500 sm:max-w-sm sm:shrink-0 sm:pl-0"
+                      >
                         <span className="shrink-0">
                           {humanizeAgentValue(requestStatus)}{' '}
                           <AgentTime value={timing.value} fallback={timing.fallback} />

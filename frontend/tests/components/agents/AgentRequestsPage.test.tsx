@@ -359,6 +359,59 @@ describe('Change request cards', () => {
     expect(row.textContent).toContain('Refresh')
   })
 
+  // A closed card is two lines, whatever its title: the title and the trail of
+  // names each keep to one line, with the whole text on hover, so resolved
+  // requests read as rows of one height. Before, a long title wrapped and
+  // pushed its status onto a line of its own. Open, nothing is cut.
+  describe('a closed card keeps to one height', () => {
+    const long = 'Allow update and delete secrets on example-app secrets (Development) '
+      .repeat(3)
+      .trim()
+    const actionRequest = (status: string) =>
+      request('request-2', status, {
+        kind: 'ACCESS_CHANGE',
+        title: long,
+        action: JSON.stringify({ type: 'agent_grant.allow', version: 1 }),
+        actionReview: { type: 'agent_grant.allow', title: long, requiresSecret: false },
+      })
+    const title = () => container.querySelector<HTMLElement>('[data-request-title]')!
+    const trail = () => container.querySelector<HTMLElement>('[data-request-trail]')!
+
+    test('closed: one line each, cut short, with the whole text on hover', async () => {
+      await renderPage([actionRequest('approved')])
+
+      expect(title().textContent).toBe(long)
+      expect(title().className).toContain('truncate')
+      expect(title().getAttribute('title')).toBe(long)
+      // The status stays beside the title and is never pushed below it.
+      const row = title().parentElement!
+      expect(row.className).not.toContain('flex-wrap')
+      expect(row.textContent).toContain('Approved')
+      expect(title().nextElementSibling!.className).toContain('shrink-0')
+      expect(trail().className).not.toContain('flex-wrap')
+      for (const link of Array.from(trail().querySelectorAll('a'))) {
+        expect(link.className).toContain('truncate')
+      }
+    })
+
+    test('open: the title and the trail wrap in full', async () => {
+      await renderPage([actionRequest('approved')])
+      await act(async () => button('Details')!.click())
+
+      expect(title().className).not.toContain('truncate')
+      expect(title().getAttribute('title')).toBeNull()
+      expect(title().parentElement!.className).toContain('flex-wrap')
+      expect(trail().className).toContain('flex-wrap')
+    })
+
+    test('a pending request is open, so nothing of it is cut', async () => {
+      await renderPage([actionRequest('pending')])
+
+      expect(title().className).not.toContain('truncate')
+      expect(trail().className).toContain('flex-wrap')
+    })
+  })
+
   describe('who resolved a request', () => {
     const resolver = (extra: Record<string, unknown> = {}) => ({
       id: 'member-9',
@@ -368,6 +421,8 @@ describe('Change request cards', () => {
       ...extra,
     })
     const header = () => container.querySelector('article > div')!
+    // Where the outcome, the member and the Details button sit.
+    const outcome = () => header().querySelector('[data-request-outcome]')!
 
     test('shows the avatar and name beside the outcome, and the email in the details', async () => {
       await renderPage([request('request-2', 'approved', { resolvedBy: resolver() })])
@@ -375,7 +430,7 @@ describe('Change request cards', () => {
       expect(header().textContent).toContain('Approved')
       expect(header().textContent).toContain('Ada Lovelace')
       expect(header().textContent).not.toContain('ada@example.com')
-      expect(header().querySelector('.truncate')!.textContent).toBe('Ada Lovelace')
+      expect(outcome().querySelector('.truncate')!.textContent).toBe('Ada Lovelace')
 
       await act(async () => button('Details')!.click())
       const details = container.querySelector('#agent-request-request-2-details')!
@@ -398,7 +453,7 @@ describe('Change request cards', () => {
         request('request-2', 'approved', { resolvedBy: resolver({ fullName: name }) }),
       ])
 
-      const label = Array.from(header().querySelectorAll('.truncate')).find(
+      const label = Array.from(outcome().querySelectorAll('.truncate')).find(
         (node) => node.textContent === name
       )!
       expect(label).toBeDefined()
@@ -409,7 +464,7 @@ describe('Change request cards', () => {
       await renderPage([request('request-2', 'approved', { resolvedBy: null })])
 
       expect(header().textContent).toContain('Approved')
-      expect(header().querySelector('.truncate')).toBeNull()
+      expect(outcome().querySelector('.truncate')).toBeNull()
       await act(async () => button('Details')!.click())
       expect(container.textContent).not.toContain('Approved by')
     })
