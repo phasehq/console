@@ -91,6 +91,9 @@ _DETAIL_NUMBERS = frozenset(
         "window_seconds",
     }
 )
+# Numbers that count something, so never below zero. ``repeats`` is how many
+# identical calls the CLI left out since its last row of the kind.
+_DETAIL_COUNTS = frozenset({"repeats"})
 _DETAIL_FLAGS = frozenset({"placeholders_capped"})
 
 _TOP_LEVEL_FIELDS = {"schema_version", "batch_id", "events"}
@@ -263,6 +266,10 @@ def _path(value):
     return value.split("?", 1)[0]
 
 
+def _whole_number(item):
+    return isinstance(item, int) and not isinstance(item, bool)
+
+
 def _known_detail(key, item):
     """Whether a detail member is one the CLI sends, holding its kind of value."""
 
@@ -271,7 +278,9 @@ def _known_detail(key, item):
     if key in _DETAIL_TEXT:
         return isinstance(item, str)
     if key in _DETAIL_NUMBERS:
-        return isinstance(item, int) and not isinstance(item, bool)
+        return _whole_number(item)
+    if key in _DETAIL_COUNTS:
+        return _whole_number(item) and item >= 0
     return key in _DETAIL_FLAGS and item is True
 
 

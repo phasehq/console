@@ -247,6 +247,8 @@ def test_cli_events_are_stored_once_and_listed_in_the_console(runtime):
         {},
         {"aws_sigv4_failure": "signature_mismatch"},
         {"scrubbed_values": 2, "placeholders_capped": True, "mode": "censor"},
+        {"repeats": 0},
+        {"repeats": 41, "class": "read"},
     ],
 )
 def test_detail_accepts_a_flat_object_of_short_values(detail):
@@ -279,6 +281,26 @@ def test_detail_keeps_only_the_members_the_cli_sends():
         "rule": "default",
         "scrubbed_values": 3,
     }
+
+
+@pytest.mark.parametrize("repeats", [-1, 2.5, "3", True, None])
+def test_a_count_of_repeats_that_is_not_a_whole_number_from_zero_is_left_out(repeats):
+    """As with any other number of the detail, the event is kept without it:
+    the proxy resends a refused batch for good."""
+
+    _, events = validate_event_batch(
+        _parsed_batch(_sts_event(detail={"repeats": repeats, "class": "read"}))
+    )
+
+    assert events[0]["detail"] == {"class": "read"}
+
+
+@pytest.mark.parametrize("repeats", [[3], {"count": 3}, float("inf")])
+def test_a_count_of_repeats_that_is_no_plain_value_is_refused(repeats):
+    with pytest.raises(AgentRuntimeError) as refused:
+        validate_event_batch(_parsed_batch(_sts_event(detail={"repeats": repeats})))
+
+    assert refused.value.details == {"event_index": 0, "field": "detail"}
 
 
 def test_a_path_is_stored_without_its_query_string():
