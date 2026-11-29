@@ -15,7 +15,6 @@ from django.utils import timezone
 
 from api.utils.access.ip import get_client_ip
 from api.utils.access.org_resolution import (
-    KWARG_MODEL_LOOKUPS,
     model_for_kwarg,
     resolve_org_id,
     resolve_org_ids_via_model,
@@ -295,7 +294,7 @@ class OrgSSOEnforcementMiddleware:
                 continue
 
             # `<model>_id` — FK auto-discovery in org_resolution.
-            if name.endswith("_id") or name in KWARG_MODEL_LOOKUPS:
+            if name.endswith("_id"):
                 org_id = resolve_org_id(name, value, request_cache)
                 if org_id:
                     return org_id

@@ -65,7 +65,7 @@ def _digest(text):
 
 
 class UpdateWorkflowContext(ActionHandler):
-    """Replace the context text of the requesting session's own Workflow."""
+    """Replace the context text of the requesting Agent's own Workflow."""
 
     type = "agent_workflow.context_update"
     kind = AgentRequest.CONTEXT_UPDATE

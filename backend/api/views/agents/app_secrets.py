@@ -432,7 +432,6 @@ def record_agent_secrets_call(request, response):
             agent=auth["agent"],
             workflow=auth["workflow"],
             connection=grant.connection if grant is not None else None,
-            session=None,
             proxy_created_at=timezone.now(),
             event_type="app_secrets",
             protocol="http",

@@ -26,7 +26,7 @@ from .app_secrets import (
     secrets_url,
     token_client,
 )
-from .custom_connections import agent_client, approve, ask, filed, graphql, info, open_session
+from .custom_connections import agent_client, approve, ask, filed, for_workflow, graphql, info
 
 
 APP = "orders-service"
@@ -63,7 +63,7 @@ def scene(lab):
     grant_app(lab, lapsed, expires_at=timezone.now() - timedelta(hours=1))
 
     client, _ = agent_client(lab)
-    open_session(client, lab.workflow)
+    for_workflow(client, lab.workflow)
     app_access = filed(
         ask(
             client,

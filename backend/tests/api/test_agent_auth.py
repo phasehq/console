@@ -14,7 +14,7 @@ def _request(token_type="Agent", extra_headers=None):
         "HTTP_AUTHORIZATION": f"Bearer {token_type} token-value",
         **(extra_headers or {}),
     }
-    request = APIRequestFactory().get("/v1/agents/sessions", **headers)
+    request = APIRequestFactory().post("/v1/agents/runtime/config/", **headers)
     request.resolver_match = MagicMock(kwargs={})
     return request
 

@@ -17,7 +17,7 @@ from api.utils.agent_config.http_definition import (
     upgrade_definition,
     validate_definition,
 )
-from api.utils.agent_sessions import render_decoy_format
+from api.utils.agent_runtime import render_decoy_format
 
 
 _TOKEN, _PASSWORD, _USERNAME = 0, 1, 2

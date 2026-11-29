@@ -14,7 +14,6 @@ from api.models import (
     AgentOrganisationSettings,
     AgentRequest,
     AgentRequestReviewer,
-    AgentSession,
     AgentWorkflow,
     AgentWorkflowGrant,
     AgentWorkflowMembership,
@@ -332,33 +331,6 @@ def resolve_agent_request_reviewer_candidates(root, info, organisation_id, reque
     return review_candidates(agent_request)
 
 
-def resolve_agent_sessions(
-    root,
-    info,
-    organisation_id,
-    agent_id=None,
-    workflow_id=None,
-    active_only=False,
-):
-    organisation, member = organisation_for(
-        info, organisation_id, "read", "AgentSessions"
-    )
-    accessible_workflow_ids = _accessible_workflow_ids(member, organisation)
-    queryset = AgentSession.objects.select_related("workflow__agent").filter(
-        organisation=organisation,
-        workflow_id__in=accessible_workflow_ids,
-    )
-    if agent_id:
-        queryset = queryset.filter(workflow__agent_id=agent_id)
-    if workflow_id:
-        queryset = queryset.filter(workflow_id=workflow_id)
-    if active_only:
-        queryset = queryset.filter(
-            revoked_at__isnull=True, expires_at__gt=timezone.now()
-        )
-    return queryset.order_by("-created_at", "session_uid")[:500]
-
-
 def _event_cursor(value):
     try:
         cursor = int(value or 0)
@@ -399,7 +371,6 @@ def resolve_agent_events(
     limit=100,
     agent_id=None,
     workflow_id=None,
-    session_uid=None,
     proxy_decision=None,
     event_type=None,
     provider=None,
@@ -420,7 +391,7 @@ def resolve_agent_events(
         raise GraphQLError("Agent event limit must be between 1 and 200")
 
     queryset = AgentEvent.objects.select_related(
-        "agent", "workflow", "connection", "session"
+        "agent", "workflow", "connection"
     ).filter(organisation=organisation)
     if not role_has_global_access(member.role):
         queryset = queryset.filter(
@@ -430,8 +401,6 @@ def resolve_agent_events(
         queryset = queryset.filter(agent_id=agent_id)
     if workflow_id:
         queryset = queryset.filter(workflow_id=workflow_id)
-    if session_uid:
-        queryset = queryset.filter(session__session_uid=session_uid)
     if proxy_decision:
         proxy_decision = proxy_decision.lower()
         if proxy_decision not in dict(AgentEvent.DECISION_CHOICES):

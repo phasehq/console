@@ -235,11 +235,11 @@ def _delete_secret_events(organisation):
 
 
 # Batched ahead of the cascade, which would load each row to send post_delete.
-AGENT_RUNTIME_MODELS = ("AgentEvent", "AgentDecoy", "AgentSession")
+AGENT_RUNTIME_MODELS = ("AgentEvent", "AgentDecoy")
 
 
 def _delete_agent_runtime_rows(organisation):
-    """Batch-delete Agent events, decoys and sessions; False if time runs out."""
+    """Batch-delete Agent events and decoys; False if time runs out."""
     deadline = time.monotonic() + SECRET_EVENT_TIME_BUDGET_SECONDS
     for model_name in AGENT_RUNTIME_MODELS:
         model = apps.get_model("api", model_name)

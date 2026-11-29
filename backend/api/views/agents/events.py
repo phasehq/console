@@ -1,6 +1,6 @@
-"""Bounded, idempotent audit-event ingestion for Agent proxy sessions.
+"""Bounded, idempotent audit-event ingestion for Agent proxies.
 
-Writes are serialized per session and deduplicated by event ID. The batch commits before the
+Writes are serialized per Workflow and deduplicated by event ID. The batch commits before the
 202, so no acknowledged event is lost if Redis is down.
 """
 
@@ -11,7 +11,6 @@ import math
 import re
 
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from djangorestframework_camel_case.parser import CamelCaseJSONParser
@@ -22,7 +21,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from api.auth import AgentAPIAuthentication
-from api.models import AgentEvent, AgentSession, AgentWorkflowGrant
+from api.models import Agent, AgentEvent, AgentWorkflow, AgentWorkflowGrant
 from api.throttling import PlanBasedRateThrottle
 from api.utils.access.middleware import IsIPAllowed
 from api.utils.agent_config.access_policy import (
@@ -32,15 +31,13 @@ from api.utils.agent_config.access_policy import (
     PolicyError,
     validate_match,
 )
-from api.utils.agent_sessions import verify_session_credential
 from api.views.agents.base import (
     AgentRuntimeError,
     SCHEMA_VERSION,
     authentication_error_response,
     error_response,
     exception_error_response,
-    resolve_session_for_request,
-    session_credential_from_request,
+    resolve_runtime_caller,
 )
 
 
@@ -96,7 +93,16 @@ _DETAIL_NUMBERS = frozenset(
 _DETAIL_COUNTS = frozenset({"repeats"})
 _DETAIL_FLAGS = frozenset({"placeholders_capped"})
 
-_TOP_LEVEL_FIELDS = {"schema_version", "batch_id", "events"}
+# What every runtime call carries, then the batch itself.
+_TOP_LEVEL_FIELDS = {
+    "schema_version",
+    "workflow_id",
+    "client",
+    "run",
+    "harness_label",
+    "batch_id",
+    "events",
+}
 _EVENT_FIELDS = {
     "event_id",
     "created_at",
@@ -509,21 +515,18 @@ def validate_event_batch(data):
     ]
 
 
-def _grant_connections(session, events):
+def _grant_connections(workflow, events):
     grant_ids = {event["grant_id"] for event in events if event["grant_id"]}
     if not grant_ids:
         return {}
     # This names the Connection an event belongs to; it gives no access. A
-    # grant that expired or was removed while its session lives on is still
-    # the right one for the calls made under it, and the proxy retries a
-    # refused batch for good, so a grant of this Workflow that ended after the
-    # session opened is accepted. One that ended before it never served it.
+    # grant that expired or was removed is still the right one for the calls
+    # made under it, and the proxy retries a refused batch for good, so any
+    # grant of the caller's own Workflow is accepted, ended or not.
     grants = AgentWorkflowGrant.objects.filter(
-        Q(deleted_at__isnull=True) | Q(deleted_at__gt=session.created_at),
-        Q(expires_at__isnull=True) | Q(expires_at__gt=session.created_at),
         id__in=grant_ids,
-        workflow=session.workflow,
-        organisation=session.organisation,
+        workflow=workflow,
+        organisation=workflow.organisation_id,
         connection__deleted_at__isnull=True,
     ).values_list("id", "connection_id")
     mapping = {str(grant_id): connection_id for grant_id, connection_id in grants}
@@ -550,27 +553,31 @@ def _grant_connections(session, events):
     return mapping
 
 
-def persist_event_batch(session, events, session_credential):
+def persist_event_batch(caller, events):
     """Persist one validated batch and return ``(accepted, duplicates)``."""
 
     with transaction.atomic():
-        # Serializing per session makes accepted/duplicate counts exact even
-        # when the proxy retries the same batch concurrently.
-        locked_session = AgentSession.objects.select_for_update().get(pk=session.pk)
-        if not locked_session.is_active or not verify_session_credential(
-            locked_session, session_credential
-        ):
-            raise AgentRuntimeError(
-                "invalid_session_credential",
-                "The Agent session is no longer active or its credential changed.",
-                status.HTTP_401_UNAUTHORIZED,
+        # Serializing per Workflow makes accepted/duplicate counts exact even
+        # when a proxy retries the same batch concurrently.
+        try:
+            workflow = AgentWorkflow.objects.select_for_update(of=("self",)).get(
+                pk=caller.workflow.pk,
+                deleted_at__isnull=True,
+                agent__deleted_at__isnull=True,
+                agent__status=Agent.ACTIVE,
             )
+        except AgentWorkflow.DoesNotExist as exc:
+            raise AgentRuntimeError(
+                "agent_access_revoked",
+                "The Agent or its Workflow is no longer active.",
+                status.HTTP_401_UNAUTHORIZED,
+            ) from exc
 
-        grant_connections = _grant_connections(locked_session, events)
+        grant_connections = _grant_connections(workflow, events)
         event_ids = [event["event_id"] for event in events]
         existing_ids = set(
             AgentEvent.objects.filter(
-                session=locked_session, event_id__in=event_ids
+                workflow=workflow, event_id__in=event_ids
             ).values_list("event_id", flat=True)
         )
         seen = set()
@@ -586,13 +593,13 @@ def persist_event_batch(session, events, session_credential):
             grant_id = event_data.pop("grant_id")
             rows.append(
                 AgentEvent(
-                    organisation=locked_session.organisation,
-                    agent=locked_session.agent,
-                    workflow=locked_session.workflow,
+                    organisation_id=workflow.organisation_id,
+                    agent_id=workflow.agent_id,
+                    workflow=workflow,
                     connection_id=(
                         grant_connections.get(str(grant_id)) if grant_id else None
                     ),
-                    session=locked_session,
+                    run=caller.run,
                     **event_data,
                 )
             )
@@ -602,21 +609,17 @@ def persist_event_batch(session, events, session_credential):
         return len(rows), duplicates
 
 
-class AgentSessionEventsView(_AgentEventAPIView):
-    """POST ``/v1/agents/sessions/{uid}/events``."""
+class AgentRuntimeEventsView(_AgentEventAPIView):
+    """POST ``/v1/agents/runtime/events/``."""
 
-    def post(self, request, session_uid):
-        session = resolve_session_for_request(request, session_uid)
+    def post(self, request):
+        caller = resolve_runtime_caller(request, run_required=True)
         batch_id, events = validate_event_batch(request.data)
-        session_credential = session_credential_from_request(request)
-        accepted, duplicates = persist_event_batch(
-            session, events, session_credential
-        )
+        accepted, duplicates = persist_event_batch(caller, events)
         return Response(
             {
                 "schema_version": SCHEMA_VERSION,
                 "batch_id": batch_id,
-                "session_uid": str(session.session_uid),
                 "accepted": accepted,
                 "duplicates": duplicates,
             },

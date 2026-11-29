@@ -15,10 +15,10 @@ from backend.graphene.mutations.syncing import UpdateProviderCredentials
 from .custom_connections import (
     ACTIONS,
     SERVER_KEYPAIR,
+    fetch_config,
     grant,
     live_packaged_connection,
     member_client,
-    open_session,
     provider_credential,
     use_test_server_keypair,
     workspace,
@@ -97,7 +97,7 @@ def test_a_gitlab_token_is_not_released_once_its_host_moves_two_segments_down(sp
         credentials=deeper.credentials
     )
 
-    refusal = open_session(member_client(space), space.workflow, expect=400)
+    refusal = fetch_config(member_client(space), space.workflow, expect=400)
 
     assert refusal["error"]["code"] == "credential_resolution_failed"
     assert "at most one path segment" in refusal["error"]["details"]["reason"]

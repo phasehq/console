@@ -27,10 +27,10 @@ from .custom_connections import (
     approve,
     ask,
     filed,
+    for_workflow,
     graphql,
     member_client,
     new_keys,
-    open_session,
     refused,
     seal,
     use_test_server_keypair,
@@ -63,7 +63,7 @@ def server_keypair(monkeypatch):
 def space(db):
     space = workspace("presets")
     space.client, space.full_token = agent_client(space)
-    space.session = open_session(space.client, space.workflow)
+    for_workflow(space.client, space.workflow)
     return space
 
 

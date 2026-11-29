@@ -307,11 +307,13 @@ def agent_client(space, workflow=None):
     return client, full_token
 
 
-def open_session(client, workflow, *, features=None, actions=None, expect=201):
-    body = {
+def envelope(workflow, *, features=None, actions=None, run=None):
+    """What every runtime call's body carries."""
+
+    return {
         "schemaVersion": 1,
         "workflowId": str(workflow.id),
-        "idempotencyKey": f"custom-connections-{uuid4().hex}",
+        "run": run or f"custom-connections-{uuid4().hex}",
         "client": {
             **CLIENT,
             "features": CLIENT["features"] if features is None else features,
@@ -320,12 +322,35 @@ def open_session(client, workflow, *, features=None, actions=None, expect=201):
             ),
         },
     }
-    response = client.post("/v1/agents/sessions/", body, format="json")
+
+
+def for_workflow(client, workflow, **client_fields):
+    """Have a client name this Workflow in the calls a test makes next,
+    without calling anything: no call depends on an earlier one."""
+
+    client.envelope = envelope(workflow, **client_fields)
+    return client
+
+
+def fetch_config(client, workflow, *, features=None, actions=None, expect=200):
+    """Fetch a Workflow's config as a proxy does when it starts. The client
+    keeps the envelope it sent, for the calls a test makes next."""
+
+    body = envelope(workflow, features=features, actions=actions)
+    response = client.post("/v1/agents/runtime/config/", body, format="json")
     assert response.status_code == expect, response.content
-    payload = response.json()
-    if expect == 201:
-        client.credentials(HTTP_X_PHASE_SESSION_CREDENTIAL=payload["sessionCredential"])
-    return payload
+    client.envelope = body
+    return response.json()
+
+
+def runtime_post(client, endpoint="config", expect=200, **extra):
+    """Call a runtime route again with the envelope the client started with."""
+
+    response = client.post(
+        f"/v1/agents/runtime/{endpoint}/", {**client.envelope, **extra}, format="json"
+    )
+    assert response.status_code == expect, response.content
+    return response.json()
 
 
 def agent_private_key(agent):
@@ -337,12 +362,12 @@ def agent_private_key(agent):
     return ed25519_to_kx(keyring["publicKey"], keyring["privateKey"])
 
 
-def open_as_proxy(full_token, session_payload, connection_payload):
+def open_as_proxy(full_token, config_payload, connection_payload):
     """Open a sealed lane the way the proxy does, from the token alone."""
 
     _, _, _, kx_public, share_a, wrap_key = full_token.split(":")
     share_b = decrypt_raw(
-        bytes.fromhex(session_payload["agentKey"]["wrappedKeyShare"]),
+        bytes.fromhex(config_payload["agentKey"]["wrappedKeyShare"]),
         bytes.fromhex(wrap_key),
     ).decode()
     agent_private = xor_bytes(bytes.fromhex(share_a), bytes.fromhex(share_b)).hex()
@@ -379,7 +404,7 @@ def unrestricted_policy(**members):
 
 def packaged_connection(space, service_type="aws", name=None):
     """An active packaged Connection. Its credential holds no material, so it
-    can be granted and inspected but not resolved for a session."""
+    can be granted and inspected but not resolved for a proxy."""
 
     from api.models import ProviderCredentials
     from api.utils.agent_config import get_config_registry
@@ -434,7 +459,7 @@ def provider_credential(space, provider, material, name=None):
 
 
 def live_packaged_connection(space, service_type, material, *, name=None):
-    """An active packaged Connection whose credential resolves for a session.
+    """An active packaged Connection whose credential resolves for a proxy.
     Its hosts come from the credential where the service takes them there."""
 
     from api.utils.agent_config import get_config_registry
@@ -479,15 +504,27 @@ def set_policy(space, policy, connection=None, member_info=None):
     ).connection
 
 
-def session_get(client, session, endpoint="config", **query):
-    response = client.get(
-        f"/v1/agents/sessions/{session['sessionUid']}/{endpoint}/", query
+def post_events(client, events, *, batch_id=None):
+    """Report events as the proxy that fetched the client's config does."""
+
+    return client.post(
+        "/v1/agents/runtime/events/",
+        {
+            **client.envelope,
+            "batchId": batch_id or f"batch-{uuid4().hex}",
+            "events": events,
+        },
+        format="json",
     )
-    assert response.status_code == 200, response.content
-    return response.json()
 
 
 def ask(client, **body):
+    """File a request. A person's login has to name the Workflow; a client
+    that fetched a config names that one."""
+
+    workflow = getattr(client, "envelope", {}).get("workflowId")
+    if workflow and client.handler._force_token["auth_type"] == "User":
+        body.setdefault("workflowId", workflow)
     return client.post(
         "/v1/agents/requests/", {"schemaVersion": 1, **body}, format="json"
     )
@@ -510,8 +547,9 @@ def refused(response, code, status=400):
 def approve(space, agent_request, member_info=None, **arguments):
     from backend.graphene.agents.mutations import ApproveAgentRequestActionMutation
 
-    # An approval refreshes live sessions once its transaction commits; the
-    # test transaction never commits, so run those callbacks on the way out.
+    # An approval moves the Workflow's config generation on once its
+    # transaction commits; the test transaction never commits, so run those
+    # callbacks on the way out.
     with TestCase.captureOnCommitCallbacks(execute=True):
         return ApproveAgentRequestActionMutation.mutate(
             None,
@@ -522,10 +560,10 @@ def approve(space, agent_request, member_info=None, **arguments):
         )
 
 
-def generation(session):
-    from api.models import AgentSession
+def generation(workflow):
+    from api.models import AgentWorkflow
 
-    return AgentSession.objects.get(pk=session["sessionUid"]).config_generation
+    return AgentWorkflow.objects.get(pk=workflow.pk).config_generation
 
 
 def graphql(space, query, member=None, **variables):

@@ -37,9 +37,9 @@ from .custom_connections import (
     ask,
     bearer_definition,
     filed,
+    for_workflow,
     graphql,
     info,
-    open_session,
 )
 
 
@@ -48,7 +48,7 @@ def _session(lab, workflow=None, minted_by=None):
         organisation=lab.organisation, member=minted_by
     )
     client, _ = agent_client(space, workflow)
-    open_session(client, workflow or lab.workflow)
+    for_workflow(client, workflow or lab.workflow)
     return client
 
 

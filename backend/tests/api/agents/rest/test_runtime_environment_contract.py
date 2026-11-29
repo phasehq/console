@@ -18,7 +18,6 @@ from api.models import (
     Role,
 )
 from api.utils.agent_config import get_config_registry
-from api.utils.agent_sessions import create_agent_session
 from api.utils.agents import create_agent_with_default_workflow
 from api.utils.crypto import encrypt_asymmetric, get_server_keypair
 
@@ -161,18 +160,23 @@ def runtime(db):
     return {"client": client, "workflow": workflow, "live": live}
 
 
-def _open_session(runtime, idempotency_key="runtime-environment-contract"):
-    response = runtime["client"].post(
-        "/v1/agents/sessions/",
+def _call(runtime, endpoint, run="runtime-environment-contract", **extra):
+    return runtime["client"].post(
+        f"/v1/agents/runtime/{endpoint}/",
         {
             "schemaVersion": 1,
             "workflowId": str(runtime["workflow"].id),
-            "idempotencyKey": idempotency_key,
+            "run": run,
             "client": _CLIENT,
+            **extra,
         },
         format="json",
     )
-    assert response.status_code == 201, response.content
+
+
+def _fetch_config(runtime, run="runtime-environment-contract"):
+    response = _call(runtime, "config", run)
+    assert response.status_code == 200, response.content
     return response.json()
 
 
@@ -233,8 +237,8 @@ def _assert_environment_is_value_free(payload):
 
 
 @pytest.mark.django_db
-def test_open_session_environment_is_value_free(runtime):
-    payload = _open_session(runtime)
+def test_config_environment_is_value_free(runtime):
+    payload = _fetch_config(runtime)
 
     assert payload["schemaVersion"] == 1
     assert {connection["serviceType"] for connection in payload["connections"]} == {
@@ -245,78 +249,51 @@ def test_open_session_environment_is_value_free(runtime):
 
 
 @pytest.mark.django_db
-def test_discover_environment_is_value_free(runtime):
-    session = _open_session(runtime, "runtime-environment-discover")
-    runtime["client"].credentials(
-        HTTP_X_PHASE_SESSION_CREDENTIAL=session["sessionCredential"]
-    )
+def test_a_refresh_and_another_start_rebuild_the_same_environment(runtime):
+    """Nothing is saved between calls, so what the Agent's process is given
+    has to come out the same each time: the decoys are the grant's, not a
+    run's."""
 
-    response = runtime["client"].get(
-        f"/v1/agents/sessions/{session['sessionUid']}/discover/"
-    )
+    started = _fetch_config(runtime, "runtime-environment-start")
+    by_id = {
+        connection["connectionId"]: connection for connection in started["connections"]
+    }
 
-    assert response.status_code == 200, response.content
-    payload = response.json()
-    assert payload["sessionUid"] == session["sessionUid"]
-    assert payload["configGeneration"] == session["configGeneration"]
-    _assert_environment_is_value_free(payload)
+    for run in ("runtime-environment-start", "runtime-environment-again"):
+        fetched = _fetch_config(runtime, run)
+        assert fetched["run"] == run
+        assert fetched["configGeneration"] == started["configGeneration"]
+        assert fetched["configEnv"] == started["configEnv"]
+        for connection in fetched["connections"]:
+            assert connection == by_id[connection["connectionId"]]
 
 
 @pytest.mark.django_db
-def test_discover_withholds_live_material_that_open_session_carries(runtime):
-    """Discover re-reads an open session, so it must not re-issue material."""
+def test_there_is_no_discover_route(runtime):
+    """The CLI answers discover from the config it holds."""
 
-    session = _open_session(runtime, "runtime-environment-secrets")
-    runtime["client"].credentials(
-        HTTP_X_PHASE_SESSION_CREDENTIAL=session["sessionCredential"]
+    for path in ("/v1/agents/runtime/discover/", "/v1/agents/sessions/"):
+        assert _post_to(runtime, path).status_code == 404
+
+
+def _post_to(runtime, path):
+    return runtime["client"].post(
+        path,
+        {
+            "schemaVersion": 1,
+            "workflowId": str(runtime["workflow"].id),
+            "run": "runtime-environment-contract",
+            "client": _CLIENT,
+        },
+        format="json",
     )
-
-    response = runtime["client"].get(
-        f"/v1/agents/sessions/{session['sessionUid']}/discover/"
-    )
-    rendered = response.content.decode()
-
-    assert "secretMaterial" not in rendered
-    assert "sessionCredential" not in rendered
-    for material in runtime["live"].values():
-        for field, value in material.items():
-            if field in {"region", "host", "database", "username"}:
-                continue
-            assert value not in rendered
-
-    # Everything else the CLI needs to rebuild the environment is unchanged.
-    by_id = {
-        connection["connectionId"]: connection
-        for connection in response.json()["connections"]
-    }
-    for opened in session["connections"]:
-        discovered = by_id[opened["connectionId"]]
-        for field in (
-            "grantId",
-            "connectionName",
-            "credentialId",
-            "credentialProvider",
-            "credentialRevision",
-            "serviceType",
-            "protocol",
-            "hosts",
-            "connectionConfig",
-            "configEnv",
-            "injection",
-            "onRefresh",
-            "identifiers",
-            "decoyMaterial",
-            "agentEnv",
-            "environmentBindings",
-        ):
-            assert discovered[field] == opened[field], field
 
 
 @pytest.mark.django_db
 def test_decoys_replace_live_secrets_in_the_agent_environment(runtime):
     """The agent plane must never receive a value the proxy will accept."""
 
-    payload = _open_session(runtime, "runtime-environment-decoys")
+    payload = _fetch_config(runtime, "runtime-environment-decoys")
     live = runtime["live"]
     by_service = {
         connection["serviceType"]: connection
@@ -338,15 +315,7 @@ def test_decoys_replace_live_secrets_in_the_agent_environment(runtime):
 
 @pytest.mark.django_db
 def test_postgres_context_names_the_connection_user(runtime):
-    session = _open_session(runtime, "runtime-environment-context")
-    runtime["client"].credentials(
-        HTTP_X_PHASE_SESSION_CREDENTIAL=session["sessionCredential"]
-    )
-
-    response = runtime["client"].get(
-        f"/v1/agents/sessions/{session['sessionUid']}/context/",
-        {"serviceType": "postgres"},
-    )
+    response = _call(runtime, "context", serviceType="postgres")
 
     assert response.status_code == 200, response.content
     markdown = response.json()["markdown"]
@@ -355,8 +324,59 @@ def test_postgres_context_names_the_connection_user(runtime):
 
 
 @pytest.mark.django_db
+def test_context_reads_a_credential_only_for_the_identifiers_its_text_names(
+    runtime, monkeypatch
+):
+    """Nothing is saved from an earlier config, so the user a PostgreSQL
+    Connection signs in as is read from its credential as it is now. AWS's
+    text names nothing of its credential, so that one is not read at all."""
+
+    from api.views.agents import runtime as runtime_module
+
+    real = runtime_module.resolve_agent_credential
+    read = []
+
+    def recording(authentication, caller, *, grant=None):
+        read.append(authentication.provider)
+        return real(authentication, caller, grant=grant)
+
+    monkeypatch.setattr(runtime_module, "resolve_agent_credential", recording)
+
+    response = _call(runtime, "context")
+
+    assert response.status_code == 200, response.content
+    assert read == ["postgres"]
+    markdown = response.json()["markdown"]
+    assert f"as {runtime['live']['postgres']['username']}" in markdown
+    for material in runtime["live"].values():
+        for field in ("password", "secret_access_key", "access_key_id"):
+            if field in material:
+                assert material[field] not in markdown
+
+
+@pytest.mark.django_db
+def test_context_says_not_disclosed_for_an_identifier_it_cannot_read(
+    runtime, monkeypatch
+):
+    from api.utils.agent_credentials import CredentialResolutionError
+    from api.views.agents import runtime as runtime_module
+
+    def unreadable(*args, **kwargs):
+        raise CredentialResolutionError("Credential material could not be decrypted")
+
+    monkeypatch.setattr(runtime_module, "resolve_agent_credential", unreadable)
+
+    response = _call(runtime, "context", serviceType="postgres")
+
+    assert response.status_code == 200, response.content
+    assert "PostgreSQL through the Phase proxy as not disclosed." in (
+        response.json()["markdown"]
+    )
+
+
+@pytest.mark.django_db
 def test_workflow_config_env_carries_single_connection_settings(runtime):
-    payload = _open_session(runtime, "runtime-environment-workflow-config")
+    payload = _fetch_config(runtime, "runtime-environment-workflow-config")
 
     assert payload["configEnv"]["AWS_REGION"] == runtime["live"]["aws"]["region"]
     assert payload["configEnv"]["PGDATABASE"] == _PG_DATABASE

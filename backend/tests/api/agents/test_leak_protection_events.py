@@ -25,9 +25,10 @@ from .app_secrets import (  # noqa: F401
 )
 from .custom_connections import (
     agent_client,
+    fetch_config,
     graphql,
     info,
-    open_session,
+    post_events,
     workspace,
 )
 
@@ -133,7 +134,7 @@ def scene(lab):
 @pytest.mark.django_db
 def test_an_event_the_cli_ships_is_listed_with_where_its_secret_lives(scene):
     client, _ = agent_client(scene)
-    session = open_session(client, scene.workflow)
+    fetch_config(client, scene.workflow)
     found = {
         "mode": "censor",
         "harness": "claude",
@@ -150,30 +151,26 @@ def test_an_event_the_cli_ships_is_listed_with_where_its_secret_lives(scene):
         "signedFindings": 1,
         "placeholderCount": 2,
     }
-    response = client.post(
-        f"/v1/agents/sessions/{session['sessionUid']}/events/",
-        {
-            "schemaVersion": 1,
-            "batchId": "batch-leak-0001",
-            "events": [
-                {
-                    "eventId": "event-leak-0001",
-                    "createdAt": "2026-11-19T10:00:00.123456789Z",
-                    "eventType": "leak_protection",
-                    "protocol": "http",
-                    "method": "POST",
-                    "host": "api.anthropic.com",
-                    "port": 443,
-                    "path": "/v1/messages",
-                    "provider": "proxy",
-                    "proxyDecision": "allow",
-                    "outcome": "censored",
-                    "reason": "secret_in_request",
-                    "detail": {**found, **counts},
-                }
-            ],
-        },
-        format="json",
+    response = post_events(
+        client,
+        [
+            {
+                "eventId": "event-leak-0001",
+                "createdAt": "2026-11-19T10:00:00.123456789Z",
+                "eventType": "leak_protection",
+                "protocol": "http",
+                "method": "POST",
+                "host": "api.anthropic.com",
+                "port": 443,
+                "path": "/v1/messages",
+                "provider": "proxy",
+                "proxyDecision": "allow",
+                "outcome": "censored",
+                "reason": "secret_in_request",
+                "detail": {**found, **counts},
+            }
+        ],
+        batch_id="batch-leak-0001",
     )
     assert response.status_code == 202, response.content
 

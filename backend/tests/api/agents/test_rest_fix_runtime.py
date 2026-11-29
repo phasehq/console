@@ -1,16 +1,14 @@
-"""What a session is sent is what it may have when it is sent: access is
-checked again after a slow provider call, the policy comes from the grant that
-was checked, and a grant made after the session opened respects what its client
-listed."""
+"""What a proxy is sent is what it may have when it is sent: access is checked
+again after a slow provider call, the policy comes from the grant that was
+checked, and a grant made since its last fetch respects what its client lists."""
 
 from datetime import timedelta
-from uuid import uuid4
 
 import pytest
 from django.db import transaction
 from django.utils import timezone
 
-from api.models import AgentConnection, AgentSession, AgentWorkflowGrant
+from api.models import Agent, AgentConnection, AgentToken, AgentWorkflow, AgentWorkflowGrant
 from api.utils import agent_credentials
 from api.utils.agent_access import (
     end_connection_access,
@@ -25,9 +23,9 @@ from .custom_connections import (
     agent_client,
     bearer_definition,
     custom_connection,
+    fetch_config,
     grant,
     live_packaged_connection,
-    open_session,
     provider_credential,
     refused,
     use_test_server_keypair,
@@ -67,8 +65,12 @@ def space(db, no_provider_calls):
     return space
 
 
-def _config(space, session):
-    return space.client.get(f"/v1/agents/sessions/{session['sessionUid']}/config/")
+def _config(space):
+    """The config call a proxy makes again each time it refreshes."""
+
+    return space.client.post(
+        "/v1/agents/runtime/config/", space.client.envelope, format="json"
+    )
 
 
 def _temporary_keys():
@@ -85,7 +87,7 @@ def _temporary_keys():
 
 @pytest.fixture
 def assumed(space, no_provider_calls):
-    """A Workflow whose AWS Connection assumes a role, with a session open."""
+    """A Workflow whose AWS Connection assumes a role, with a proxy started."""
 
     no_provider_calls.answer = _temporary_keys
     credential = provider_credential(
@@ -102,14 +104,14 @@ def assumed(space, no_provider_calls):
         state=AgentConnection.ACTIVE,
     )
     space.grant = grant(space, space.connection)
-    space.session = open_session(space.client, space.workflow)
+    fetch_config(space.client, space.workflow)
     # The next config call asks the provider again.
     agent_credentials._ASSUMED_ROLES.clear()
     return space
 
 
-def test_assumed_role_keys_reach_a_session_that_still_has_access(assumed):
-    response = _config(assumed, assumed.session)
+def test_assumed_role_keys_reach_a_caller_that_still_has_access(assumed):
+    response = _config(assumed)
 
     assert response.status_code == 200, response.content
     [payload] = response.json()["connections"]
@@ -123,26 +125,35 @@ def _while_the_provider_answers(space, no_provider_calls, change):
 
     no_provider_calls.answer = answer
     before = len(no_provider_calls.calls)
-    response = _config(space, space.session)
+    response = _config(space)
     # The provider was asked, so the change happened while it answered.
     assert len(no_provider_calls.calls) == before + 1
     return response
 
 
-def test_keys_are_not_released_to_a_session_revoked_while_aws_answered(
-    assumed, no_provider_calls
+@pytest.mark.parametrize(
+    "ending",
+    [
+        lambda space: AgentToken.objects.get(pk=space.client.agent_token.pk).delete(),
+        lambda space: AgentWorkflow.objects.filter(pk=space.workflow.pk).update(
+            deleted_at=timezone.now()
+        ),
+        lambda space: Agent.objects.filter(pk=space.agent.pk).update(
+            status=Agent.DISABLED
+        ),
+    ],
+    ids=["token revoked", "workflow deleted", "agent disabled"],
+)
+def test_keys_are_not_released_to_a_caller_whose_access_ended_while_aws_answered(
+    assumed, no_provider_calls, ending
 ):
-    uid = assumed.session["sessionUid"]
-
     response = _while_the_provider_answers(
-        assumed,
-        no_provider_calls,
-        lambda: AgentSession.objects.filter(pk=uid).update(revoked_at=timezone.now()),
+        assumed, no_provider_calls, lambda: ending(assumed)
     )
 
     refused(response, "credential_resolution_failed")
     assert FRESH_SECRET.encode() not in response.content
-    refused(_config(assumed, assumed.session), "agent_session_revoked", 401)
+    refused(_config(assumed), "agent_access_revoked", 401)
 
 
 def test_keys_are_not_released_for_a_grant_removed_while_aws_answered(
@@ -160,23 +171,21 @@ def test_keys_are_not_released_for_a_grant_removed_while_aws_answered(
     assert FRESH_SECRET.encode() not in response.content
 
 
-def test_config_is_refused_when_the_session_is_revoked_before_it_is_sent(
-    assumed, monkeypatch
-):
+def test_config_is_refused_when_access_ends_before_it_is_sent(assumed, monkeypatch):
     from api.views.agents import views
 
     real = views.resolve_workflow_config
 
-    def resolve_then_revoke(session, **options):
-        config = real(session, **options)
-        AgentSession.objects.filter(pk=session.pk).update(revoked_at=timezone.now())
+    def resolve_then_disable(caller, prepared):
+        config = real(caller, prepared)
+        Agent.objects.filter(pk=assumed.agent.pk).update(status=Agent.DISABLED)
         return config
 
-    monkeypatch.setattr(views, "resolve_workflow_config", resolve_then_revoke)
+    monkeypatch.setattr(views, "resolve_workflow_config", resolve_then_disable)
 
-    response = _config(assumed, assumed.session)
+    response = _config(assumed)
 
-    refused(response, "agent_session_revoked", 401)
+    refused(response, "agent_access_revoked", 401)
     assert FRESH_SECRET.encode() not in response.content
 
 
@@ -214,13 +223,13 @@ def test_the_policy_sent_is_read_when_the_secret_is_released(space, monkeypatch,
     AgentWorkflowGrant.objects.filter(id=granted.id).update(
         temporary_allows=[_allow()]
     )
-    session = open_session(space.client, space.workflow, features=POLICY_FEATURES)
-    [opened] = session["connections"]
+    started = fetch_config(space.client, space.workflow, features=POLICY_FEATURES)
+    [opened] = started["connections"]
     assert [allow["id"] for allow in opened["policy"]["temporaryAllows"]] == ["first"]
     real = getattr(runtime, resolver)
 
     def change_then_resolve(*args, **kwargs):
-        # A member ends the allow and blocks deletes after the session's
+        # A member ends the allow and blocks deletes after the Workflow's
         # grants were listed, and before this one's secret is released.
         AgentWorkflowGrant.objects.filter(id=granted.id).update(temporary_allows=[])
         AgentConnection.objects.filter(id=connection.id).update(
@@ -230,7 +239,7 @@ def test_the_policy_sent_is_read_when_the_secret_is_released(space, monkeypatch,
 
     monkeypatch.setattr(runtime, resolver, change_then_resolve)
 
-    response = _config(space, session)
+    response = _config(space)
 
     assert response.status_code == 200, response.content
     [payload] = response.json()["connections"]
@@ -238,7 +247,7 @@ def test_the_policy_sent_is_read_when_the_secret_is_released(space, monkeypatch,
     assert payload["policy"]["rules"] == [{"class": "delete", "effect": "block"}]
 
 
-# --- A grant made after the session opened --------------------------------------
+# --- A grant made since the proxy last fetched its config ------------------------
 
 
 POSTGRES_MATERIAL = {
@@ -246,20 +255,6 @@ POSTGRES_MATERIAL = {
     "password": "pg-live-password",
     "host": "db.example.com",
 }
-
-
-def _open(space, **client):
-    response = space.client.post(
-        "/v1/agents/sessions/",
-        {
-            "schemaVersion": 1,
-            "workflowId": str(space.workflow.id),
-            "idempotencyKey": f"rest-fix-{uuid4().hex}",
-            "client": {**CLIENT, **client},
-        },
-        format="json",
-    )
-    return response
 
 
 @pytest.mark.parametrize(
@@ -271,28 +266,26 @@ def _open(space, **client):
     ids=["protocol", "injection action"],
 )
 def test_a_later_grant_is_not_sent_to_a_client_that_cannot_enforce_it(space, client):
-    opened = _open(space, **client)
-    assert opened.status_code == 201, opened.content
-    session = opened.json()
-    space.client.credentials(
-        HTTP_X_PHASE_SESSION_CREDENTIAL=session["sessionCredential"]
-    )
+    """A refresh is the call a start is: the client it names is checked
+    against every grant, the new one included."""
+
+    started = fetch_config(space.client, space.workflow)
+    assert started["connections"] == []
+    space.client.envelope["client"] = {**CLIENT, **client}
+    assert _config(space).status_code == 200
     grant(space, live_packaged_connection(space, "postgres", POSTGRES_MATERIAL))
 
-    response = _config(space, session)
+    response = _config(space)
 
-    assert response.status_code == 200, response.content
-    assert response.json()["connections"] == []
+    refused(response, "client_capability_mismatch")
     assert b"pg-live-password" not in response.content
-    # The same client is refused when it opens a session with that grant.
-    refused(_open(space, **client), "client_capability_mismatch")
 
 
 def test_a_later_grant_reaches_a_client_that_listed_what_it_needs(space):
-    session = open_session(space.client, space.workflow)
+    fetch_config(space.client, space.workflow)
     grant(space, live_packaged_connection(space, "postgres", POSTGRES_MATERIAL))
 
-    [payload] = _config(space, session).json()["connections"]
+    [payload] = _config(space).json()["connections"]
 
     assert payload["protocol"] == "postgres"
     assert payload["secretMaterial"]["password"] == "pg-live-password"

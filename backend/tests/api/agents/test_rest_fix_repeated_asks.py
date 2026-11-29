@@ -23,8 +23,8 @@ from .custom_connections import (
     agent_client,
     ask,
     filed,
+    for_workflow,
     info,
-    open_session,
     refused,
     use_test_server_keypair,
     workspace,
@@ -38,7 +38,7 @@ def server_keypair(monkeypatch):
 def space(db):
     space = workspace("rest-fix-repeated-asks")
     space.client, _ = agent_client(space)
-    space.session = open_session(space.client, space.workflow)
+    for_workflow(space.client, space.workflow)
     return space
 
 def _packaged_setup(space, name="AWS deploy", **extra):

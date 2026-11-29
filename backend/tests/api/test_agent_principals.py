@@ -6,6 +6,7 @@ from api.models import (
     Agent,
     AgentMembership,
     AgentToken,
+    AgentWorkflow,
     AgentWorkflowMembership,
     CustomUser,
     Organisation,
@@ -17,7 +18,6 @@ from api.utils.access.permissions import (
     account_can_access_workflow,
 )
 from api.utils.access.roles import default_roles
-from api.utils.agent_sessions import create_agent_session
 from api.utils.agents import (
     create_agent_with_default_workflow,
     create_agent_workflow,
@@ -457,7 +457,7 @@ def test_membership_validation_rejects_cross_boundary_assignments(
 
 
 @pytest.mark.django_db
-def test_removing_agent_membership_revokes_member_sessions(organisation, member):
+def test_removing_agent_membership_retires_the_members_tokens(organisation, member):
     agent, workflow = create_agent_with_default_workflow(
         organisation=organisation,
         name="Revocable Agent",
@@ -470,30 +470,19 @@ def test_removing_agent_membership_revokes_member_sessions(organisation, member)
         name="revocable token",
         created_by=member,
     )
-    direct_session, _, _ = create_agent_session(
-        agent=agent,
-        workflow=workflow,
-        opened_by_member=member,
-    )
-    token_session, _, _ = create_agent_session(
-        agent=agent,
-        workflow=workflow,
-        agent_token=token,
-    )
 
     membership = AgentMembership.objects.get(agent=agent, member=member)
     membership.delete()
 
     token.refresh_from_db()
-    direct_session.refresh_from_db()
-    token_session.refresh_from_db()
+    workflow.refresh_from_db()
     assert membership.deleted_at is not None
     assert token.deleted_at is not None
     assert not membership.workflow_memberships.filter(
         deleted_at__isnull=True
     ).exists()
-    assert direct_session.revoked_at is not None
-    assert token_session.revoked_at is not None
+    # A config being built for the member, or for a token of theirs, is not sent.
+    assert workflow.config_generation == 2
     assert account_can_access_agent(member, agent, "read") is False
     assert account_can_access_workflow(member, workflow, "read") is False
 
@@ -512,23 +501,23 @@ def test_deleting_org_member_retires_all_agent_access(organisation, member):
         name="member retirement token",
         created_by=member,
     )
-    direct_session, _, _ = create_agent_session(
-        agent=agent,
-        workflow=workflow,
-        opened_by_member=member,
+    other_organisation = Organisation.objects.create(
+        name="Another organisation", identity_key="11" * 32
     )
-    token_session, _, _ = create_agent_session(
-        agent=agent,
-        workflow=workflow,
-        agent_token=token,
+    elsewhere = AgentWorkflow.objects.create(
+        organisation=other_organisation,
+        agent=Agent.objects.create(
+            organisation=other_organisation, name="Elsewhere", harness_type=Agent.OTHER
+        ),
+        name="Elsewhere",
     )
 
     member.delete()
 
     member.refresh_from_db()
     token.refresh_from_db()
-    direct_session.refresh_from_db()
-    token_session.refresh_from_db()
+    workflow.refresh_from_db()
+    elsewhere.refresh_from_db()
     assert member.deleted_at is not None
     assert not AgentMembership.objects.filter(
         member=member,
@@ -539,8 +528,10 @@ def test_deleting_org_member_retires_all_agent_access(organisation, member):
         deleted_at__isnull=True,
     ).exists()
     assert token.deleted_at is not None
-    assert direct_session.revoked_at is not None
-    assert token_session.revoked_at is not None
+    # The member could run any Workflow of the organisation they could reach,
+    # and no row says which: every one of its Workflows moves on, and no other.
+    assert workflow.config_generation == 2
+    assert elsewhere.config_generation == 1
 
 
 @pytest.mark.django_db

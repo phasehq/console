@@ -20,7 +20,7 @@ from api.utils.agent_connection_values import (
     ensure_agent_key_copy,
     prune_agent_key_copies,
 )
-from api.utils.agent_sessions import refresh_workflow_sessions
+from api.utils.agent_runtime import move_config_generation
 
 
 # The bounds of an organisation's request-duration settings, and of what an
@@ -39,7 +39,7 @@ class DurationError(ValueError):
 
 
 def end_connection_access(grants, *, ended_at=None):
-    """End the open grants in a queryset, and tell the sessions of their Workflows to refetch.
+    """End the open grants in a queryset, and move their Workflows' config generation on.
 
     Call inside a transaction. Returns the grants it ended.
     """
@@ -48,8 +48,8 @@ def end_connection_access(grants, *, ended_at=None):
     candidates = list(grants.not_ended().values_list("id", "workflow_id"))
     if not candidates:
         return []
-    # Sessions before grants: the runtime locks a session before its grant.
-    refresh_workflow_sessions({workflow_id for _, workflow_id in candidates})
+    # Workflows before grants: the runtime locks a Workflow before its grant.
+    move_config_generation({workflow_id for _, workflow_id in candidates})
     ended = list(
         AgentWorkflowGrant.objects.select_for_update(of=("self",))
         .not_ended()

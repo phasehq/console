@@ -12,7 +12,7 @@ from api.models import AgentRequest
 from api.utils.agent_app_access import connection_environments
 
 from .app_secrets import lab, member  # noqa: F401
-from .custom_connections import agent_client, approve, ask, filed, graphql, info, open_session
+from .custom_connections import agent_client, approve, ask, filed, for_workflow, graphql, info
 
 
 APP = "orders-service"
@@ -52,7 +52,7 @@ def _ask(lab, client, **body):
 @pytest.fixture
 def scene(lab):
     lab.client, _ = agent_client(lab)
-    open_session(lab.client, lab.workflow)
+    for_workflow(lab.client, lab.workflow)
     lab.request = _ask(lab, lab.client, markdown="For the nightly deploy.")
     # Development and Staging, not Production.
     lab.partial = member(lab, "partial", app=lab.app, environments=[lab.dev, lab.staging])
@@ -112,7 +112,7 @@ def test_a_partial_approval_grants_what_the_approver_can_access(scene):
 @pytest.mark.django_db
 def test_a_follow_on_says_what_it_covers_in_place_of_the_agents_own_words(lab):
     client, _ = agent_client(lab)
-    open_session(client, lab.workflow)
+    for_workflow(client, lab.workflow)
     lab.request = _ask(
         lab,
         client,

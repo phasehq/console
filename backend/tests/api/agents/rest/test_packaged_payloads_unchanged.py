@@ -1,4 +1,4 @@
-"""Packaged-service session responses, compared with a recorded copy.
+"""Packaged-service runtime responses, compared with a recorded copy.
 
 Fields added after the recording are checked for one value and removed first.
 """
@@ -28,7 +28,7 @@ from api.utils.crypto import encrypt_asymmetric
 from ..provider_rules import expected_wire
 
 
-GOLDEN = Path(__file__).with_name("golden") / "packaged_session_payloads.json"
+GOLDEN = Path(__file__).with_name("golden") / "packaged_runtime_payloads.json"
 
 _ACTIONS = ["create", "read", "update", "delete"]
 _SERVER_KEYPAIR = crypto_kx_seed_keypair(b"\x07" * 32)
@@ -47,6 +47,7 @@ _CLIENT = {
     "injectionActions": ["aws_sigv4", "pg_handshake", "set_header"],
     "features": ["provider_rules"],
 }
+_RUN = "packaged-payloads-recorded"
 _LIVE = {
     "aws": {
         "access_key_id": "AKIAABCDEFGHIJKLMNOP",
@@ -161,14 +162,11 @@ def _client(organisation, member, agent, workflow, *, as_agent):
     return client
 
 
-def _placeholders(session):
-    """The values of an opened session that differ on every run."""
+def _placeholders(config):
+    """The values of a config that differ every time the test runs."""
 
-    values = {
-        session[key]: f"<{key}>"
-        for key in ("sessionUid", "sessionCredential", "expiresAt", "maxExpiresAt")
-    }
-    for connection in session["connections"]:
+    values = {}
+    for connection in config["connections"]:
         service_type = connection["serviceType"]
         for field, decoy in connection["decoyMaterial"].items():
             values[decoy] = f"<{service_type}.decoy.{field}>"
@@ -222,7 +220,7 @@ def _without_later_services(body):
 
 
 def _without_later_additions(text):
-    """Take the documented later keys out of a session payload, checking each."""
+    """Take the documented later keys out of a config payload, checking each."""
 
     body = json.loads(text)
     if body.get("kind") == "phase.ai.capabilities":
@@ -232,7 +230,7 @@ def _without_later_additions(text):
     assert body.pop("expiredConnections") == []
     # App Connections are listed apart; this Workflow has none.
     assert body.pop("appConnections") == []
-    # The session's own ids; test_session_identity checks their values.
+    # The caller's own ids; test_caller_identity checks their values.
     assert set(body.pop("organisation")) == {"id"}
     assert body.pop("principal")["type"] in {"agent", "user"}
     for connection in body["connections"]:
@@ -248,14 +246,10 @@ def _without_later_additions(text):
 
 
 def _recorded(response, values):
-    assert response.status_code in (200, 201), response.content
+    assert response.status_code == 200, response.content
     text = response.content.decode()
     for value in sorted(values, key=len, reverse=True):
         text = text.replace(value, values[value])
-    # A refresh extends the session, so its expiry moves between responses.
-    body = response.json()
-    if "expiresAt" in body:
-        text = text.replace(body["expiresAt"], "<expiresAt>")
     return _without_later_additions(text)
 
 
@@ -268,29 +262,29 @@ def packaged_exchanges(monkeypatch, *, as_agent=False, client=None):
     organisation, member, agent, workflow = _workspace()
     api = _client(organisation, member, agent, workflow, as_agent=as_agent)
 
-    opened = api.post(
-        "/v1/agents/sessions/",
-        {
-            "schemaVersion": 1,
-            "workflowId": str(workflow.id),
-            "idempotencyKey": "packaged-payloads-recorded",
-            "client": client or _CLIENT,
-        },
-        format="json",
-    )
-    assert opened.status_code == 201, opened.content
-    session = opened.json()
-    values = _placeholders(session)
-    api.credentials(HTTP_X_PHASE_SESSION_CREDENTIAL=session["sessionCredential"])
-    base = f"/v1/agents/sessions/{session['sessionUid']}"
+    envelope = {
+        "schemaVersion": 1,
+        "workflowId": str(workflow.id),
+        "run": _RUN,
+        "client": client or _CLIENT,
+    }
+
+    def call(endpoint, **extra):
+        return api.post(
+            f"/v1/agents/runtime/{endpoint}/", {**envelope, **extra}, format="json"
+        )
+
+    started = call("config")
+    assert started.status_code == 200, started.content
+    values = {_RUN: "<run>", **_placeholders(started.json())}
     return {
-        "open": _recorded(opened, values),
-        "discover": _recorded(api.get(f"{base}/discover/"), values),
-        "config": _recorded(api.get(f"{base}/config/"), values),
-        "capabilities": _recorded(api.get(f"{base}/capabilities/"), values),
-        "context": _recorded(api.get(f"{base}/context/"), values),
+        "config": _recorded(started, values),
+        # What a proxy gets each time it refreshes.
+        "refresh": _recorded(call("config"), values),
+        "capabilities": _recorded(call("capabilities"), values),
+        "context": _recorded(call("context"), values),
         "context_postgres": _recorded(
-            api.get(f"{base}/context/", {"serviceType": "postgres"}), values
+            call("context", serviceType="postgres"), values
         ),
     }
 
@@ -301,17 +295,20 @@ def test_packaged_responses_match_the_recorded_copy(monkeypatch):
 
     exchanges = packaged_exchanges(monkeypatch)
 
+    # A refresh is the same call as a start, and gets the same answer: the
+    # same decoys, and a generation that reading config did not move.
+    assert exchanges.pop("refresh") == exchanges["config"]
     assert set(exchanges) == set(recorded)
     for name, body in exchanges.items():
         assert body == recorded[name], name
     # The recording is of real payloads, not of an error envelope.
-    assert '"secretMaterial":{"accessKeyId":"AKIAABCDEFGHIJKLMNOP"' in recorded["open"]
-    assert '"injections"' not in recorded["open"]
+    assert '"secretMaterial":{"accessKeyId":"AKIAABCDEFGHIJKLMNOP"' in recorded["config"]
+    assert '"injections"' not in recorded["config"]
     assert not any('"valueFormats"' in body for body in exchanges.values())
 
 
 @pytest.mark.django_db
-def test_an_agent_token_session_gets_the_same_packaged_payloads(monkeypatch):
+def test_an_agent_token_gets_the_same_packaged_payloads(monkeypatch):
     """Nothing is added for a client that can open sealed values when no
     Connection of the Workflow is released that way."""
 
@@ -332,6 +329,7 @@ def test_an_agent_token_session_gets_the_same_packaged_payloads(monkeypatch):
         },
     )
 
+    assert exchanges.pop("refresh") == exchanges["config"]
     for name, body in exchanges.items():
         assert body == recorded[name], name
-    assert "agentKey" not in exchanges["open"]
+    assert "agentKey" not in exchanges["config"]

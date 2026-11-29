@@ -115,25 +115,29 @@ def runtime(db):
     }
 
 
-def _open_session(runtime):
-    response = runtime["client"].post(
-        "/v1/agents/sessions/",
-        {
-            "schemaVersion": 1,
-            "workflowId": str(runtime["workflow"].id),
-            "idempotencyKey": "agent-events",
-            "client": {
-                "name": "phase-cli",
-                "version": "1.0.0",
-                "supportedSchemaVersions": [1],
-                "protocols": ["http"],
-                "injectionActions": ["aws_sigv4"],
-                "features": ["provider_rules"],
-            },
+def _envelope(runtime):
+    """What every runtime call of one proxy start carries."""
+
+    return {
+        "schemaVersion": 1,
+        "workflowId": str(runtime["workflow"].id),
+        "run": "agent-events-run",
+        "client": {
+            "name": "phase-cli",
+            "version": "1.0.0",
+            "supportedSchemaVersions": [1],
+            "protocols": ["http"],
+            "injectionActions": ["aws_sigv4"],
+            "features": ["provider_rules"],
         },
-        format="json",
+    }
+
+
+def _fetch_config(runtime):
+    response = runtime["client"].post(
+        "/v1/agents/runtime/config/", _envelope(runtime), format="json"
     )
-    assert response.status_code == 201, response.content
+    assert response.status_code == 200, response.content
     return response.json()
 
 
@@ -174,25 +178,26 @@ def _parsed_batch(event):
 
 @pytest.mark.django_db
 def test_cli_events_are_stored_once_and_listed_in_the_console(runtime):
-    session = _open_session(runtime)
-    grant_id = session["connections"][0]["grantId"]
+    grant_id = _fetch_config(runtime)["connections"][0]["grantId"]
     batch = {
-        "schemaVersion": 1,
+        **_envelope(runtime),
         "batchId": "batch-sts-0001",
         "events": [_sts_event(grant_id)],
     }
 
     def ship():
         return runtime["client"].post(
-            f"/v1/agents/sessions/{session['sessionUid']}/events/",
-            batch,
-            format="json",
-            HTTP_X_PHASE_SESSION_CREDENTIAL=session["sessionCredential"],
+            "/v1/agents/runtime/events/", batch, format="json"
         )
 
     first = ship()
     assert first.status_code == 202, first.content
-    assert (first.json()["accepted"], first.json()["duplicates"]) == (1, 0)
+    assert first.json() == {
+        "schemaVersion": 1,
+        "batchId": "batch-sts-0001",
+        "accepted": 1,
+        "duplicates": 0,
+    }
 
     # The CLI retries a batch until it sees a 202, so a retry must not add rows.
     retry = ship()
@@ -213,7 +218,7 @@ def test_cli_events_are_stored_once_and_listed_in_the_console(runtime):
               proxyDecision
               credentialAction
               connection { name }
-              session { sessionUid }
+              run
             }
           }
         }
@@ -235,7 +240,7 @@ def test_cli_events_are_stored_once_and_listed_in_the_console(runtime):
             "proxyDecision": "ALLOW",
             "credentialAction": "aws_sigv4",
             "connection": {"name": "AWS connection"},
-            "session": {"sessionUid": session["sessionUid"]},
+            "run": "agent-events-run",
         }
     ]
 

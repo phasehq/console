@@ -21,7 +21,6 @@ from api.models import (
     AgentMembership,
     AgentOrganisationSettings,
     AgentRequest,
-    AgentSession,
     AgentToken,
     AgentWorkflow,
     AgentWorkflowMembership,
@@ -74,12 +73,7 @@ from api.utils.agent_credentials import (
     credential_sets_endpoint,
     resolve_connection_config,
 )
-from api.utils.agent_sessions import (
-    connection_sessions,
-    refresh_workflow_sessions,
-    revoke_agent_session,
-    revoke_agent_sessions,
-)
+from api.utils.agent_runtime import connection_workflow_ids, move_config_generation
 from api.utils.agents import (
     cancel_pending_requests,
     AgentPlanLimitReached,
@@ -114,7 +108,6 @@ from backend.graphene.agents.types import (
     AgentConnectionType,
     AgentMembershipType,
     AgentRequestType,
-    AgentSessionType,
     AgentSettingsType,
     AgentTokenType,
     AgentType,
@@ -233,14 +226,6 @@ def _config_from_credential(registry, service_type, credential):
         return registry.validate_service_config(service_type, config)
     except (CredentialResolutionError, ConfigRegistryError) as exc:
         raise GraphQLError(str(exc)) from exc
-
-
-def _refresh_workflow_sessions(workflow_ids):
-    refresh_workflow_sessions(workflow_ids)
-
-
-def _revoke_connection_sessions(connection):
-    revoke_agent_sessions(connection_sessions([connection.id]))
 
 
 def _lock_active_agent(agent_id):
@@ -423,9 +408,7 @@ class UpdateAgentMutation(graphene.Mutation):
                 setattr(agent, name, value)
             _clean_save(agent, update_fields=[*fields, "updated_at"])
         if agent.status == Agent.DISABLED:
-            revoke_agent_sessions(
-                AgentSession.objects.filter(workflow__agent=agent, revoked_at__isnull=True)
-            )
+            move_config_generation(agent.workflows.values_list("id", flat=True))
         _audit(
             info,
             agent.organisation,
@@ -1037,7 +1020,7 @@ class UpdateAgentConnectionMutation(graphene.Mutation):
             )
 
         if security_changed:
-            _revoke_connection_sessions(connection)
+            move_config_generation(connection_workflow_ids([connection.id]))
         _audit(
             info,
             connection.organisation,
@@ -1332,7 +1315,7 @@ class UpdateAgentAppConnectionMutation(graphene.Mutation):
         if not changes:
             return cls(connection=connection)
         # Their context text names the environments.
-        _refresh_workflow_sessions(workflow_ids)
+        move_config_generation(workflow_ids)
         _audit(
             info,
             connection.organisation,
@@ -1494,7 +1477,7 @@ class AllowAgentConnectionHostMutation(graphene.Mutation):
             connection.host_rules_authored_by = member
             connection.updated_by = member
             _clean_save(connection)
-        _revoke_connection_sessions(connection)
+        move_config_generation(connection_workflow_ids([connection.id]))
         approval_required = host_rules_require_independent_approval(
             service, connection.config or {}
         )
@@ -1562,11 +1545,7 @@ class ApproveAgentConnectionHostRulesMutation(graphene.Mutation):
             connection.host_rules_approved_version = connection.host_rules_version
             connection.updated_by = member
             _clean_save(connection)
-        _refresh_workflow_sessions(
-            connection.workflow_grants.active().values_list(
-                "workflow_id", flat=True
-            )
-        )
+        move_config_generation(connection_workflow_ids([connection.id]))
         _audit(
             info,
             connection.organisation,
@@ -1626,11 +1605,6 @@ class DeleteAgentConnectionMutation(graphene.Mutation):
             cancel_pending_requests(
                 AgentRequest.objects.filter(connection=connection), now
             )
-        revoke_agent_sessions(
-            AgentSession.objects.filter(
-                workflow_id__in=workflow_ids, revoked_at__isnull=True
-            )
-        )
         _audit(
             info,
             initial.organisation,
@@ -1720,7 +1694,7 @@ class SetAgentConnectionPolicyMutation(graphene.Mutation):
                 )
         if changed:
             # Every Workflow granted the Connection is held to the same policy.
-            _refresh_workflow_sessions(workflow_ids)
+            move_config_generation(workflow_ids)
             _audit(
                 info,
                 connection.organisation,
@@ -1828,7 +1802,7 @@ class GrantAgentWorkflowMutation(graphene.Mutation):
             if changed:
                 grant.expires_at = expires_at
                 grant.save(update_fields=["expires_at", "updated_at"])
-        _refresh_workflow_sessions([workflow.id])
+        move_config_generation([workflow.id])
         if created or changed:
             _audit(
                 info,
@@ -1912,7 +1886,7 @@ class RemoveAgentWorkflowGrantAllowMutation(graphene.Mutation):
                 entry for entry in live if entry is not removed
             ]
             grant.save(update_fields=["temporary_allows", "updated_at"])
-        _refresh_workflow_sessions([workflow.id])
+        move_config_generation([workflow.id])
         _audit(
             info,
             workflow.organisation,
@@ -2071,11 +2045,6 @@ class RevokeAgentWorkflowGrantMutation(graphene.Mutation):
             grant = AgentWorkflowGrant.objects.select_related("connection").get(
                 id=grant_id
             )
-        revoke_agent_sessions(
-            AgentSession.objects.filter(
-                workflow_id=workflow.id, revoked_at__isnull=True
-            )
-        )
         _audit(
             info,
             workflow.organisation,
@@ -2155,24 +2124,24 @@ class RevokeAgentTokenMutation(graphene.Mutation):
     @classmethod
     def mutate(cls, root, info, token_id):
         with transaction.atomic():
+            tokens = AgentToken.objects.select_related(
+                "workflow__agent__organisation"
+            ).filter(deleted_at__isnull=True)
             try:
-                token = (
-                    AgentToken.objects.select_for_update(of=("self",))
-                    .select_related("workflow__agent__organisation")
-                    .get(id=token_id, deleted_at__isnull=True)
-                )
+                token = tokens.get(id=token_id)
             except (AgentToken.DoesNotExist, ValueError) as exc:
                 raise GraphQLError("Agent token not found") from exc
             member = organisation_member(info, token.agent.organisation_id)
             require_workflow(member, token.workflow, "read")
             require_role(member, "delete", "AgentTokens")
+            # The Workflow before its token, as the runtime locks them. Both
+            # happen or neither does.
+            move_config_generation([token.workflow_id])
+            try:
+                token = tokens.select_for_update(of=("self",)).get(id=token_id)
+            except AgentToken.DoesNotExist as exc:
+                raise GraphQLError("Agent token not found") from exc
             token.delete()
-            revoke_agent_sessions(
-                AgentSession.objects.filter(
-                    agent_token=token,
-                    revoked_at__isnull=True,
-                )
-            )
         _audit(
             info,
             token.agent.organisation,
@@ -2567,11 +2536,11 @@ class FulfillAgentRequestMutation(graphene.Mutation):
                 )
             )
 
-        # Bump after the Connection lock is released so this never waits on
-        # Session rows while holding the grant lock the runtime takes in the
-        # opposite order, and reach every Workflow that uses the Connection,
-        # not only the requesting one.
-        _refresh_workflow_sessions(granted_workflow_ids)
+        # Move the generation on after the Connection lock is released so this
+        # never waits on a Workflow row while holding the grant lock the
+        # runtime takes in the opposite order, and reach every Workflow that
+        # uses the Connection, not only the requesting one.
+        move_config_generation(granted_workflow_ids)
 
         _audit(
             info,
@@ -2755,33 +2724,3 @@ class SetAgentRequestReviewersMutation(graphene.Mutation):
                 **audit_extra,
             )
         return cls(request=agent_request)
-
-
-class RevokeAgentSessionMutation(graphene.Mutation):
-    class Arguments:
-        session_uid = graphene.String(required=True)
-    session = graphene.Field(AgentSessionType, required=True)
-
-    @classmethod
-    def mutate(cls, root, info, session_uid):
-        try:
-            session = AgentSession.objects.select_related(
-                "organisation", "workflow__agent"
-            ).get(session_uid=session_uid)
-        except (AgentSession.DoesNotExist, ValueError) as exc:
-            raise GraphQLError("Agent session not found") from exc
-        member = organisation_member(info, session.organisation_id)
-        require_workflow(member, session.workflow, "read")
-        require_role(member, "delete", "AgentSessions")
-        revoke_agent_session(session)
-        _audit(
-            info,
-            session.organisation,
-            AuditEvent.DELETE,
-            AuditEvent.AGENT,
-            session.workflow.agent,
-            f"Revoked a session of Agent '{session.workflow.agent.name}'",
-            session_uid=str(session.session_uid),
-            workflow_id=str(session.workflow_id),
-        )
-        return cls(session=session)

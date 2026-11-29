@@ -10,12 +10,12 @@ manifest gives it rules, and no rule or temporary allow can remove it.
 Versioning: the CLI refuses, failing closed, a Connection whose policy has a
 ``version`` above the one it supports, or holds a class, effect or rule kind
 it does not know, and tells the person to update the Phase CLI. It ignores
-unknown keys at the top level of the session payload, of a Connection and of
+unknown keys at the top level of the config payload, of a Connection and of
 a policy. It reads each Connection's ``secretGuard`` members and
 ``environmentBindings`` entries strictly: one it does not know makes only that
 Connection unavailable, with a reason to update the Phase CLI. An injection's
 ``whenAbsent`` is read strictly too, as the one injection setting not
-negotiated when the session opens. So ``POLICY_VERSION`` stays 1 until the
+negotiated with each config call. So ``POLICY_VERSION`` stays 1 until the
 Console adds something to a policy that an older CLI would have to enforce,
 and must be raised when it does; a new ``secretGuard`` or
 ``environmentBindings`` member, or a new ``whenAbsent`` value, is a version
@@ -269,7 +269,7 @@ def live_temporary_allows(entries: Any, now) -> list[dict[str, Any]]:
 def compile_policy(
     stored: Any, temporary_allows: Any, now, *, service_type: Any = None
 ) -> dict[str, Any]:
-    """The policy block of a session payload, in the runtime API's spelling.
+    """The policy block of a config payload, in the runtime API's spelling.
 
     ``service_type`` decides the managed entries, as it does for ``managed_policies``.
     """

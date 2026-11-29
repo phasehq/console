@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 
-from django.db import models, transaction
+from django.db import transaction
 from django.utils import timezone
 from nacl.encoding import RawEncoder
 from nacl.hash import blake2b
@@ -12,7 +12,6 @@ from api.models import (
     AgentConnection,
     AgentMembership,
     AgentRequest,
-    AgentSession,
     AgentToken,
     AgentWorkflow,
     AgentWorkflowMembership,
@@ -141,41 +140,42 @@ def retire_member_agent_authentication(
     workflow_id=None,
     retired_at=None,
 ):
-    """Permanently retire a member's Agent tokens and live sessions in scope.
+    """Permanently retire a member's Agent tokens in scope, and move the
+    config generation of every Workflow in it on.
 
-    Membership rows may be reactivated, but tokens must never be: a reassigned member needs a new token.
+    Membership rows may be reactivated, but tokens must never be: a reassigned
+    member needs a new token. Returns how many tokens were retired.
     """
 
-    from api.utils.agent_sessions import revoke_agent_sessions
+    from api.utils.agent_runtime import move_config_generation
 
     now = retired_at or timezone.now()
     token_filter = {
         "created_by_id": member_id,
         "deleted_at__isnull": True,
     }
-    session_filter = models.Q(opened_by_member_id=member_id) | models.Q(
-        agent_token__created_by_id=member_id
-    )
+    # A member may run a Workflow with their own login, which leaves no row
+    # to find, so every Workflow the change reaches counts as affected.
     if workflow_id is not None:
         token_filter["workflow_id"] = workflow_id
-        session_filter &= models.Q(workflow_id=workflow_id)
+        workflows = AgentWorkflow.objects.filter(id=workflow_id)
     elif agent_id is not None:
         token_filter["workflow__agent_id"] = agent_id
-        session_filter &= models.Q(workflow__agent_id=agent_id)
+        workflows = AgentWorkflow.objects.filter(agent_id=agent_id)
+    else:
+        workflows = AgentWorkflow.objects.filter(
+            organisation__in=OrganisationMember.objects.filter(
+                id=member_id
+            ).values("organisation_id")
+        )
 
-    token_count = AgentToken.objects.filter(**token_filter).update(
+    # Workflows before tokens: the runtime locks a Workflow before its token.
+    move_config_generation(workflows.values_list("id", flat=True))
+    return AgentToken.objects.filter(**token_filter).update(
         deleted_at=now,
         updated_at=now,
         wrapped_key_share="",
     )
-    session_ids = list(
-        AgentSession.objects.filter(
-            session_filter,
-            revoked_at__isnull=True,
-        ).values_list("pk", flat=True)
-    )
-    revoke_agent_sessions(session_ids)
-    return token_count, len(session_ids)
 
 
 @transaction.atomic

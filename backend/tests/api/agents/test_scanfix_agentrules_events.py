@@ -18,7 +18,7 @@ from .app_secrets import (
     secrets_url,
     token_client,
 )
-from .custom_connections import graphql, member_client, open_session
+from .custom_connections import fetch_config, graphql, member_client, post_events
 
 
 NEWEST_PAGE = """query($o: ID!, $a: ID!) {
@@ -48,23 +48,19 @@ def _proxy_event(**overrides):
     }
 
 
-def _post(client, session, events):
-    return client.post(
-        f"/v1/agents/sessions/{session['sessionUid']}/events/",
-        {"schemaVersion": 1, "batchId": f"agentrules-{uuid4().hex}", "events": events},
-        format="json",
-    )
+def _post(client, events):
+    return post_events(client, events, batch_id=f"agentrules-{uuid4().hex}")
 
 
 @pytest.fixture
 def reporting(lab):
-    """A live session of the lab's Workflow, and its member able to read Logs."""
+    """A proxy of the lab's Workflow, and its member able to read Logs."""
 
     role = lab.member.role
     role.permissions["permissions"]["Logs"] = ["read"]
     role.save()
     lab.client = member_client(lab)
-    lab.session = open_session(lab.client, lab.workflow)
+    fetch_config(lab.client, lab.workflow)
     return lab
 
 
@@ -74,7 +70,6 @@ def test_an_event_dated_after_it_arrives_is_stored_at_its_arrival(reporting):
 
     response = _post(
         reporting.client,
-        reporting.session,
         [_proxy_event(eventId="late-1", createdAt=future.isoformat())],
     )
 
@@ -90,7 +85,6 @@ def test_an_event_dated_before_it_arrives_keeps_its_own_time(reporting):
 
     response = _post(
         reporting.client,
-        reporting.session,
         [_proxy_event(eventId="on-time-1", createdAt=earlier.isoformat())],
     )
 
@@ -105,7 +99,6 @@ def test_future_dated_events_never_hide_a_newer_console_event_from_the_newest_pa
     future = (timezone.now() + timedelta(days=365)).isoformat()
     response = _post(
         reporting.client,
-        reporting.session,
         [_proxy_event(createdAt=future) for _ in range(26)],
     )
     assert response.status_code == 202, response.content

@@ -112,7 +112,7 @@ _URI_SCHEME_MATCHER_VALUE = re.compile(r"^[a-z][a-z0-9+.-]{0,63}$")
 # service has a secret guard: it enforces it from the manifest instead of from
 # a copy of its own.
 PROVIDER_RULES_FEATURE = "provider_rules"
-# The client rejects the whole session on a name outside these limits.
+# The client rejects the whole config on a name outside these limits.
 _MAX_CREDENTIAL_ENVIRONMENT_NAMES = 64
 _MAX_CREDENTIAL_ENVIRONMENT_LENGTH = 128
 _MAX_PROVIDER_RULES = 256
@@ -1315,7 +1315,7 @@ def _validate_service(document: Mapping[str, Any], path: Path) -> dict[str, Any]
             document["secret_guard"], aws=aws, location=f"{location}.secret_guard"
         )
     # The client refuses an AWS Connection that arrives without it, so a
-    # manifest missing it fails here rather than in a member's session.
+    # manifest missing it fails here rather than in a member's proxy.
     if aws and secret_guard is None:
         raise ConfigRegistryError(
             f"{location}: a service signed with {_AWS_INJECTION} needs secret_guard"

@@ -35,12 +35,13 @@ from .custom_connections import (
     agent_client,
     approve,
     ask,
+    fetch_config,
     filed,
+    for_workflow,
     graphql,
     info,
-    open_session,
     refused,
-    session_get,
+    runtime_post,
 )
 
 
@@ -50,8 +51,7 @@ def _ids(environments):
 
 def _session(lab):
     client, _ = agent_client(lab)
-    open_session(client, lab.workflow)
-    return client
+    return for_workflow(client, lab.workflow)
 
 
 def _app_access(lab, client=None, **action):
@@ -849,26 +849,27 @@ def test_approving_an_allow_or_a_renewal_needs_the_member_to_reach_the_app(lab):
     approve(lab, allow, lab.approver_info)
 
 
-# --- Sessions and context ------------------------------------------------------
+# --- Config and context ------------------------------------------------------
 
 
 @pytest.mark.django_db
-def test_a_session_opens_for_a_workflow_with_only_an_app_connection(lab):
+def test_a_config_is_sent_for_a_workflow_with_only_an_app_connection(lab):
     connection = app_connection(lab, [lab.dev], name="Orders dev")
     grant_app(lab, connection)
     client, _ = agent_client(lab)
 
-    opened = open_session(client, lab.workflow)
+    opened = fetch_config(client, lab.workflow)
 
     assert opened["connections"] == []
     [entry] = opened["appConnections"]
     assert entry["connectionId"] == str(connection.id)
     assert entry["access"]["read"] == {"effect": "allow"}
-    for endpoint in ("config", "discover"):
-        body = session_get(client, opened, endpoint)
-        assert body["connections"] == []
-        assert [item["connectionId"] for item in body["appConnections"]] == [str(connection.id)]
-    context = session_get(client, opened, "context")["markdown"]
+    refreshed = runtime_post(client)
+    assert refreshed["connections"] == []
+    assert [item["connectionId"] for item in refreshed["appConnections"]] == [
+        str(connection.id)
+    ]
+    context = runtime_post(client, "context")["markdown"]
     assert "### App secrets" in context
     assert "orders-service" in context and str(lab.app.id) in context
     assert "Development" in context
@@ -883,10 +884,10 @@ def test_expired_app_grants_are_listed_with_the_other_expired_connections(lab):
     grant_app(lab, connection, expires_at=timezone.now() - timedelta(minutes=1))
     client, _ = agent_client(lab)
 
-    opened = open_session(client, lab.workflow)
+    opened = fetch_config(client, lab.workflow)
 
     assert opened["appConnections"] == []
-    for body in (opened, session_get(client, opened, "config"), session_get(client, opened, "discover")):
+    for body in (opened, runtime_post(client)):
         [expired] = body["expiredConnections"]
         assert expired["connectionId"] == str(connection.id)
         assert expired["serviceType"] == "phase_app"
@@ -920,21 +921,21 @@ def test_app_connections_sit_beside_proxy_connections(lab):
     grant_app(lab, app_connection(lab, [lab.dev]))
     client, _ = agent_client(lab)
 
-    opened = open_session(client, lab.workflow)
+    opened = fetch_config(client, lab.workflow)
 
     assert [item["connectionId"] for item in opened["connections"]] == [str(custom.id)]
     assert len(opened["appConnections"]) == 1
-    assert session_get(client, opened, "config")["appConnections"]
+    assert runtime_post(client)["appConnections"]
 
 
 @pytest.mark.django_db
-def test_an_app_connection_whose_app_lost_sse_never_fails_a_session(lab):
+def test_an_app_connection_whose_app_lost_sse_never_fails_a_config(lab):
     grant_app(lab, app_connection(lab, [lab.dev]))
     lab.app.sse_enabled = False
     lab.app.save()
     client, _ = agent_client(lab)
 
-    opened = open_session(client, lab.workflow)
+    opened = fetch_config(client, lab.workflow)
 
     assert opened["connections"] == []
 

@@ -7,13 +7,13 @@ from graphql import GraphQLError
 from api.models import (
     Agent,
     AgentMembership,
+    AgentWorkflow,
     AgentWorkflowMembership,
     CustomUser,
     Organisation,
     OrganisationMember,
     Role,
 )
-from api.utils.agent_sessions import create_agent_session
 from api.utils.rest import get_agent_token
 from backend.schema import schema
 from backend.graphene.agents.mutations import (
@@ -197,26 +197,14 @@ def test_owner_manages_exact_workflow_scope_and_removal(management):
         name="second workflow",
     ).minted
     second_token = second_minted.token
-    first_direct, _, _ = create_agent_session(
-        agent=created.agent,
-        workflow=created.default_workflow,
-        opened_by_member=assignee,
-    )
-    first_token_session, _, _ = create_agent_session(
-        agent=created.agent,
-        workflow=created.default_workflow,
-        agent_token=first_token,
-    )
-    second_direct, _, _ = create_agent_session(
-        agent=created.agent,
-        workflow=second,
-        opened_by_member=assignee,
-    )
-    second_token_session, _, _ = create_agent_session(
-        agent=created.agent,
-        workflow=second,
-        agent_token=second_token,
-    )
+
+    def generations():
+        return [
+            AgentWorkflow.objects.get(pk=workflow.pk).config_generation
+            for workflow in (created.default_workflow, second)
+        ]
+
+    before = generations()
 
     UpdateAgentMemberWorkflowsMutation.mutate(
         None,
@@ -224,19 +212,13 @@ def test_owner_manages_exact_workflow_scope_and_removal(management):
         membership_id=assigned.id,
         workflow_ids=[second.id],
     )
-    for session in (
-        first_direct,
-        first_token_session,
-        second_direct,
-        second_token_session,
-    ):
-        session.refresh_from_db()
-    assert first_direct.revoked_at is not None
-    assert first_token_session.revoked_at is not None
-    assert second_direct.revoked_at is None
-    assert second_token_session.revoked_at is None
+    # Only the Workflow the member left: a config being built for it, by the
+    # member's own login or by a token of theirs, is not sent.
+    assert generations() == [before[0] + 1, before[1]]
     first_token.refresh_from_db()
+    second_token.refresh_from_db()
     assert first_token.deleted_at is not None
+    assert second_token.deleted_at is None
     assert get_agent_token(
         f"Bearer {first_minted.bearer_token}"
     ) is None

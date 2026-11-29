@@ -1,6 +1,5 @@
-"""The Agents overview and session listing load once an Agent has tokens and
-sessions. Both relations hang off the Workflow, not the Agent, and sessions are
-keyed by session_uid."""
+"""The Agents overview loads once an Agent has tokens and has been run. Its
+tokens hang off the Workflow, not the Agent, and nothing lists its runs."""
 
 from datetime import timedelta
 
@@ -84,11 +83,11 @@ def agent_org(db):
         },
     )
     response = client.post(
-        "/v1/agents/sessions/",
+        "/v1/agents/runtime/config/",
         {
             "schemaVersion": 1,
             "workflowId": str(workflow.id),
-            "idempotencyKey": "agent-queries",
+            "run": "agent-queries",
             "client": {
                 "name": "phase-cli",
                 "version": "1.0.0",
@@ -100,12 +99,11 @@ def agent_org(db):
         },
         format="json",
     )
-    assert response.status_code == 201, response.content
+    assert response.status_code == 200, response.content
     return {
         "organisation": organisation,
         "member": member,
         "agent": agent,
-        "session_uid": response.json()["sessionUid"],
     }
 
 
@@ -116,7 +114,7 @@ def _execute(query, member, variables):
 
 
 @pytest.mark.django_db
-def test_agents_query_lists_tokens_and_sessions(agent_org):
+def test_agents_query_lists_tokens_and_when_the_agent_was_last_seen(agent_org):
     result = _execute(
         """
         query Agents($organisationId: ID!) {
@@ -124,7 +122,7 @@ def test_agents_query_lists_tokens_and_sessions(agent_org):
             name
             workflows { id }
             tokens { name }
-            sessions { sessionUid }
+            lastSeenAt
           }
         }
         """,
@@ -137,30 +135,69 @@ def test_agents_query_lists_tokens_and_sessions(agent_org):
     assert agent["name"] == "Queries Agent"
     assert len(agent["workflows"]) == 1
     assert [token["name"] for token in agent["tokens"]] == ["laptop"]
-    assert [session["sessionUid"] for session in agent["sessions"]] == [
-        agent_org["session_uid"]
+    # The config call the fixture made is what touched it.
+    assert agent["lastSeenAt"] is not None
+
+
+def _schema_names():
+    """Every type, field and argument of the schema, by name."""
+
+    names = set()
+    for type_name, graphql_type in schema.graphql_schema.type_map.items():
+        if type_name.startswith("__"):
+            continue
+        names.add(type_name)
+        for field_name, field in (getattr(graphql_type, "fields", None) or {}).items():
+            names.add(f"{type_name}.{field_name}")
+            for argument in getattr(field, "args", None) or {}:
+                names.add(f"{type_name}.{field_name}({argument})")
+    return names
+
+
+def test_the_schema_has_nothing_left_of_an_agents_sessions():
+    names = _schema_names()
+    # The walk reaches what it has to: fields, and the arguments of fields.
+    assert "Query.agentEvents(workflowId)" in names
+    assert "AgentType.tokens" in names
+
+    left = sorted(
+        name
+        for name in names
+        if "session" in name.lower() and "agent" in name.lower()
+    )
+
+    assert left == []
+
+
+def test_an_event_carries_the_run_that_reported_it_and_no_decision_nothing_records():
+    types = schema.graphql_schema.type_map
+
+    assert "AgentEventType.run" in _schema_names()
+    [decisions] = [
+        graphql_type
+        for name, graphql_type in types.items()
+        if name.endswith("AgentEventProxyDecisionChoices")
     ]
+    assert sorted(decisions.values) == ["ALLOW", "ASK", "BLOCK", "ERROR"]
 
 
 @pytest.mark.django_db
-def test_agent_sessions_query_lists_the_open_session(agent_org):
+def test_no_event_can_be_filtered_by_a_decision_nothing_records(agent_org):
     result = _execute(
         """
-        query AgentSessions($organisationId: ID!, $agentId: ID!) {
-          agentSessions(organisationId: $organisationId, agentId: $agentId) {
-            sessionUid
+        query($organisationId: ID!) {
+          agentEvents(organisationId: $organisationId, proxyDecision: "auth_deny") {
+            hasMore
           }
         }
         """,
         agent_org["member"],
-        {
-            "organisationId": str(agent_org["organisation"].id),
-            "agentId": str(agent_org["agent"].id),
-        },
+        {"organisationId": str(agent_org["organisation"].id)},
     )
 
-    assert result.errors is None, result.errors
-    assert result.data["agentSessions"] == [{"sessionUid": agent_org["session_uid"]}]
+    assert [error.message for error in result.errors] == [
+        "Unsupported Agent event proxy decision"
+    ]
 
 
 def _setup_request(agent_org, *, expires_at, name="AWS deploy"):

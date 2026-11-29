@@ -17,13 +17,13 @@ from .custom_connections import (
     bearer_definition,
     custom_connection,
     filed,
+    for_workflow,
     generation,
     grant,
     graphql,
     info,
-    open_session,
     refused,
-    session_get,
+    runtime_post,
     use_test_server_keypair,
     workspace,
 )
@@ -44,7 +44,7 @@ def space(db):
     space.connection = custom_connection(space, bearer_definition(), name="Example API")
     space.grant = grant(space, space.connection)
     space.client, space.full_token = agent_client(space)
-    space.session = open_session(space.client, space.workflow)
+    for_workflow(space.client, space.workflow)
     return space
 
 
@@ -62,7 +62,7 @@ def _action(markdown):
 
 
 def _context(space, **query):
-    return session_get(space.client, space.session, "context", **query)["markdown"]
+    return runtime_post(space.client, "context", **query)["markdown"]
 
 
 # A member's edits
@@ -246,7 +246,7 @@ def test_an_agent_asks_to_change_the_context(space):
 
 def test_approving_writes_the_requested_context(space):
     agent_request = filed(ask(space.client, action=_action(NOTES)))
-    before = generation(space.session)
+    before = generation(space.workflow)
 
     result = approve(space, agent_request)
 
@@ -259,8 +259,8 @@ def test_approving_writes_the_requested_context(space):
     polled = space.client.get(f"/v1/agents/requests/{agent_request.id}/").json()
     assert (polled["status"], polled["runtimeAction"]) == ("approved", "retry")
     assert "Tuesdays" in _context(space)
-    # No Connection changed, so no session is told to fetch its config again.
-    assert generation(space.session) == before
+    # No Connection changed, so no proxy has a config to fetch again.
+    assert generation(space.workflow) == before
     audit = AuditEvent.objects.get(
         resource_type=AuditEvent.AGENT_REQUEST, resource_id=str(agent_request.id)
     )

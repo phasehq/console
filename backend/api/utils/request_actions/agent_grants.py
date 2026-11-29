@@ -38,7 +38,7 @@ from api.utils.agent_config.access_policy import (
     live_temporary_allows,
     validate_allow,
 )
-from api.utils.agent_sessions import refresh_workflow_sessions
+from api.utils.agent_runtime import move_config_generation
 
 from . import ActionError, ActionHandler, AppliedAction, fit_title, register
 from .agent_connections import (
@@ -75,12 +75,12 @@ _BLOCKED_CALL_CLASSES = frozenset({*USER_CLASSES, CREDENTIAL_MINTING})
 
 
 def _refresh_after_commit(workflow_id):
-    """Tell the Workflow's live sessions to fetch their config again once the
-    approval commits. The runtime locks a session and then a grant, so touching
-    session rows while this transaction holds the grant lock would take the two
-    in the opposite order."""
+    """Move the Workflow's config generation on once the approval commits.
+    The runtime locks a Workflow and then a grant, so touching the Workflow
+    row while this transaction holds the grant lock would take the two in the
+    opposite order."""
 
-    transaction.on_commit(lambda: refresh_workflow_sessions([workflow_id]))
+    transaction.on_commit(lambda: move_config_generation([workflow_id]))
 
 
 def _blocked_call(value):

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from django.db import DatabaseError, connection as db_connection, transaction
 from django.test import RequestFactory, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from graphql import GraphQLError
 from rest_framework.test import APIClient
@@ -14,8 +15,8 @@ from api.models import (
     AgentConnection,
     AgentEvent,
     AgentMembership,
+    AgentDecoy,
     AgentRequest,
-    AgentSession,
     AgentWorkflow,
     AgentWorkflowGrant,
     AgentWorkflowMembership,
@@ -26,7 +27,6 @@ from api.models import (
     ProviderCredentials,
     Role,
 )
-from api.utils.agent_sessions import create_agent_session
 from api.utils.agents import (
     close_agent_request,
     create_agent_with_default_workflow,
@@ -34,7 +34,6 @@ from api.utils.agents import (
 )
 from api.utils.agent_credentials import (
     CredentialResolutionError,
-    ResolvedCredential,
     resolve_agent_credential,
 )
 from api.utils.crypto import encrypt_asymmetric, get_server_keypair
@@ -58,18 +57,58 @@ from backend.graphene.agents.mutations import (
     GrantAgentWorkflowMutation,
     MintAgentTokenMutation,
     ResolveAgentRequestMutation,
-    RevokeAgentSessionMutation,
     RevokeAgentTokenMutation,
     RevokeAgentWorkflowGrantMutation,
     UpdateAgentConnectionMutation,
     UpdateAgentWorkflowMutation,
 )
-from api.views.agents.base import AgentRuntimeError
-from api.views.agents.runtime import resolve_workflow_config
+from api.views.agents.base import AgentCaller, AgentRuntimeError
+from api.views.agents.runtime import prepare_workflow, resolve_workflow_config
 from api.views.agents.views import _request_response
 
 
 _ACTIONS = ["create", "read", "update", "delete"]
+# An AWS Connection reaches only a client that enforces its rules.
+_AWS_CLIENT = {"features": ["provider_rules"], "injectionActions": ["aws_sigv4"]}
+
+
+def _caller(contract, workflow=None, **client):
+    """A member's login calling the runtime for a Workflow."""
+
+    return AgentCaller(
+        organisation=contract["organisation"],
+        workflow=workflow or contract["workflow"],
+        member=contract["member"],
+        client=client,
+    )
+
+
+def _config(caller):
+    """A proxy's config, built as the config route builds it."""
+
+    return resolve_workflow_config(caller, prepare_workflow(caller.workflow))
+
+
+def _member_client(contract):
+    client = APIClient()
+    client.force_authenticate(
+        user=contract["member"].user,
+        token={
+            "auth_type": "User",
+            "org_member": contract["member"],
+            "service_account": None,
+            "agent": None,
+            "agent_token": None,
+            "workflow": None,
+            "organisation": contract["organisation"],
+            "org_only": True,
+        },
+    )
+    return client
+
+
+def _generation(workflow):
+    return AgentWorkflow.objects.get(pk=workflow.pk).config_generation
 
 
 def _member(organisation, label):
@@ -551,19 +590,13 @@ def test_aws_runtime_keeps_live_access_key_server_side_and_emits_stable_decoys(
         connection=connection,
         created_by=contract["member"],
     )
-    session, _, _ = create_agent_session(
-        agent=contract["agent"],
-        workflow=contract["workflow"],
-        opened_by_member=contract["member"],
-        idempotency_key="aws-runtime-direct-access-key",
-        # An AWS Connection reaches only a client that enforces its rules.
-        client_info={"features": ["provider_rules"], "injectionActions": ["aws_sigv4"]},
-    )
+    caller = _caller(contract, **_AWS_CLIENT)
 
-    runtime = resolve_workflow_config(session)
+    runtime = _config(caller)
     first = runtime["connections"][0]
-    second = resolve_workflow_config(session)["connections"][0]
-    discover = resolve_workflow_config(session, include_secrets=False)["connections"][0]
+    # A refresh, and another proxy of the same Workflow.
+    second = _config(caller)["connections"][0]
+    another = _config(_caller(contract, **_AWS_CLIENT))["connections"][0]
 
     fake_access_key = first["identifiers"]["access_key_id"]
     assert fake_access_key.startswith("AKIA")
@@ -589,7 +622,7 @@ def test_aws_runtime_keeps_live_access_key_server_side_and_emits_stable_decoys(
     }
     assert str(grant.id) == first["grant_id"]
     assert second["identifiers"]["access_key_id"] == fake_access_key
-    assert discover["identifiers"]["access_key_id"] == fake_access_key
+    assert another["identifiers"]["access_key_id"] == fake_access_key
     for field in (
         "grant_id",
         "connection_id",
@@ -612,39 +645,66 @@ def test_aws_runtime_keeps_live_access_key_server_side_and_emits_stable_decoys(
         "agent_env",
         "environment_bindings",
     ):
-        assert discover.get(field) == first.get(field)
-    assert "secret_material" not in discover
+        assert second.get(field) == first.get(field)
+        assert another.get(field) == first.get(field)
+    assert second["secret_material"] == first["secret_material"]
+    # One decoy for each field of the grant, however often it is asked for.
+    assert AgentDecoy.objects.filter(grant=grant).count() == len(
+        {**first["decoy_material"], "access_key_id": fake_access_key}
+    )
+
+
+@pytest.mark.django_db
+def test_building_a_config_keeps_nothing_but_the_grants_decoys(contract):
+    """Nothing is saved for a run: a config the Console has built before costs
+    it no write at all."""
+
+    credential, _ = _encrypted_aws_credential(contract)
+    connection = AgentConnection.objects.create(
+        organisation=contract["organisation"],
+        name="AWS deploy",
+        service_type="aws",
+        config=get_config_registry().validate_service_config("aws", {}),
+        authentication=credential,
+        state=AgentConnection.ACTIVE,
+        created_by=contract["member"],
+        updated_by=contract["member"],
+    )
+    grant = AgentWorkflowGrant.objects.create(
+        organisation=contract["organisation"],
+        workflow=contract["workflow"],
+        connection=connection,
+        created_by=contract["member"],
+    )
+    caller = _caller(contract, **_AWS_CLIENT)
+    before = AgentWorkflow.objects.filter(pk=contract["workflow"].pk).values().get()
+
+    _config(caller)
+
+    decoys = set(AgentDecoy.objects.values_list("id", "grant_id", "decoy_value"))
+    assert {grant_id for _, grant_id, _ in decoys} == {str(grant.id)}
+    with CaptureQueriesContext(db_connection) as queries:
+        _config(caller)
+    writes = [
+        query["sql"]
+        for query in queries.captured_queries
+        if query["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
+    ]
+    assert writes == []
+    assert set(AgentDecoy.objects.values_list("id", "grant_id", "decoy_value")) == decoys
+    assert AgentWorkflow.objects.filter(pk=contract["workflow"].pk).values().get() == before
 
 
 @pytest.mark.django_db
 @override_settings(CORS_ALLOWED_ORIGINS=["http://localhost"])
 def test_postgres_setup_derives_endpoint_and_keeps_password_server_side(contract):
-    session, session_credential, _ = create_agent_session(
-        agent=contract["agent"],
-        workflow=contract["workflow"],
-        opened_by_member=contract["member"],
-        idempotency_key="postgres-provider-setup",
-    )
-    client = APIClient()
-    client.force_authenticate(
-        user=contract["member"].user,
-        token={
-            "auth_type": "User",
-            "org_member": contract["member"],
-            "service_account": None,
-            "agent": None,
-            "agent_token": None,
-            "workflow": None,
-            "organisation": contract["organisation"],
-            "org_only": True,
-        },
-    )
-    client.credentials(HTTP_X_PHASE_SESSION_CREDENTIAL=session_credential)
+    client = _member_client(contract)
 
     response = client.post(
         "/v1/agents/requests/",
         {
             "schemaVersion": 1,
+            "workflowId": str(contract["workflow"].id),
             "kind": "setup",
             "serviceType": "postgres",
             "credentialProvider": "postgres",
@@ -687,7 +747,7 @@ def test_postgres_setup_derives_endpoint_and_keeps_password_server_side(contract
     assert str(connection.host_rules_authored_by_id) == str(contract["member"].id)
     assert result.runtime_action == "restart_required"
 
-    runtime = resolve_workflow_config(session)
+    runtime = _config(_caller(contract))
     binding = runtime["connections"][0]
     assert binding["hosts"] == connection.config["hosts"]
     assert binding["identifiers"]["username"] == live["username"]
@@ -1139,13 +1199,6 @@ def test_agent_management_mutations_write_audit_events(contract):
     minted = MintAgentTokenMutation.mutate(
         None, info, agent_id=agent.id, workflow_id=workflow.id, name="ci"
     ).minted
-    session, _, _ = create_agent_session(
-        agent=agent,
-        workflow=workflow,
-        opened_by_member=contract["member"],
-        idempotency_key="audited-session",
-    )
-    RevokeAgentSessionMutation.mutate(None, info, session_uid=session.session_uid)
     RevokeAgentTokenMutation.mutate(None, info, token_id=minted.token.id)
     DeleteAgentWorkflowMutation.mutate(None, info, workflow_id=workflow.id)
     agent_request, _ = _setup_request(contract)
@@ -1170,7 +1223,6 @@ def test_agent_management_mutations_write_audit_events(contract):
         (AuditEvent.CREATE, "Created Workflow 'Nightly'"),
         (AuditEvent.UPDATE, "Updated Workflow 'Nightly builds'"),
         (AuditEvent.CREATE, "Minted reveal-once token 'ci'"),
-        (AuditEvent.DELETE, "Revoked a session"),
         (AuditEvent.DELETE, "Revoked token 'ci'"),
         (AuditEvent.DELETE, "Deleted Workflow 'Nightly builds'"),
         (AuditEvent.DELETE, f"Deleted Agent '{agent.name}'"),
@@ -1218,27 +1270,21 @@ def test_editing_a_bound_postgres_credential_moves_its_connection(contract):
         connection=connection,
         created_by=contract["member"],
     )
-    session, _, _ = create_agent_session(
-        agent=contract["agent"],
-        workflow=contract["workflow"],
-        opened_by_member=contract["member"],
-        idempotency_key="postgres-credential-edit",
-    )
-    generation = session.config_generation
+    generation = _generation(contract["workflow"])
     version = connection.host_rules_version
 
-    # A password rotation leaves the Connection alone and refreshes live sessions.
+    # A password rotation leaves the Connection alone and moves the generation
+    # of the Workflows that use it.
     credential = _update_credential(
         contract,
         credential,
         {**live, "password": "rotated-password-sentinel"},
     )
     connection.refresh_from_db()
-    session.refresh_from_db()
     assert connection.host_rules_version == version
-    assert session.config_generation == generation + 1
+    assert _generation(contract["workflow"]) == generation + 1
 
-    # A new endpoint moves the Connection with it and restarts its sessions.
+    # A new endpoint moves the Connection with it, and the generation again.
     _update_credential(
         contract,
         credential,
@@ -1251,19 +1297,13 @@ def test_editing_a_bound_postgres_credential_moves_its_connection(contract):
         },
     )
     connection.refresh_from_db()
-    session.refresh_from_db()
     host = connection.config["hosts"][0]
     assert (host["value"], host["port"]) == ("replica.internal.example", 6432)
     assert connection.config["database"] == "analytics"
     assert connection.host_rules_version != version
-    assert session.revoked_at is not None
-    fresh, _, _ = create_agent_session(
-        agent=contract["agent"],
-        workflow=contract["workflow"],
-        opened_by_member=contract["member"],
-        idempotency_key="postgres-credential-moved",
-    )
-    runtime = resolve_workflow_config(fresh)
+    assert _generation(contract["workflow"]) == generation + 2
+    # The next config a proxy fetches carries the move.
+    runtime = _config(_caller(contract))
     assert runtime["connections"][0]["connection_config"] == connection.config
 
     event = AuditEvent.objects.get(
@@ -1439,12 +1479,6 @@ def test_postgres_runtime_fails_closed_when_credential_routing_drifts(contract):
         connection=connection,
         created_by=contract["member"],
     )
-    session, _, _ = create_agent_session(
-        agent=contract["agent"],
-        workflow=contract["workflow"],
-        opened_by_member=contract["member"],
-        idempotency_key="postgres-routing-drift",
-    )
     drifted, _ = _encrypted_postgres_values(
         username=live["username"],
         password=live["password"],
@@ -1455,90 +1489,8 @@ def test_postgres_runtime_fails_closed_when_credential_routing_drifts(contract):
     credential.save(update_fields=["credentials"])
 
     with pytest.raises(AgentRuntimeError) as exc_info:
-        resolve_workflow_config(session)
+        _config(_caller(contract))
     assert exc_info.value.code == "credential_resolution_failed"
-
-
-@pytest.mark.django_db
-def test_discover_reuses_safe_assume_role_runtime_without_resolving_again(
-    contract, monkeypatch
-):
-    credential = _credential(contract, provider="aws_assume_role")
-    connection = AgentConnection.objects.create(
-        organisation=contract["organisation"],
-        name="AWS role",
-        service_type="aws",
-        config=get_config_registry().validate_service_config("aws", {}),
-        authentication=credential,
-        state=AgentConnection.ACTIVE,
-        created_by=contract["member"],
-        updated_by=contract["member"],
-    )
-    AgentWorkflowGrant.objects.create(
-        organisation=contract["organisation"],
-        workflow=contract["workflow"],
-        connection=connection,
-        created_by=contract["member"],
-    )
-    session, _, _ = create_agent_session(
-        agent=contract["agent"],
-        workflow=contract["workflow"],
-        opened_by_member=contract["member"],
-        idempotency_key="aws-runtime-assume-role-snapshot",
-        # An AWS Connection reaches only a client that enforces its rules.
-        client_info={"features": ["provider_rules"], "injectionActions": ["aws_sigv4"]},
-    )
-    expires_at = timezone.now() + timedelta(minutes=45)
-    resolution_count = 0
-
-    def resolve_once(*args, **kwargs):
-        nonlocal resolution_count
-        resolution_count += 1
-        return ResolvedCredential(
-            material={
-                "access_key_id": "AKIA" + "R" * 16,
-                "secret_access_key": "runtime-secret",
-                "session_token": "runtime-session-token",
-                "region": "us-west-2",
-            },
-            expires_at=expires_at,
-            generation="assume-role-generation",
-        )
-
-    monkeypatch.setattr(
-        "api.views.agents.runtime.resolve_agent_credential", resolve_once
-    )
-
-    opened = resolve_workflow_config(session)["connections"][0]
-    discover = resolve_workflow_config(session, include_secrets=False)["connections"][0]
-
-    assert resolution_count == 1
-    for field in (
-        "grant_id",
-        "connection_id",
-        "connection_name",
-        "credential_id",
-        "credential_name",
-        "credential_provider",
-        "credential_revision",
-        "service_type",
-        "protocol",
-        "hosts",
-        "connection_config",
-        "config_env",
-        "material_generation",
-        "credential_expires_at",
-        "injection",
-        "on_refresh",
-        "identifiers",
-        "decoy_material",
-        "agent_env",
-        "environment_bindings",
-    ):
-        assert discover.get(field) == opened.get(field)
-    assert "secret_material" not in discover
-    assert "secret_access_key" not in str(session.runtime_snapshot)
-    assert "session_token" not in str(session.runtime_snapshot)
 
 
 @pytest.mark.django_db
@@ -1566,32 +1518,13 @@ def test_credential_update_accepts_a_compatible_aws_provider_credential(contract
         connection=connection,
         created_by=contract["member"],
     )
-    _, session_credential, _ = create_agent_session(
-        agent=contract["agent"],
-        workflow=contract["workflow"],
-        opened_by_member=contract["member"],
-        idempotency_key="aws-compatible-credential-update",
-    )
-    client = APIClient()
-    client.force_authenticate(
-        user=contract["member"].user,
-        token={
-            "auth_type": "User",
-            "org_member": contract["member"],
-            "service_account": None,
-            "agent": None,
-            "agent_token": None,
-            "workflow": None,
-            "organisation": contract["organisation"],
-            "org_only": True,
-        },
-    )
-    client.credentials(HTTP_X_PHASE_SESSION_CREDENTIAL=session_credential)
+    client = _member_client(contract)
 
     response = client.post(
         "/v1/agents/requests/",
         {
             "schemaVersion": 1,
+            "workflowId": str(contract["workflow"].id),
             "kind": "credential_update",
             "connectionId": str(connection.id),
             "credentialId": str(replacement.id),
@@ -1645,14 +1578,7 @@ def test_assumed_role_credentials_carry_the_sts_expiry(contract, monkeypatch):
         connection=connection,
         created_by=contract["member"],
     )
-    session, _, _ = create_agent_session(
-        agent=contract["agent"],
-        workflow=contract["workflow"],
-        opened_by_member=contract["member"],
-        idempotency_key="aws-assume-role-expiry",
-        # An AWS Connection reaches only a client that enforces its rules.
-        client_info={"features": ["provider_rules"], "injectionActions": ["aws_sigv4"]},
-    )
+    caller = _caller(contract, **_AWS_CLIENT)
     expiration = timezone.now().replace(microsecond=0) + timedelta(hours=1)
     calls = []
 
@@ -1669,14 +1595,15 @@ def test_assumed_role_credentials_carry_the_sts_expiry(contract, monkeypatch):
         "api.utils.syncing.aws.auth.assume_aws_role", fake_assume_role
     )
 
-    resolved = resolve_agent_credential(credential, session, grant=grant)
+    resolved = resolve_agent_credential(credential, caller, grant=grant)
 
+    # Named after the caller: the member, for a person's login.
     assert calls == [
         (
             "arn:aws:iam::123456789012:role/phase-agent",
             "eu-west-1",
             None,
-            f"phase-agent-{session.pk}",
+            f"phase-agent-{contract['member'].id}",
         )
     ]
     assert resolved.material == {
@@ -1686,9 +1613,13 @@ def test_assumed_role_credentials_carry_the_sts_expiry(contract, monkeypatch):
         "region": "eu-west-1",
     }
     assert resolved.expires_at == expiration
-    runtime = resolve_workflow_config(session)
+    runtime = _config(caller)
     assert runtime["connections"][0]["credential_expires_at"] == expiration
-    # The refresh reuses the role session rather than assuming the role again.
+    # The refresh reuses the keys rather than assuming the role again, and so
+    # does another proxy the same member starts.
+    assert _config(_caller(contract, **_AWS_CLIENT))["connections"][0][
+        "credential_expires_at"
+    ] == expiration
     assert len(calls) == 1
 
 
@@ -1724,12 +1655,7 @@ def test_assumed_role_credentials_are_renewed_near_expiry_and_never_outlive_acce
         connection=connection,
         created_by=contract["member"],
     )
-    session, _, _ = create_agent_session(
-        agent=contract["agent"],
-        workflow=contract["workflow"],
-        opened_by_member=contract["member"],
-        idempotency_key="aws-assume-role-renewal",
-    )
+    caller = _caller(contract)
     lifetimes = [timedelta(minutes=5), timedelta(hours=1)]
     calls = []
 
@@ -1746,17 +1672,20 @@ def test_assumed_role_credentials_are_renewed_near_expiry_and_never_outlive_acce
         "api.utils.syncing.aws.auth.assume_aws_role", fake_assume_role
     )
 
-    first = resolve_agent_credential(credential, session, grant=grant)
+    first = resolve_agent_credential(credential, caller, grant=grant)
     # Credentials about to lapse are renewed instead of reused.
-    second = resolve_agent_credential(credential, session, grant=grant)
-    third = resolve_agent_credential(credential, session, grant=grant)
+    second = resolve_agent_credential(credential, caller, grant=grant)
+    third = resolve_agent_credential(credential, caller, grant=grant)
     assert len(calls) == 2
     assert first.material["access_key_id"] != second.material["access_key_id"]
     assert third.material == second.material
 
-    AgentSession.objects.filter(pk=session.pk).update(revoked_at=timezone.now())
+    # Keys still held for the caller are not handed out once its access ends.
+    AgentWorkflowMembership.objects.filter(workflow=contract["workflow"]).update(
+        deleted_at=timezone.now()
+    )
     with pytest.raises(CredentialResolutionError):
-        resolve_agent_credential(credential, session, grant=grant)
+        resolve_agent_credential(credential, caller, grant=grant)
     assert len(calls) == 2
 
 
@@ -1790,18 +1719,15 @@ def test_assuming_a_role_holds_no_row_locks(contract, monkeypatch):
         connection=connection,
         created_by=contract["member"],
     )
-    session, _, _ = create_agent_session(
-        agent=contract["agent"],
-        workflow=contract["workflow"],
-        opened_by_member=contract["member"],
-        idempotency_key="aws-assume-role-unlocked",
-    )
+    caller = _caller(contract)
     locked = []
 
     def probe_locks():
         try:
             with transaction.atomic():
-                AgentSession.objects.select_for_update(nowait=True).get(pk=session.pk)
+                AgentWorkflow.objects.select_for_update(nowait=True).get(
+                    pk=contract["workflow"].pk
+                )
                 AgentWorkflowGrant.objects.select_for_update(nowait=True).get(
                     pk=grant.pk
                 )
@@ -1826,13 +1752,13 @@ def test_assuming_a_role_holds_no_row_locks(contract, monkeypatch):
         "api.utils.syncing.aws.auth.assume_aws_role", fake_assume_role
     )
 
-    resolve_agent_credential(credential, session, grant=grant)
+    resolve_agent_credential(credential, caller, grant=grant)
 
     assert locked == [False]
 
 
 @pytest.mark.django_db
-def test_fulfilling_a_credential_update_refreshes_every_workflow_on_the_connection(
+def test_fulfilling_a_credential_update_moves_every_workflow_on_the_connection(
     contract,
 ):
     agent_request, connection, _ = _credential_update_request(contract)
@@ -1845,29 +1771,11 @@ def test_fulfilling_a_credential_update_refreshes_every_workflow_on_the_connecti
         connection=connection,
         created_by=contract["member"],
     )
-    requesting, _, _ = create_agent_session(
-        agent=contract["agent"],
-        workflow=contract["workflow"],
-        opened_by_member=contract["member"],
-        idempotency_key="credential-update-requesting",
+    ungranted = create_agent_workflow(
+        agent=contract["agent"], name="Unrelated", created_by=contract["member"]
     )
-    sibling, _, _ = create_agent_session(
-        agent=contract["agent"],
-        workflow=other_workflow,
-        opened_by_member=contract["member"],
-        idempotency_key="credential-update-sibling",
-    )
-    revoked, _, _ = create_agent_session(
-        agent=contract["agent"],
-        workflow=other_workflow,
-        opened_by_member=contract["member"],
-        idempotency_key="credential-update-revoked",
-    )
-    AgentSession.objects.filter(pk=revoked.pk).update(revoked_at=timezone.now())
-    generations = {
-        session.pk: session.config_generation
-        for session in (requesting, sibling, revoked)
-    }
+    workflows = (contract["workflow"], other_workflow, ungranted)
+    before = [_generation(workflow) for workflow in workflows]
     replacement = _credential(contract, name="Replacement AWS credential")
 
     FulfillAgentRequestMutation.mutate(
@@ -1880,11 +1788,13 @@ def test_fulfilling_a_credential_update_refreshes_every_workflow_on_the_connecti
         resolution_note="Rotated.",
     )
 
-    for session in (requesting, sibling, revoked):
-        session.refresh_from_db()
-    assert requesting.config_generation == generations[requesting.pk] + 1
-    assert sibling.config_generation == generations[sibling.pk] + 1
-    assert revoked.config_generation == generations[revoked.pk]
+    # The requesting Workflow, the other one that uses the Connection, and no
+    # Workflow that does not.
+    assert [_generation(workflow) for workflow in workflows] == [
+        before[0] + 1,
+        before[1] + 1,
+        before[2],
+    ]
 
 
 

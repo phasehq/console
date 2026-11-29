@@ -2096,17 +2096,14 @@ class Agent(models.Model):
     @transaction.atomic
     def delete(self, *args, **kwargs):
         from api.utils.agent_access import end_connection_access
-        from api.utils.agent_sessions import revoke_agent_sessions
+        from api.utils.agent_runtime import move_config_generation
         from api.utils.agents import cancel_pending_requests
 
-        session_ids = list(
-            AgentSession.objects.filter(
-                workflow__agent=self, revoked_at__isnull=True
-            ).values_list("pk", flat=True)
-        )
         now = timezone.now()
         # Requests first: fulfilment locks a request before its Connection and grant.
         cancel_pending_requests(AgentRequest.objects.filter(workflow__agent=self), now)
+        # A config being built for any of its Workflows is not sent.
+        move_config_generation(self.workflows.values_list("id", flat=True))
         self.workflows.filter(deleted_at__isnull=True).update(
             deleted_at=now, updated_at=now
         )
@@ -2136,7 +2133,6 @@ class Agent(models.Model):
                 "updated_at",
             ]
         )
-        revoke_agent_sessions(session_ids)
 
     class Meta:
         indexes = [
@@ -2167,6 +2163,10 @@ class AgentWorkflow(models.Model):
         blank=True,
         related_name="agent_workflow_contexts_updated",
     )
+    # Moved on by every change to what the Workflow's runtime config holds or
+    # to who may fetch it. A config is only sent if this did not move while it
+    # was built; reading config never moves it.
+    config_generation = models.PositiveBigIntegerField(default=1)
     created_by = models.ForeignKey(
         OrganisationMember,
         on_delete=models.SET_NULL,
@@ -2187,17 +2187,14 @@ class AgentWorkflow(models.Model):
     @transaction.atomic
     def delete(self, *args, **kwargs):
         from api.utils.agent_access import end_connection_access
-        from api.utils.agent_sessions import revoke_agent_sessions
+        from api.utils.agent_runtime import move_config_generation
         from api.utils.agents import cancel_pending_requests
 
-        session_ids = list(
-            self.sessions.filter(revoked_at__isnull=True).values_list(
-                "pk", flat=True
-            )
-        )
         now = timezone.now()
         # Requests first: fulfilment locks a request before its Connection and grant.
         cancel_pending_requests(self.requests.all(), now)
+        # A config being built for this Workflow is not sent.
+        move_config_generation([self.pk])
         end_connection_access(self.grants.all(), ended_at=now)
         self.memberships.filter(deleted_at__isnull=True).update(
             deleted_at=now, updated_at=now
@@ -2207,7 +2204,6 @@ class AgentWorkflow(models.Model):
         )
         self.deleted_at = now
         self.save(update_fields=["deleted_at", "updated_at"])
-        revoke_agent_sessions(session_ids)
 
     class Meta:
         constraints = [
@@ -2873,119 +2869,6 @@ class AgentToken(models.Model):
         self.save(update_fields=["deleted_at", "wrapped_key_share", "updated_at"])
 
 
-class AgentSession(models.Model):
-    organisation = models.ForeignKey(
-        Organisation, on_delete=models.CASCADE, related_name="agent_sessions"
-    )
-    workflow = models.ForeignKey(
-        AgentWorkflow, on_delete=models.CASCADE, related_name="sessions"
-    )
-    session_uid = models.TextField(default=uuid4, primary_key=True, editable=False)
-    hashed_session_credential = models.CharField(max_length=128)
-    open_idempotency_key = models.CharField(
-        max_length=128, unique=True, null=True, blank=True
-    )
-    expires_at = models.DateTimeField()
-    max_expires_at = models.DateTimeField(null=True, blank=True)
-    revoked_at = models.DateTimeField(null=True, blank=True)
-    config_generation = models.PositiveBigIntegerField(default=1)
-    # Non-secret, Agent-visible provider metadata captured during an authorized
-    # config render. Discover reads this versioned snapshot so it can reproduce
-    # the active proxy environment without decrypting or provisioning a second
-    # credential.
-    runtime_snapshot = models.JSONField(default=dict, blank=True)
-    client_info = models.JSONField(default=dict, blank=True)
-    harness_label = models.CharField(max_length=128, blank=True, default="")
-    agent_token = models.ForeignKey(
-        AgentToken,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="sessions",
-    )
-    opened_by_member = models.ForeignKey(
-        OrganisationMember,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="agent_sessions_opened",
-    )
-    created_at = models.DateTimeField(auto_now_add=True)
-    last_seen_at = models.DateTimeField(auto_now_add=True)
-
-    @property
-    def agent(self):
-        """The Agent this row belongs to, through its Workflow."""
-        return self.workflow.agent
-
-    @property
-    def agent_id(self):
-        return self.workflow.agent_id
-
-    def clean(self):
-        if self.workflow_id and not _same_text_id(
-            self.workflow.organisation_id, self.organisation_id
-        ):
-            raise ValidationError("AgentSession Workflow must belong to its organisation")
-        authenticators = [
-            self.agent_token,
-            self.opened_by_member,
-        ]
-        authenticator_count = sum(
-            authenticator is not None for authenticator in authenticators
-        )
-        if self._state.adding and authenticator_count == 0:
-            raise ValidationError("AgentSession requires exactly one authenticator")
-        if authenticator_count > 1:
-            raise ValidationError("AgentSession requires exactly one authenticator")
-        if self.agent_token_id and not _same_text_id(
-            self.agent_token.workflow_id, self.workflow_id
-        ):
-            raise ValidationError("Agent token is not scoped to this Workflow")
-        authenticator = (
-            self.opened_by_member
-            or (self.agent_token.agent if self.agent_token_id else None)
-        )
-        if authenticator is not None and not _same_text_id(
-            authenticator.organisation_id, self.organisation_id
-        ):
-            raise ValidationError(
-                "AgentSession authenticator crosses an organisation boundary"
-            )
-
-    @property
-    def is_active(self):
-        return self.revoked_at is None and self.expires_at > timezone.now()
-
-    class Meta:
-        constraints = [
-            # Creation requires exactly one authenticator (see clean()). Once a
-            # session exists, its token or member may be deleted (SET_NULL), so
-            # the database only forbids two authenticators at once.
-            models.CheckConstraint(
-                condition=~models.Q(
-                    agent_token__isnull=False,
-                    opened_by_member__isnull=False,
-                ),
-                name="agent_session_at_most_one_authenticator",
-            )
-        ]
-        indexes = [
-            models.Index(
-                fields=["workflow", "-created_at"],
-                name="agent_session_recent_idx",
-            ),
-            models.Index(
-                fields=["organisation", "revoked_at", "expires_at"],
-                name="agent_session_status_idx",
-            ),
-            models.Index(
-                fields=["hashed_session_credential"],
-                name="agent_session_credential_idx",
-            ),
-        ]
-
-
 class AgentDecoy(models.Model):
     id = models.TextField(default=uuid4, primary_key=True, editable=False)
     organisation = models.ForeignKey(
@@ -3008,9 +2891,6 @@ class AgentDecoy(models.Model):
     grant = models.ForeignKey(
         AgentWorkflowGrant, on_delete=models.CASCADE, related_name="decoys"
     )
-    session = models.ForeignKey(
-        AgentSession, on_delete=models.CASCADE, related_name="decoys"
-    )
     kind = models.CharField(max_length=64)
     field_name = models.CharField(max_length=128)
     decoy_value = models.TextField(unique=True)
@@ -3018,8 +2898,10 @@ class AgentDecoy(models.Model):
 
     class Meta:
         constraints = [
+            # One decoy per field of a grant, the same for as long as the
+            # grant lasts.
             models.UniqueConstraint(
-                fields=["session", "grant", "field_name"],
+                fields=["grant", "field_name"],
                 name="unique_agent_decoy_field_per_grant",
             ),
         ]
@@ -3231,13 +3113,11 @@ class AgentEvent(models.Model):
     BLOCK = "block"
     # Stopped by an access policy until a member approves the call.
     ASK = "ask"
-    AUTH_DENY = "auth_deny"
     ERROR = "error"
     DECISION_CHOICES = [
         (ALLOW, "Allow"),
         (BLOCK, "Block"),
         (ASK, "Ask"),
-        (AUTH_DENY, "Authentication denied"),
         (ERROR, "Error"),
     ]
 
@@ -3259,12 +3139,9 @@ class AgentEvent(models.Model):
         blank=True,
         related_name="events",
     )
-    session = models.ForeignKey(
-        AgentSession,
-        on_delete=models.SET_NULL,
-        null=True,
-        related_name="events",
-    )
+    # The label the CLI gave the proxy start that reported this event. It
+    # names nothing the Console keeps; rows the Console writes leave it blank.
+    run = models.CharField(max_length=128, blank=True, default="")
     proxy_created_at = models.DateTimeField()
     ingested_at = models.DateTimeField(auto_now_add=True)
     event_type = models.CharField(max_length=64)
@@ -3287,8 +3164,8 @@ class AgentEvent(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["session", "event_id"],
-                name="unique_agent_event_id_per_session",
+                fields=["workflow", "event_id"],
+                name="unique_agent_event_id_per_workflow",
             )
         ]
         indexes = [
@@ -3303,9 +3180,6 @@ class AgentEvent(models.Model):
             models.Index(
                 fields=["workflow", "ingest_seq"],
                 name="agent_event_workflow_seq_idx",
-            ),
-            models.Index(
-                fields=["session", "ingest_seq"], name="agent_event_session_seq_idx"
             ),
             models.Index(
                 fields=["organisation", "ingest_seq"], name="agent_event_org_seq_idx"

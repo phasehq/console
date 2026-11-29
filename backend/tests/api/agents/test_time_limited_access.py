@@ -48,16 +48,17 @@ from .custom_connections import (
     ask,
     bearer_definition,
     custom_connection,
+    fetch_config,
     filed,
     generation,
     grant,
     graphql,
     info,
     new_keys,
-    open_session,
+    post_events,
     refused,
+    runtime_post,
     seal,
-    session_get,
     use_test_server_keypair,
     workspace,
 )
@@ -82,7 +83,7 @@ def space(db):
     space.connection = custom_connection(space, bearer_definition(), name="Example API")
     space.grant = grant(space, space.connection)
     space.client, space.full_token = agent_client(space)
-    space.session = open_session(space.client, space.workflow, features=POLICY_FEATURES)
+    fetch_config(space.client, space.workflow, features=POLICY_FEATURES)
     return space
 
 
@@ -178,16 +179,15 @@ def test_an_expiry_is_carried_in_the_payload(space):
     expires_at = timezone.now() + HOUR
     AgentWorkflowGrant.objects.filter(id=space.grant.id).update(expires_at=expires_at)
 
-    for endpoint in ("config", "discover"):
-        [connection] = session_get(space.client, space.session, endpoint)["connections"]
-        assert parse_datetime(connection["grantExpiresAt"]) == expires_at
+    [connection] = runtime_post(space.client)["connections"]
+    assert parse_datetime(connection["grantExpiresAt"]) == expires_at
 
 
 def test_an_expired_grant_stops_giving_access_on_the_next_read(space):
-    before = generation(space.session)
+    before = generation(space.workflow)
     expired_at = _expire(space.grant)
 
-    config = session_get(space.client, space.session)
+    config = runtime_post(space.client)
 
     assert config["connections"] == []
     [expired] = config["expiredConnections"]
@@ -199,28 +199,28 @@ def test_an_expired_grant_stops_giving_access_on_the_next_read(space):
     }
     assert parse_datetime(expired["expiredAt"]) == expired_at
     # Looking at it ended it, through the one path that ends a grant: the
-    # Agent's copy of the key is gone and the sessions were told to refresh.
+    # Agent's copy of the key is gone and the Workflow's generation moved on.
     space.grant.refresh_from_db()
     assert space.grant.deleted_at is not None
     assert space.grant.deleted_at >= expired_at
     assert not AgentConnectionKeyCopy.objects.filter(
         connection=space.connection, reader_type=AgentConnectionKeyCopy.AGENT
     ).exists()
-    assert config["configGeneration"] >= before + 2
-    assert "Example API" not in session_get(space.client, space.session, "context")["markdown"]
+    # Ending the grant moved the generation; reading the config did not.
+    assert config["configGeneration"] == before + 1 == generation(space.workflow)
+    assert runtime_post(space.client)["configGeneration"] == before + 1
+    assert "Example API" not in runtime_post(space.client, "context")["markdown"]
 
 
-def test_discover_ends_an_expired_grant_and_reports_the_new_generation(space):
-    before = generation(space.session)
+def test_context_ends_an_expired_grant_too(space):
+    before = generation(space.workflow)
     _expire(space.grant)
 
-    discovered = session_get(space.client, space.session, "discover")
+    assert "Example API" not in runtime_post(space.client, "context")["markdown"]
 
-    assert discovered["connections"] == []
-    assert [item["connectionId"] for item in discovered["expiredConnections"]] == [
-        str(space.connection.id)
-    ]
-    assert discovered["configGeneration"] == before + 1 == generation(space.session)
+    space.grant.refresh_from_db()
+    assert space.grant.deleted_at is not None
+    assert generation(space.workflow) == before + 1
 
 
 def test_a_value_is_never_released_for_an_expired_grant(space):
@@ -228,45 +228,39 @@ def test_a_value_is_never_released_for_an_expired_grant(space):
 
     # Nothing has ended the grant yet; the release recheck still refuses it.
     assert AgentWorkflowGrant.objects.get(id=space.grant.id).deleted_at is None
-    from api.models import AgentSession
+    from api.views.agents.base import AgentCaller
 
-    session = AgentSession.objects.get(pk=space.session["sessionUid"])
+    caller = AgentCaller(
+        organisation=space.organisation,
+        workflow=space.workflow,
+        agent_token=space.client.agent_token,
+    )
     with pytest.raises(CredentialResolutionError):
         resolve_custom_connection(
-            session, space.grant, load_definition(space.connection.config), sealed=True
+            caller, space.grant, load_definition(space.connection.config), sealed=True
         )
 
 
-def test_an_expired_grant_takes_no_requests_but_keeps_its_late_events(space):
-    from api.models import AgentSession
+def _late_event(event_id, granted):
+    return {
+        "eventId": event_id,
+        "createdAt": "2026-11-14T10:00:00Z",
+        "grantId": str(granted.id),
+        "eventType": "request",
+        "protocol": "http",
+        "host": "api.example.com",
+        "provider": "http",
+        "proxyDecision": "allow",
+    }
 
-    # The session opened while the grant was in force.
-    AgentSession.objects.filter(pk=space.session["sessionUid"]).update(
-        created_at=timezone.now() - timedelta(hours=1)
-    )
+
+def test_an_expired_grant_takes_no_requests_but_keeps_its_late_events(space):
     _expire(space.grant)
     other = workspace("other-tenant")
     foreign = grant(other, custom_connection(other))
 
-    events = space.client.post(
-        f"/v1/agents/sessions/{space.session['sessionUid']}/events/",
-        {
-            "schemaVersion": 1,
-            "batchId": "after-expiry",
-            "events": [
-                {
-                    "eventId": "late",
-                    "createdAt": "2026-11-14T10:00:00Z",
-                    "grantId": str(space.grant.id),
-                    "eventType": "request",
-                    "protocol": "http",
-                    "host": "api.example.com",
-                    "provider": "http",
-                    "proxyDecision": "allow",
-                }
-            ],
-        },
-        format="json",
+    events = post_events(
+        space.client, [_late_event("late", space.grant)], batch_id="after-expiry"
     )
     removal = ask(
         space.client,
@@ -284,25 +278,8 @@ def test_an_expired_grant_takes_no_requests_but_keeps_its_late_events(space):
     recorded = AgentEvent.objects.get(event_id="late")
     assert str(recorded.connection_id) == str(space.connection.id)
     # A grant of another Workflow is still refused.
-    stray = space.client.post(
-        f"/v1/agents/sessions/{space.session['sessionUid']}/events/",
-        {
-            "schemaVersion": 1,
-            "batchId": "another-grant",
-            "events": [
-                {
-                    "eventId": "stray",
-                    "createdAt": "2026-11-14T10:00:00Z",
-                    "grantId": str(foreign.id),
-                    "eventType": "request",
-                    "protocol": "http",
-                    "host": "api.example.com",
-                    "provider": "http",
-                    "proxyDecision": "allow",
-                }
-            ],
-        },
-        format="json",
+    stray = post_events(
+        space.client, [_late_event("stray", foreign)], batch_id="another-grant"
     )
     refused(stray, "agent_event_grant_not_found", 404)
 
@@ -571,7 +548,7 @@ def test_the_requested_duration_is_granted_unless_the_approver_changes_it(space)
     assert audit.resource_metadata["applied_action"]["access"] == (
         result.request.applied_action["access"]
     )
-    payload = session_get(space.client, space.session)
+    payload = runtime_post(space.client)
     second = next(item for item in payload["connections"] if item["connectionName"] == "Second API")
     assert parse_datetime(second["grantExpiresAt"]) == granted.expires_at
 
@@ -771,7 +748,7 @@ def test_renewing_an_expired_grant_gives_the_connection_back_with_its_policy(spa
         None, space.info, connection_id=space.connection.id, policy=BLOCK_DELETES
     )
     _expire(space.grant)
-    assert session_get(space.client, space.session)["connections"] == []
+    assert runtime_post(space.client)["connections"] == []
 
     agent_request = filed(ask(space.client, action=_renew_action(space.connection)))
     review = agent_request_review(space, agent_request)
@@ -791,7 +768,7 @@ def test_renewing_an_expired_grant_gives_the_connection_back_with_its_policy(spa
     assert AgentConnectionKeyCopy.objects.filter(
         connection=space.connection, reader_type=AgentConnectionKeyCopy.AGENT
     ).exists()
-    payload = session_get(space.client, space.session)
+    payload = runtime_post(space.client)
     [connection] = payload["connections"]
     assert connection["grantId"] == str(renewed.id)
     assert connection["policy"]["rules"] == BLOCK_DELETES["rules"]

@@ -10,13 +10,12 @@ from api.models import (
     AgentConnection,
     AgentConnectionKeyCopy,
     AgentEvent,
-    AgentSession,
+    AgentWorkflow,
     AgentWorkflowGrant,
     AuditEvent,
 )
 from api.utils.agent_access import end_connection_access
 from api.utils.agent_connection_values import SealedValueError, ensure_agent_key_copy
-from api.utils.agent_sessions import create_agent_session
 from api.utils.agents import create_agent_with_default_workflow, create_agent_workflow
 from api.utils.crypto import decrypt_asymmetric, encrypt_asymmetric
 from backend.graphene.agents.mutations import (
@@ -79,16 +78,8 @@ def _create(space, connection_definition=None, *, keys=None, sealed_value=None, 
     return result.connection
 
 
-def _session(space, workflow=None):
-    workflow = workflow or space.workflow
-    session, _, _ = create_agent_session(
-        agent=workflow.agent, workflow=workflow, opened_by_member=space.member
-    )
-    return session
-
-
-def _generation(session):
-    return AgentSession.objects.get(pk=session.pk).config_generation
+def _generation(workflow):
+    return AgentWorkflow.objects.get(pk=workflow.pk).config_generation
 
 
 def _stored_value(connection):
@@ -388,8 +379,7 @@ def test_create_refuses_an_invalid_definition(space):
 def test_a_change_that_keeps_the_bound_hosts_needs_no_new_secret(space):
     connection = _create(space, bearer_definition(path="/v1/*"))
     grant(space, connection)
-    session = _session(space)
-    before = _generation(session)
+    before = _generation(space.workflow)
     version = connection.host_rules_version
 
     # Dropping the path keeps the bound hosts and adds no text the Agent reads.
@@ -407,7 +397,7 @@ def test_a_change_that_keeps_the_bound_hosts_needs_no_new_secret(space):
     assert (connection.key_version, connection.value_revision) == (1, 1)
     # The path list is still executable host configuration with an author.
     assert connection.host_rules_version != version
-    assert _generation(session) == before + 1
+    assert _generation(space.workflow) == before + 1
     assert _stored_value(connection)["fields"] == {"token": SECRETS["token"]}
 
 
@@ -551,8 +541,7 @@ def test_an_update_with_nothing_to_change_is_refused(space):
 def test_an_update_with_only_a_new_secret_replaces_the_stored_value(space):
     connection = _create(space)
     grant(space, connection)
-    session = _session(space)
-    before = _generation(session)
+    before = _generation(space.workflow)
     version = connection.host_rules_version
     fields = {"token": "second-token", "password": "second-password"}
 
@@ -568,7 +557,7 @@ def test_an_update_with_only_a_new_secret_replaces_the_stored_value(space):
     assert connection.config == definition()
     assert connection.host_rules_version == version
     assert _stored_value(connection)["fields"] == fields
-    assert _generation(session) == before + 1
+    assert _generation(space.workflow) == before + 1
     audit = AuditEvent.objects.get(
         resource_id=str(connection.id), event_type=AuditEvent.UPDATE
     )
@@ -581,9 +570,8 @@ def test_an_update_with_only_a_new_secret_replaces_the_stored_value(space):
 def test_an_update_that_changes_nothing_writes_nothing(space):
     connection = _create(space)
     grant(space, connection)
-    session = _session(space)
     before = AgentConnection.objects.filter(pk=connection.pk).values().get()
-    generation = _generation(session)
+    generation = _generation(space.workflow)
     audits = AuditEvent.objects.filter(resource_id=str(connection.id)).count()
     other = add_member(space.organisation, "other-editor")
 
@@ -601,11 +589,11 @@ def test_an_update_that_changes_nothing_writes_nothing(space):
     # Nothing was saved: the same revisions, timestamps, host-rule version and
     # last editor as before.
     assert AgentConnection.objects.filter(pk=connection.pk).values().get() == before
-    assert _generation(session) == generation
+    assert _generation(space.workflow) == generation
     assert AuditEvent.objects.filter(resource_id=str(connection.id)).count() == audits
 
 
-def test_a_secret_write_bumps_the_sessions_of_every_granted_workflow(space):
+def test_a_secret_write_moves_the_generation_of_every_granted_workflow(space):
     connection = _create(space)
     second = create_agent_workflow(
         agent=space.agent, name="Second", created_by=space.member
@@ -618,11 +606,14 @@ def test_a_secret_write_bumps_the_sessions_of_every_granted_workflow(space):
     )
     grant(space, connection)
     grant(space, connection, second)
-    granted = [_session(space), _session(space, second)]
-    unrelated = _session(space, other_workflow)
-    revoked = _session(space)
-    AgentSession.objects.filter(pk=revoked.pk).update(revoked_at=revoked.created_at)
-    before = [_generation(session) for session in granted]
+    granted = [space.workflow, second]
+    # A Workflow whose grant of the Connection has ended is not one of them.
+    ended = create_agent_workflow(
+        agent=space.agent, name="Ended", created_by=space.member
+    )
+    grant(space, connection, ended).delete()
+    before = [_generation(workflow) for workflow in granted]
+    untouched = [_generation(other_workflow), _generation(ended)]
     writer = add_member(space.organisation, "writer")
 
     result = UpdateCustomAgentConnectionMutation.mutate(
@@ -636,11 +627,10 @@ def test_a_secret_write_bumps_the_sessions_of_every_granted_workflow(space):
         ),
     )
 
-    assert [_generation(session) for session in granted] == [
+    assert [_generation(workflow) for workflow in granted] == [
         generation + 1 for generation in before
     ]
-    assert _generation(unrelated) == unrelated.config_generation
-    assert _generation(revoked) == revoked.config_generation
+    assert [_generation(other_workflow), _generation(ended)] == untouched
     assert (result.connection.key_version, result.connection.value_revision) == (1, 2)
     assert str(result.connection.value_updated_by_id) == str(writer.id)
     assert _stored_value(connection)["fields"]["token"] == "rotated-token"
@@ -652,8 +642,8 @@ def test_a_secret_write_bumps_the_sessions_of_every_granted_workflow(space):
 
 def test_a_secret_write_is_checked_against_the_stored_definition(space):
     connection = _create(space)
-    session = _session(space)
     grant(space, connection)
+    before = _generation(space.workflow)
 
     for sealed_value, message in (
         (seal(bearer_definition(), connection.encryption_public_key), "secret fields"),
@@ -667,7 +657,7 @@ def test_a_secret_write_is_checked_against_the_stored_definition(space):
 
     connection.refresh_from_db()
     assert connection.value_revision == 1
-    assert _generation(session) == session.config_generation
+    assert _generation(space.workflow) == before
 
 
 def test_granting_a_workflow_gives_its_agent_a_key_copy(space):
@@ -719,7 +709,7 @@ def test_an_agent_keeps_its_copy_until_its_last_grant_goes(space):
         )
 
 
-def test_every_way_access_ends_removes_the_copy_and_bumps_sessions(space):
+def test_every_way_access_ends_removes_the_copy_and_moves_the_generation(space):
     """Grant, Workflow, Agent and Connection deletion share one path."""
 
     connections = [_create(space, name=f"API {index}") for index in range(4)]
@@ -738,34 +728,37 @@ def test_every_way_access_ends_removes_the_copy_and_bumps_sessions(space):
     grant(space, connections[2], workflows[1])
     grant(space, connections[3], other_workflow)
     kept = grant(space, connections[3], workflows[2])
-    session = _session(space, workflows[0])
+    workflow = workflows[0]
 
     def copies(connection, agent):
         return connection.key_copies.filter(agent=agent).count()
 
-    before = _generation(session)
+    before = _generation(workflow)
     ended = end_connection_access(AgentWorkflowGrant.objects.filter(id=by_helper.id))
     assert [str(item.id) for item in ended] == [str(by_helper.id)]
     assert copies(connections[0], space.agent) == 0
-    assert _generation(session) == before + 1
+    assert _generation(workflow) == before + 1
     # Ending it again is a no-op.
     assert end_connection_access(AgentWorkflowGrant.objects.filter(id=by_helper.id)) == []
-    assert _generation(session) == before + 1
+    assert _generation(workflow) == before + 1
 
     by_model.delete()
     assert by_model.deleted_at is not None
     assert copies(connections[1], space.agent) == 0
-    assert _generation(session) == before + 2
+    assert _generation(workflow) == before + 2
 
     workflows[1].delete()
     assert copies(connections[2], space.agent) == 0
     assert not AgentWorkflowGrant.objects.filter(
         workflow=workflows[1], deleted_at__isnull=True
     ).exists()
+    assert _generation(workflows[1]) > 1
 
     other_agent.delete()
     assert copies(connections[3], other_agent) == 0
     assert copies(connections[3], space.agent) == 1
+    assert _generation(other_workflow) > 1
+    assert _generation(workflows[2]) == 1
 
     DeleteAgentConnectionMutation.mutate(
         None, space.info, connection_id=connections[3].id
@@ -776,6 +769,7 @@ def test_every_way_access_ends_removes_the_copy_and_bumps_sessions(space):
     assert connections[3].deleted_at is not None
     assert connections[3].sealed_value == ""
     assert not connections[3].key_copies.exists()
+    assert _generation(workflows[2]) == 2
 
 
 def test_a_key_copy_is_not_made_for_an_agent_without_a_usable_key(space):
@@ -822,14 +816,12 @@ def test_mutations_for_packaged_connections_point_at_the_custom_ones(space):
 def test_a_blocked_host_cannot_be_added_to_a_custom_connection(space):
     connection = _create(space, bearer_definition())
     grant(space, connection)
-    session = _session(space)
     event = AgentEvent.objects.create(
         event_id="blocked-host",
         organisation=space.organisation,
         agent=space.agent,
         workflow=space.workflow,
-        session=session,
-        proxy_created_at=session.created_at,
+        proxy_created_at=space.workflow.created_at,
         event_type="request",
         protocol="http",
         host="api.other.example",

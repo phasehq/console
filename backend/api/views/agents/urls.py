@@ -5,20 +5,16 @@ from api.views.agents.views import (
     AgentRequestCollectionView,
     AgentRequestCancelView,
     AgentRequestDetailView,
-    AgentSessionCollectionView,
-    AgentSessionCapabilitiesView,
-    AgentSessionConfigView,
-    AgentSessionContextView,
-    AgentSessionDiscoverView,
-    AgentSessionRevokeView,
-    AgentSessionRotateView,
+    AgentRuntimeCapabilitiesView,
+    AgentRuntimeConfigView,
+    AgentRuntimeContextView,
 )
 from api.views.agents.management import (
     AgentCollectionView,
     AgentRegistryView,
     AgentTokenCreateView,
 )
-from api.views.agents.events import AgentSessionEventsView
+from api.views.agents.events import AgentRuntimeEventsView
 from api.views.agents.app_secrets import AgentAppAccessView
 
 
@@ -32,41 +28,25 @@ urlpatterns = [
         AgentTokenCreateView.as_view(),
         name="agent-token-create",
     ),
-    path("sessions/", AgentSessionCollectionView.as_view(), name="agent-sessions"),
     path(
-        "sessions/<str:session_uid>/capabilities/",
-        AgentSessionCapabilitiesView.as_view(),
-        name="agent-session-capabilities",
+        "runtime/config/",
+        AgentRuntimeConfigView.as_view(),
+        name="agent-runtime-config",
     ),
     path(
-        "sessions/<str:session_uid>/config/",
-        AgentSessionConfigView.as_view(),
-        name="agent-session-config",
+        "runtime/context/",
+        AgentRuntimeContextView.as_view(),
+        name="agent-runtime-context",
     ),
     path(
-        "sessions/<str:session_uid>/events/",
-        AgentSessionEventsView.as_view(),
-        name="agent-session-events",
+        "runtime/capabilities/",
+        AgentRuntimeCapabilitiesView.as_view(),
+        name="agent-runtime-capabilities",
     ),
     path(
-        "sessions/<str:session_uid>/context/",
-        AgentSessionContextView.as_view(),
-        name="agent-session-context",
-    ),
-    path(
-        "sessions/<str:session_uid>/discover/",
-        AgentSessionDiscoverView.as_view(),
-        name="agent-session-discover",
-    ),
-    path(
-        "sessions/<str:session_uid>/revoke/",
-        AgentSessionRevokeView.as_view(),
-        name="agent-session-revoke",
-    ),
-    path(
-        "sessions/<str:session_uid>/rotate/",
-        AgentSessionRotateView.as_view(),
-        name="agent-session-rotate",
+        "runtime/events/",
+        AgentRuntimeEventsView.as_view(),
+        name="agent-runtime-events",
     ),
     path("requests/", AgentRequestCollectionView.as_view(), name="agent-requests"),
     path(

@@ -10,7 +10,6 @@ from api.models import (
     AgentMembership,
     AgentRequest,
     AgentRequestReviewer,
-    AgentSession,
     AgentToken,
     AgentWorkflow,
     AgentWorkflowGrant,
@@ -142,33 +141,6 @@ class AgentTokenType(DjangoObjectType):
             "last_used_at",
             "deleted_at",
         )
-
-
-class AgentSessionType(DjangoObjectType):
-    id = graphene.String(required=True)
-    agent = graphene.Field(lambda: AgentType, required=True)
-    client_info = GenericScalar()
-
-    class Meta:
-        model = AgentSession
-        fields = (
-            "session_uid",
-            "workflow",
-            "expires_at",
-            "max_expires_at",
-            "revoked_at",
-            "config_generation",
-            "client_info",
-            "harness_label",
-            "created_at",
-            "last_seen_at",
-        )
-
-    def resolve_id(self, info):
-        return self.pk
-
-    def resolve_agent(self, info):
-        return self.workflow.agent
 
 
 def _may_read_grants(workflow, info):
@@ -329,15 +301,12 @@ def _viewer_workflow_ids(agent, member, action="read"):
 class AgentType(DjangoObjectType):
     workflows = graphene.List(AgentWorkflowType, required=True)
     tokens = graphene.List(AgentTokenType, required=True)
-    sessions = graphene.List(AgentSessionType, required=True)
     memberships = graphene.List(AgentMembershipType, required=True)
     created_by = graphene.Field(OrganisationMemberType)
     can_manage_members = graphene.Boolean(required=True)
     viewer_workflow_ids = graphene.List(graphene.NonNull(graphene.ID), required=True)
     token_count = graphene.Int(required=True)
     workflow_count = graphene.Int(required=True)
-    session_count = graphene.Int(required=True)
-    active_session_count = graphene.Int(required=True)
 
     class Meta:
         model = Agent
@@ -352,7 +321,6 @@ class AgentType(DjangoObjectType):
             "updated_at",
             "workflows",
             "tokens",
-            "sessions",
             "memberships",
             "created_by",
         )
@@ -379,18 +347,6 @@ class AgentType(DjangoObjectType):
             workflow_id__in=_viewer_workflow_ids(self, member),
             workflow__deleted_at__isnull=True,
         ).order_by("-created_at")
-
-    def resolve_sessions(self, info):
-        member = _member_for(info, self.organisation)
-        if (
-            member is None
-            or not role_has_permission(member.role, "read", "AgentSessions")
-        ):
-            return []
-        return AgentSession.objects.select_related("workflow").filter(
-            workflow__agent=self,
-            workflow_id__in=_viewer_workflow_ids(self, member)
-        ).order_by("-created_at")[:100]
 
     def resolve_memberships(self, info):
         member = _member_for(info, self.organisation)
@@ -439,32 +395,6 @@ class AgentType(DjangoObjectType):
             deleted_at__isnull=True,
             workflow_id__in=_viewer_workflow_ids(self, member),
             workflow__deleted_at__isnull=True,
-        ).count()
-
-    def resolve_session_count(self, info):
-        member = _member_for(info, self.organisation)
-        if (
-            member is None
-            or not role_has_permission(member.role, "read", "AgentSessions")
-        ):
-            return 0
-        return AgentSession.objects.filter(
-            workflow__agent=self,
-            workflow_id__in=_viewer_workflow_ids(self, member)
-        ).count()
-
-    def resolve_active_session_count(self, info):
-        member = _member_for(info, self.organisation)
-        if (
-            member is None
-            or not role_has_permission(member.role, "read", "AgentSessions")
-        ):
-            return 0
-        return AgentSession.objects.filter(
-            workflow__agent=self,
-            workflow_id__in=_viewer_workflow_ids(self, member),
-            revoked_at__isnull=True,
-            expires_at__gt=timezone.now(),
         ).count()
 
 
@@ -906,11 +836,6 @@ class AgentEventType(DjangoObjectType):
         if not _viewer_may_read(info, self.organisation_id, "AgentConnections"):
             return None
         return self.connection
-
-    def resolve_session(self, info):
-        if not _viewer_may_read(info, self.organisation_id, "AgentSessions"):
-            return None
-        return self.session
 
     def resolve_detail(self, info):
         detail = dict(self.detail or {})

@@ -18,11 +18,11 @@ from ..custom_connections import (
     AWS_MATERIAL,
     CLIENT,
     custom_connection,
+    fetch_config,
     grant,
     live_packaged_connection,
     member_client,
-    open_session,
-    session_get,
+    runtime_post,
     use_test_server_keypair,
     workspace,
 )
@@ -87,12 +87,8 @@ def test_each_connection_carries_exactly_its_manifests_rules(space):
     grant(space, custom_connection(space))
     client = member_client(space)
 
-    opened = open_session(client, space.workflow)
-    for payload in (
-        opened,
-        session_get(client, opened),
-        session_get(client, opened, "discover"),
-    ):
+    opened = fetch_config(client, space.workflow)
+    for payload in (opened, runtime_post(client)):
         connections = _by_service(payload)
         assert set(connections) == {"aws", "github", "postgres", "vercel", "http"}
         for service_type in ("aws", "github", "postgres", "vercel"):
@@ -123,7 +119,7 @@ def test_each_connection_carries_exactly_its_manifests_rules(space):
 def test_the_emitted_aws_and_github_rules_are_the_recorded_ones(space):
     for service_type in ("aws", "github"):
         _connect(space, service_type)
-    connections = _by_service(open_session(member_client(space), space.workflow))
+    connections = _by_service(fetch_config(member_client(space), space.workflow))
 
     aws = connections["aws"]
     assert aws["secretGuard"] == expected_wire("aws")["secretGuard"]
@@ -136,7 +132,7 @@ def test_the_emitted_aws_and_github_rules_are_the_recorded_ones(space):
 def test_a_client_without_the_feature_cannot_open_a_workflow_with_aws(space):
     _connect(space, "aws")
 
-    refusal = open_session(
+    refusal = fetch_config(
         member_client(space),
         space.workflow,
         features=WITHOUT_PROVIDER_RULES,
@@ -150,7 +146,7 @@ def test_a_client_without_the_feature_cannot_open_a_workflow_with_aws(space):
 def test_a_client_without_the_feature_cannot_open_a_workflow_with_github(space):
     _connect(space, "github")
 
-    refusal = open_session(
+    refusal = fetch_config(
         member_client(space),
         space.workflow,
         features=WITHOUT_PROVIDER_RULES,
@@ -160,26 +156,26 @@ def test_a_client_without_the_feature_cannot_open_a_workflow_with_github(space):
     assert refusal["error"]["details"]["missingFeatures"] == ["provider_rules"]
 
 
-def test_guarded_connections_granted_later_are_left_out_for_that_client(space):
+def test_guarded_connections_granted_later_are_not_sent_to_that_client(space):
+    """A refresh is checked as a start is: once a Connection the client
+    cannot guard is granted, its config is refused whole."""
+
     for service_type in ("postgres", "render"):
         _connect(space, service_type)
     grant(space, custom_connection(space))
     old_client = member_client(space)
-    old = open_session(old_client, space.workflow, features=WITHOUT_PROVIDER_RULES)
+    old = fetch_config(old_client, space.workflow, features=WITHOUT_PROVIDER_RULES)
     assert set(_by_service(old)) == {"postgres", "render", "http"}
 
     _connect(space, "aws")
     _connect(space, "github")
 
-    for endpoint in ("config", "discover"):
-        assert set(_by_service(session_get(old_client, old, endpoint))) == {
-            "postgres",
-            "render",
-            "http",
-        }
+    refusal = runtime_post(old_client, expect=400)["error"]
+    assert refusal["code"] == "client_capability_mismatch"
+    assert refusal["details"]["missingFeatures"] == ["provider_rules"]
     current_client = member_client(space)
-    current = open_session(current_client, space.workflow)
-    assert set(_by_service(session_get(current_client, current))) == {
+    current = fetch_config(current_client, space.workflow)
+    assert set(_by_service(current)) == set(_by_service(runtime_post(current_client))) == {
         "aws",
         "github",
         "postgres",
@@ -223,24 +219,23 @@ def test_a_refresh_carries_changed_rules(space, monkeypatch, tmp_path):
     for service_type in ("aws", "github"):
         _connect(space, service_type)
     client = member_client(space)
-    opened = open_session(client, space.workflow)
+    opened = fetch_config(client, space.workflow)
     before = _by_service(opened)
     assert "sso" not in before["aws"]["secretGuard"]["operations"]
 
     changed = _changed_registry(tmp_path)
     monkeypatch.setattr("api.views.agents.runtime.get_config_registry", lambda: changed)
 
-    for endpoint in ("config", "discover"):
-        after = _by_service(session_get(client, opened, endpoint))
-        assert after["aws"]["secretGuard"]["operations"]["sso"] == [
-            "GetRoleCredentials"
-        ]
-        assert after["github"]["credentialEnvironment"][-1] == "GITHUB_APP_TOKEN"
-        assert after["github"]["secretGuard"]["paths"][-1] == {
-            "method": "POST",
-            "pattern": "/app/x",
-            "operation": "Another",
-        }
+    after = _by_service(runtime_post(client))
+    assert after["aws"]["secretGuard"]["operations"]["sso"] == [
+        "GetRoleCredentials"
+    ]
+    assert after["github"]["credentialEnvironment"][-1] == "GITHUB_APP_TOKEN"
+    assert after["github"]["secretGuard"]["paths"][-1] == {
+        "method": "POST",
+        "pattern": "/app/x",
+        "operation": "Another",
+    }
 
 
 # Key conversion

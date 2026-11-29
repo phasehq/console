@@ -49,10 +49,10 @@ from .custom_connections import (
     ask,
     custom_connection,
     filed,
+    for_workflow,
     grant,
     graphql,
     info,
-    open_session,
     use_test_server_keypair,
     workspace,
 )
@@ -67,14 +67,14 @@ def server_keypair(monkeypatch):
 def space(db):
     space = workspace("scanfix-requests")
     space.client, _ = agent_client(space)
-    open_session(space.client, space.workflow)
+    for_workflow(space.client, space.workflow)
     return space
 
 
 @pytest.fixture
 def agent(lab):
     client, _ = agent_client(lab)
-    open_session(client, lab.workflow)
+    for_workflow(client, lab.workflow)
     return client
 
 
@@ -651,7 +651,7 @@ def test_a_member_whose_role_lost_token_creation_mints_no_token(space):
     mint_agent_token(
         agent=space.agent, workflow=space.workflow, name="before", created_by=checked
     )
-    # Still able to open sessions, no longer to create tokens.
+    # Still able to run Workflows, no longer to create tokens.
     sessions_only = Role.objects.create(
         organisation=space.organisation,
         name="Sessions only",

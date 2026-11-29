@@ -1,4 +1,8 @@
-"""Session-centric REST contract consumed by the Phase proxy and SDK."""
+"""The REST contract consumed by the Phase proxy and SDK.
+
+No call depends on an earlier one: each is authenticated by its token alone and
+says which Workflow it is for.
+"""
 
 from collections.abc import Mapping
 from datetime import timedelta
@@ -8,7 +12,6 @@ from urllib.parse import quote, urlencode
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F
 from django.utils import timezone
 from djangorestframework_camel_case.parser import CamelCaseJSONParser
 from djangorestframework_camel_case.render import CamelCaseJSONRenderer
@@ -22,22 +25,15 @@ from rest_framework.views import APIView
 
 from api.auth import AgentAPIAuthentication
 from api.models import (
+    Agent,
     AgentConnection,
     AgentRequest,
-    AgentSession,
     AgentWorkflow,
     AgentWorkflowGrant,
     ProviderCredentials,
 )
 from api.throttling import PlanBasedRateThrottle
 from api.utils.access.middleware import IsIPAllowed
-from api.utils.agent_sessions import (
-    SESSION_TTL,
-    create_agent_session,
-    revoke_agent_session,
-    rotate_session_credential,
-    verify_session_credential,
-)
 from api.utils.agent_access import (
     DurationError,
     applied_access,
@@ -67,16 +63,12 @@ from api.views.agents.base import (
     AgentRuntimeError,
     SCHEMA_VERSION,
     authentication_error_response,
+    current_caller,
     error_response,
     exception_error_response,
-    resolve_session_from_request_credential,
-    resolve_session_for_request,
-    resolve_workflow_for_open,
-    require_session_workflow_permission,
-    session_authenticator_kwargs,
-    session_human_account,
-    session_credential_from_request,
-    validate_workflow_open_access,
+    require_workflow_permission,
+    resolve_caller,
+    resolve_runtime_caller,
 )
 from api.views.agents.runtime import (
     compose_context,
@@ -87,9 +79,6 @@ from api.views.agents.runtime import (
 )
 
 
-_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._:/-]{8,128}$")
-# The client object is stored on the session as-is.
-_MAX_CLIENT_INFO_BYTES = 8192
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 _REQUEST_SERVICE_TYPE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 # Request bodies and query strings arrive snake_cased by the camelCase parser
@@ -97,6 +86,7 @@ _REQUEST_SERVICE_TYPE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _REQUEST_FIELDS = frozenset(
     {
         "schema_version",
+        "workflow_id",
         "kind",
         "service_type",
         "credential_provider",
@@ -291,10 +281,10 @@ def _safe_request_metadata(value, allowed_fields):
     }
 
 
-def _request_queryset(session):
+def _request_queryset(caller):
     return AgentRequest.objects.filter(
-        workflow=session.workflow,
-        organisation=session.organisation,
+        workflow=caller.workflow,
+        organisation=caller.organisation,
     )
 
 
@@ -318,10 +308,11 @@ _PRINCIPAL_TYPES = (
 )
 
 
-def _session_identity(request, session):
-    """Ids of the caller's own session, so a client can keep organisations apart."""
+def _caller_identity(request, caller):
+    """Ids of the caller's own organisation and principal, so a client can
+    keep organisations apart."""
 
-    identity = {"organisation": {"id": str(session.organisation_id)}}
+    identity = {"organisation": {"id": str(caller.organisation.id)}}
     auth_type = request.auth.get("auth_type")
     for wire_auth_type, principal_type, auth_key in _PRINCIPAL_TYPES:
         principal = request.auth.get(auth_key)
@@ -330,95 +321,57 @@ def _session_identity(request, session):
     return identity
 
 
-# How many times a session's config is built when changes keep landing while
-# it is being built.
+# How many times a config is built when changes keep landing while it is
+# being built.
 _CONFIG_BUILDS = 3
 
 
-def _confirmed_config(session, build, *, refresh=False):
-    """Build a session's config and confirm it is still current before it is
-    sent: the session live, each grant it released still active, and its
-    generation unmoved, which every grant, Connection and policy change moves.
+def _confirmed_config(caller, build):
+    """Build a Workflow's config and confirm it is still current before it is
+    sent: the Agent and Workflow live, each grant it released still active,
+    and the Workflow's generation unmoved, which every grant, Connection,
+    policy, member and Agent change moves.
 
-    A build that a change overtook is built again. ``refresh`` moves the
-    generation on and extends the session in the same step, as a config read does.
+    A build that a change overtook is built again, once the caller's access
+    has been checked as on a new call. Returns the generation the config was
+    built at, with the config. Reading config never moves the generation.
     """
 
     for _ in range(_CONFIG_BUILDS):
         generation = (
-            AgentSession.objects.filter(pk=session.pk)
+            AgentWorkflow.objects.filter(pk=caller.workflow.pk)
             .values_list("config_generation", flat=True)
             .first()
         )
-        config = build()
+        config = build(caller)
         now = timezone.now()
         released = {
             connection["grant_id"]
             for connection in config["connections"]
             if connection["authorization"]["state"] == "allowed"
         }
-        unchanged = AgentSession.objects.filter(
-            pk=session.pk,
-            revoked_at__isnull=True,
-            expires_at__gt=now,
+        unchanged = AgentWorkflow.objects.filter(
+            pk=caller.workflow.pk,
+            deleted_at__isnull=True,
+            agent__deleted_at__isnull=True,
+            agent__status=Agent.ACTIVE,
             config_generation=generation,
         )
         if (
             AgentWorkflowGrant.objects.active(now).filter(id__in=released).count()
             == len(released)
+            and unchanged.exists()
         ):
-            if not refresh and unchanged.exists():
-                session.config_generation = generation
-                return config
-            if refresh:
-                update = {"config_generation": F("config_generation") + 1}
-                hard_limit = session.max_expires_at or session.expires_at
-                next_expiry = min(now + SESSION_TTL, hard_limit)
-                if next_expiry > session.expires_at:
-                    update["expires_at"] = next_expiry
-                if unchanged.update(**update):
-                    session.config_generation = generation + 1
-                    session.expires_at = update.get("expires_at", session.expires_at)
-                    return config
-        ended = (
-            AgentSession.objects.filter(pk=session.pk)
-            .values("revoked_at", "expires_at")
-            .first()
-        )
-        if ended is None or ended["revoked_at"] is not None:
-            # Revoked while its config was being built: nothing is released.
-            raise AgentRuntimeError(
-                "agent_session_revoked",
-                "The Agent session has been revoked.",
-                status.HTTP_401_UNAUTHORIZED,
-            )
-        if ended["expires_at"] <= now:
-            raise AgentRuntimeError(
-                "agent_session_expired",
-                "The Agent session has expired.",
-                status.HTTP_401_UNAUTHORIZED,
-            )
+            return generation, config
+        # Access that ended while the config was being built releases nothing.
+        caller = current_caller(caller)
     raise AgentRuntimeError(
-        "agent_session_config_changed",
-        "This Workflow's Connections kept changing while the session's "
-        "configuration was being built. Try again.",
+        "agent_config_changed",
+        "This Workflow's Connections kept changing while its configuration "
+        "was being built. Try again.",
         status.HTTP_409_CONFLICT,
+        True,
     )
-
-
-def _session_response(request, session, config, *, session_credential=None):
-    payload = {
-        "schema_version": SCHEMA_VERSION,
-        "session_uid": str(session.session_uid),
-        "expires_at": session.expires_at,
-        "max_expires_at": session.max_expires_at,
-        "config_generation": session.config_generation,
-        **config,
-        **_session_identity(request, session),
-    }
-    if session_credential is not None:
-        payload["session_credential"] = session_credential
-    return payload
 
 
 def _request_response(agent_request, *, cooldown=False):
@@ -493,13 +446,13 @@ def _request_response(agent_request, *, cooldown=False):
     return payload
 
 
-def _request_reply(session, agent_request, *, cooldown=False):
+def _request_reply(caller, agent_request, *, cooldown=False):
     """The request, for a caller who may read requests. Any other caller gets
     its id and status alone: being allowed to file or cancel a request does
     not read one."""
 
     try:
-        require_session_workflow_permission(session, "read", "AgentRequests")
+        require_workflow_permission(caller, "read", "AgentRequests")
     except AgentRuntimeError:
         payload = {
             "schema_version": SCHEMA_VERSION,
@@ -512,115 +465,40 @@ def _request_reply(session, agent_request, *, cooldown=False):
     return _request_response(agent_request, cooldown=cooldown)
 
 
-class AgentSessionCollectionView(AgentRuntimeAPIView):
+class AgentRuntimeConfigView(AgentRuntimeAPIView):
+    """``POST /v1/agents/runtime/config/``: what a proxy needs to run a
+    Workflow, secrets included. A proxy calls it when it starts and whenever
+    it refreshes."""
+
     renderer_classes = [ProviderRulesJSONRenderer]
 
     def post(self, request):
-        if request.data.get("schema_version") != SCHEMA_VERSION:
-            raise AgentRuntimeError(
-                "unsupported_schema_version",
-                "schemaVersion 1 is required.",
-                details={"supported": [SCHEMA_VERSION]},
-            )
-        workflow_id = request.data.get("workflow_id")
-        idempotency_key = request.data.get("idempotency_key")
-        client = request.data.get("client", {})
-        harness_label = request.data.get("harness_label", "")
-        if not isinstance(idempotency_key, str) or not _IDEMPOTENCY_KEY.fullmatch(
-            idempotency_key
-        ):
-            raise AgentRuntimeError(
-                "invalid_idempotency_key",
-                "idempotencyKey must be 8-128 URL-safe characters.",
-            )
-        if not isinstance(harness_label, str) or len(harness_label) > 128:
-            raise AgentRuntimeError(
-                "invalid_harness_label",
-                "harnessLabel must be a string of at most 128 characters.",
-            )
-        if not isinstance(client, dict):
-            raise AgentRuntimeError("invalid_client", "client must be an object.")
-        if (
-            len(str(client.get("name", ""))) > 128
-            or len(str(client.get("version", ""))) > 64
-            or len(json.dumps(client)) > _MAX_CLIENT_INFO_BYTES
-        ):
-            raise AgentRuntimeError("invalid_client", "client metadata is too long.")
+        caller = resolve_runtime_caller(request, run_required=True)
 
-        workflow = resolve_workflow_for_open(request, workflow_id)
-        prepared = prepare_workflow(workflow)
-        negotiate_client(client, prepared)
-        authenticator = session_authenticator_kwargs(request)
+        def build(caller):
+            prepared = prepare_workflow(caller.workflow)
+            negotiate_client(caller.client, prepared)
+            return resolve_workflow_config(caller, prepared)
 
-        def revalidate_open_access(agent, locked_workflow):
-            validate_workflow_open_access(request, agent, locked_workflow)
-
-        try:
-            # Commit the session before resolving its grants and decoys so an
-            # idempotent retry can safely finish an interrupted open.
-            session, session_credential, _ = create_agent_session(
-                agent=workflow.agent,
-                workflow=workflow,
-                idempotency_key=idempotency_key,
-                client_info=client,
-                harness_label=harness_label,
-                access_validator=revalidate_open_access,
-                **authenticator,
-            )
-            # Check the Workflow again now that the session holds its locks. The
-            # check above only gives early feedback; access may have changed
-            # while this request waited.
-            def build():
-                prepared = prepare_workflow(session.workflow)
-                negotiate_client(client, prepared)
-                return resolve_workflow_config(
-                    session,
-                    include_secrets=True,
-                    prepared_grants=prepared,
-                )
-
-            config = _confirmed_config(session, build)
-        except AgentRuntimeError:
-            raise
-        except ValueError as exc:
-            raise AgentRuntimeError(
-                "agent_session_open_failed", str(exc)
-            ) from exc
+        generation, config = _confirmed_config(caller, build)
         return Response(
-            _session_response(
-                request, session, config, session_credential=session_credential
-            ),
-            status=status.HTTP_201_CREATED,
+            {
+                "schema_version": SCHEMA_VERSION,
+                "run": caller.run,
+                "config_generation": generation,
+                **config,
+                **_caller_identity(request, caller),
+            }
         )
 
 
-class AgentSessionConfigView(AgentRuntimeAPIView):
-    renderer_classes = [ProviderRulesJSONRenderer]
+class AgentRuntimeContextView(AgentRuntimeAPIView):
+    """``POST /v1/agents/runtime/context/``: what the Agent reads about its
+    Workflow's Connections, as they are now."""
 
-    def get(self, request, session_uid):
-        session = resolve_session_for_request(request, session_uid)
-        config = _confirmed_config(
-            session,
-            lambda: resolve_workflow_config(session, include_secrets=True),
-            refresh=True,
-        )
-        return Response(_session_response(request, session, config))
-
-
-class AgentSessionContextView(AgentRuntimeAPIView):
-    def get(self, request, session_uid):
-        session = resolve_session_for_request(request, session_uid)
-        if set(request.query_params) - {"service_type"}:
-            raise AgentRuntimeError(
-                "unsupported_context_query",
-                "Context accepts only one optional serviceType parameter.",
-            )
-        if len(request.query_params.getlist("service_type")) > 1:
-            raise AgentRuntimeError(
-                "invalid_context_service_type",
-                "serviceType must occur at most once.",
-            )
-        service_type = request.query_params.get("service_type")
+    def post(self, request):
+        caller = resolve_runtime_caller(request)
+        service_type = request.data.get("service_type")
         if service_type is not None:
             if (
                 not isinstance(service_type, str)
@@ -651,110 +529,65 @@ class AgentSessionContextView(AgentRuntimeAPIView):
                 )
         payload = {
             "schema_version": SCHEMA_VERSION,
-            "session_uid": str(session.session_uid),
-            "markdown": compose_context(session, service_type=service_type),
+            "markdown": compose_context(caller, service_type=service_type),
         }
         if service_type is not None:
             payload["service_type"] = service_type
         return Response(payload)
 
 
-class AgentSessionCapabilitiesView(AgentRuntimeAPIView):
-    def get(self, request, session_uid):
-        if request.query_params:
-            raise AgentRuntimeError(
-                "unsupported_capabilities_query",
-                "Capabilities does not accept query parameters.",
-            )
-        session = resolve_session_for_request(request, session_uid)
+class AgentRuntimeCapabilitiesView(AgentRuntimeAPIView):
+    """``POST /v1/agents/runtime/capabilities/``: the services this Workflow
+    can use."""
+
+    def post(self, request):
+        caller = resolve_runtime_caller(request)
         return Response(
             {
                 "schema_version": SCHEMA_VERSION,
                 "matcher_schema_version": CLIENT_MATCHER_SCHEMA_VERSION,
                 "kind": "phase.ai.capabilities",
-                "session_uid": str(session.session_uid),
-                "services": resolve_runtime_capabilities(session),
+                "services": resolve_runtime_capabilities(caller.workflow),
             }
         )
 
 
-class AgentSessionDiscoverView(AgentRuntimeAPIView):
-    renderer_classes = [ProviderRulesJSONRenderer]
+def _request_caller(request, request_id, workflow_id):
+    """The caller of a call on one request, and that request's own Workflow.
 
-    def get(self, request, session_uid):
-        session = resolve_session_for_request(request, session_uid)
-        config = resolve_workflow_config(
-            session,
-            include_secrets=False,
-        )
-        # Ending an expired grant moves the generation on.
-        session.refresh_from_db(fields=["config_generation"])
-        return Response(
-            {
-                "schema_version": SCHEMA_VERSION,
-                "session_uid": str(session.session_uid),
-                "config_generation": session.config_generation,
-                **config,
-                **_session_identity(request, session),
-            }
-        )
+    The request is looked for in the Agent token's Workflow, or anywhere in
+    the organisation of a person's login. ``workflow_id`` is optional and, if
+    sent, has to be the request's.
+    """
 
-
-class AgentSessionRevokeView(AgentRuntimeAPIView):
-    def post(self, request, session_uid):
-        session = resolve_session_for_request(request, session_uid)
-        session = revoke_agent_session(session)
-        return Response(
-            {
-                "schema_version": SCHEMA_VERSION,
-                "session_uid": str(session.session_uid),
-                "revoked_at": session.revoked_at,
-            }
-        )
-
-
-class AgentSessionRotateView(AgentRuntimeAPIView):
-    def post(self, request, session_uid):
-        with transaction.atomic():
-            session = resolve_session_for_request(request, session_uid)
-            session = AgentSession.objects.select_for_update().get(pk=session.pk)
-            # The first verification happened before the row lock. Another
-            # rotate request may have won while this request was waiting, so
-            # the presented capability must be checked again against the
-            # locked row before replacing it.
-            if not verify_session_credential(
-                session, session_credential_from_request(request)
-            ):
-                raise AgentRuntimeError(
-                    "invalid_session_credential",
-                    "The Agent session is no longer active or its credential changed.",
-                    status.HTTP_401_UNAUTHORIZED,
-                )
-            credential = rotate_session_credential(session)
-        return Response(
-            {
-                "schema_version": SCHEMA_VERSION,
-                "session_uid": str(session.session_uid),
-                "session_credential": credential,
-                "expires_at": session.expires_at,
-                "config_generation": session.config_generation,
-            }
-        )
+    organisation = request.auth.get("organisation")
+    requests = AgentRequest.objects.filter(organisation=organisation)
+    if request.auth.get("auth_type") == "Agent":
+        requests = requests.filter(workflow=request.auth["workflow"])
+    try:
+        found = requests.only("workflow_id").get(id=request_id)
+    except (AgentRequest.DoesNotExist, ValueError):
+        found = None
+    not_found = AgentRuntimeError(
+        "agent_request_not_found",
+        "The Agent request was not found in this Workflow.",
+        status.HTTP_404_NOT_FOUND,
+    )
+    if found is None or (
+        workflow_id is not None and str(workflow_id) != str(found.workflow_id)
+    ):
+        raise not_found
+    try:
+        return resolve_caller(request, str(found.workflow_id))
+    except AgentRuntimeError as exc:
+        if exc.code != "agent_workflow_forbidden":
+            raise
+        # A request the caller may not act on is not theirs to learn of.
+        raise not_found from exc
 
 
 class AgentRequestCollectionView(AgentRuntimeAPIView):
     def get(self, request):
-        session = resolve_session_from_request_credential(request)
-        require_session_workflow_permission(
-            session,
-            "read",
-            "AgentRequests",
-            code="agent_request_forbidden",
-            message=(
-                "The authenticated principal cannot read Agent requests for this "
-                "Workflow."
-            ),
-        )
         if set(request.query_params) - {"workflow_id", "status"}:
             raise AgentRuntimeError(
                 "unsupported_request_field", "The query contains an unsupported field."
@@ -766,19 +599,23 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
             raise AgentRuntimeError(
                 "invalid_request_query", "Query fields must occur exactly once."
             )
-        workflow_id = request.query_params.get("workflow_id")
-        if workflow_id is not None and workflow_id != str(session.workflow_id):
-            raise AgentRuntimeError(
-                "workflow_scope_mismatch",
-                "Requests are scoped to the authenticated Workflow.",
-                status.HTTP_403_FORBIDDEN,
-            )
+        caller = resolve_caller(request, request.query_params.get("workflow_id"))
+        require_workflow_permission(
+            caller,
+            "read",
+            "AgentRequests",
+            code="agent_request_forbidden",
+            message=(
+                "The authenticated principal cannot read Agent requests for this "
+                "Workflow."
+            ),
+        )
         requested_status = request.query_params.get("status", AgentRequest.PENDING)
         if requested_status not in dict(AgentRequest.STATUS_CHOICES):
             raise AgentRuntimeError(
                 "invalid_request_status", "The requested status is unsupported."
             )
-        queryset = _request_queryset(session)
+        queryset = _request_queryset(caller)
         expire_overdue_requests(queryset, timezone.now())
         requests = (
             queryset.filter(status=requested_status)
@@ -795,9 +632,13 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
         )
 
     def post(self, request):
-        session = resolve_session_from_request_credential(request)
-        require_session_workflow_permission(
-            session,
+        if not isinstance(request.data, Mapping):
+            raise AgentRuntimeError(
+                "invalid_request_body", "The request body must be a JSON object."
+            )
+        caller = resolve_caller(request, request.data.get("workflow_id"))
+        require_workflow_permission(
+            caller,
             "create",
             "AgentRequests",
             code="agent_request_forbidden",
@@ -806,10 +647,6 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                 "Workflow."
             ),
         )
-        if not isinstance(request.data, Mapping):
-            raise AgentRuntimeError(
-                "invalid_request_body", "The request body must be a JSON object."
-            )
         unknown_fields = sorted(set(request.data) - _REQUEST_FIELDS)
         if unknown_fields:
             raise AgentRuntimeError(
@@ -920,7 +757,7 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
 
         def requested(value):
             try:
-                return requested_duration(session.organisation, value)
+                return requested_duration(caller.organisation, value)
             except DurationError as exc:
                 raise AgentRuntimeError("invalid_duration", str(exc)) from exc
 
@@ -1019,7 +856,7 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                     "credential_update requires connectionId.",
                 )
             grant = (
-                session.workflow.grants.select_related(
+                caller.workflow.grants.select_related(
                     "connection__authentication"
                 )
                 .active()
@@ -1077,7 +914,7 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
             if credential_id is not None:
                 requested_credential = ProviderCredentials.objects.filter(
                     id=credential_id,
-                    organisation=session.organisation,
+                    organisation=caller.organisation,
                     deleted_at__isnull=True,
                 ).first()
                 if (
@@ -1095,10 +932,10 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
             # The handler for the action's type finds and checks its own target,
             # and records it on the request that is about to be filed.
             draft = AgentRequest(
-                organisation=session.organisation,
-                workflow=session.workflow,
+                organisation=caller.organisation,
+                workflow=caller.workflow,
             )
-            author = session_human_account(session)
+            author = caller.human_account
             try:
                 handler = action_handler(action)
                 if kind not in (None, handler.kind):
@@ -1154,16 +991,16 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
             ).hex()
 
         now = timezone.now()
-        scoped_requests = _request_queryset(session)
+        scoped_requests = _request_queryset(caller)
         # Commit expiry on its own so a later error in this request can't undo it.
         expire_overdue_requests(scoped_requests, now)
 
         with transaction.atomic():
             try:
                 workflow = AgentWorkflow.objects.select_for_update().get(
-                    id=session.workflow_id,
-                    organisation=session.organisation,
-                    agent=session.agent,
+                    id=caller.workflow.id,
+                    organisation=caller.organisation,
+                    agent=caller.agent,
                     deleted_at__isnull=True,
                 )
             except AgentWorkflow.DoesNotExist as exc:
@@ -1206,7 +1043,7 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                         "dedupKey is already in use for a different request target.",
                         status.HTTP_409_CONFLICT,
                     )
-                return Response(_request_reply(session, existing, cooldown=True))
+                return Response(_request_reply(caller, existing, cooldown=True))
 
             pending_count = scoped_requests.filter(
                 status=AgentRequest.PENDING
@@ -1234,7 +1071,7 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
             else:
                 if kind == AgentRequest.SETUP:
                     connection = AgentConnection(
-                        organisation=session.organisation,
+                        organisation=caller.organisation,
                         name=credential_name,
                         service_type=service_type,
                         # Required endpoint config is derived from the selected
@@ -1261,7 +1098,7 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                         }
                     )
                 agent_request = AgentRequest(
-                    organisation=session.organisation,
+                    organisation=caller.organisation,
                     workflow=workflow,
                     connection=connection,
                     grant=grant,
@@ -1291,9 +1128,11 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
 
 class AgentRequestDetailView(AgentRuntimeAPIView):
     def get(self, request, request_id):
-        session = resolve_session_from_request_credential(request)
-        require_session_workflow_permission(
-            session,
+        caller = _request_caller(
+            request, request_id, request.query_params.get("workflow_id")
+        )
+        require_workflow_permission(
+            caller,
             "read",
             "AgentRequests",
             code="agent_request_forbidden",
@@ -1302,7 +1141,7 @@ class AgentRequestDetailView(AgentRuntimeAPIView):
                 "Workflow."
             ),
         )
-        queryset = _request_queryset(session)
+        queryset = _request_queryset(caller)
         expire_overdue_requests(queryset.filter(id=request_id), timezone.now())
         try:
             agent_request = queryset.select_related(
@@ -1323,9 +1162,18 @@ class AgentRequestCancelView(AgentRuntimeAPIView):
     """Cancel only pending work; an approval that won the race stays intact."""
 
     def post(self, request, request_id):
-        session = resolve_session_from_request_credential(request)
-        require_session_workflow_permission(
-            session,
+        if not isinstance(request.data, Mapping) or set(request.data) - {
+            "workflow_id"
+        }:
+            raise AgentRuntimeError(
+                "invalid_request_body",
+                "Cancellation takes a JSON object with no field but workflowId.",
+            )
+        caller = _request_caller(
+            request, request_id, request.data.get("workflow_id")
+        )
+        require_workflow_permission(
+            caller,
             "delete",
             "AgentRequests",
             code="agent_request_forbidden",
@@ -1334,14 +1182,10 @@ class AgentRequestCancelView(AgentRuntimeAPIView):
                 "Workflow."
             ),
         )
-        if not isinstance(request.data, Mapping) or request.data:
-            raise AgentRuntimeError(
-                "invalid_request_body", "Cancellation requires an empty JSON object."
-            )
         with transaction.atomic():
             try:
                 agent_request = (
-                    _request_queryset(session)
+                    _request_queryset(caller)
                     .select_for_update(of=("self",))
                     .get(id=request_id)
                 )
@@ -1359,5 +1203,5 @@ class AgentRequestCancelView(AgentRuntimeAPIView):
                     AgentRequest.EXPIRED if expired else AgentRequest.CANCELLED,
                     now,
                 )
-            payload = _request_reply(session, agent_request)
+            payload = _request_reply(caller, agent_request)
         return Response(payload)

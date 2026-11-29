@@ -22,9 +22,9 @@ from .custom_connections import (
     agent_client,
     ask,
     filed,
+    for_workflow,
     grant,
     member_client,
-    open_session,
     packaged_connection,
     refused,
     use_test_server_keypair,
@@ -42,7 +42,7 @@ def server_keypair(monkeypatch):
 def space(db):
     space = workspace("rest-fix-requests")
     space.client, _ = agent_client(space)
-    space.session = open_session(space.client, space.workflow)
+    for_workflow(space.client, space.workflow)
     return space
 
 def _packaged_setup(space, name="AWS deploy", **extra):
@@ -170,7 +170,7 @@ def _member_with(space, request_actions):
         workflow=space.workflow, agent_membership=membership
     )
     client = member_client(space, created)
-    open_session(client, space.workflow)
+    for_workflow(client, space.workflow)
     return client
 
 

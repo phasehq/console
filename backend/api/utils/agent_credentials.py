@@ -1,7 +1,7 @@
 """Resolve third-party integration credentials for Agent proxy runtimes.
 
-Only this boundary decrypts credential ciphertext, after rechecking the grant, Connection,
-session and organisation bindings under row locks.
+Only this boundary decrypts credential ciphertext, after rechecking the token, Workflow,
+grant, Connection and organisation bindings under row locks.
 """
 
 from collections import OrderedDict
@@ -20,9 +20,10 @@ from django.utils import timezone
 from api.models import (
     Agent,
     AgentConnection,
-    AgentSession,
     AgentToken,
+    AgentWorkflow,
     AgentWorkflowGrant,
+    OrganisationMember,
 )
 from api.services import Providers
 from api.utils.access.permissions import account_can_access_workflow
@@ -54,7 +55,7 @@ class ResolvedCredential:
     sealed_material: dict | None = None
     wrapped_key_share: str = ""
     # The Workflow Grant as it was when the release was checked, with its
-    # Connection, for whatever else the session is sent beside the material.
+    # Connection, for whatever else the caller is sent beside the material.
     grant: object = None
 
 
@@ -314,15 +315,15 @@ def resolve_encrypted_connection_config(provider, credentials):
     return derive(material)
 
 
-def resolve_agent_credential(authentication, session, *, grant=None):
-    """Decrypt one Connection's integration credential for its proxy session."""
+def resolve_agent_credential(authentication, caller, *, grant=None):
+    """Decrypt one Connection's integration credential for the caller's proxy."""
 
     if grant is None:
         raise CredentialResolutionError("Credential resolution requires a Workflow Grant")
 
     # STS is called after the authorizing transaction releases its row locks.
     authentication, locked_grant, material = _authorized_material(
-        authentication, session, grant
+        authentication, caller, grant
     )
     connection_config = locked_grant.connection.config or {}
 
@@ -338,8 +339,8 @@ def resolve_agent_credential(authentication, session, *, grant=None):
 
     if authentication.provider == "aws_assume_role":
         try:
-            assumed = _assumed_role_for_session(
-                material, authentication, session, grant
+            assumed = _assumed_role_for_caller(
+                material, authentication, caller, grant
             )
             resolved = {
                 "access_key_id": str(assumed["AccessKeyId"]),
@@ -351,7 +352,7 @@ def resolve_agent_credential(authentication, session, *, grant=None):
             raise CredentialResolutionError("AWS role could not be assumed") from exc
         # The call to AWS ran outside the locks, and access may have ended
         # while it did.
-        locked_grant = _recheck_release(authentication, session, grant)
+        locked_grant = _recheck_release(authentication, caller, grant)
         # An edit committed meanwhile may name another role or account, so
         # these keys belong to a revision that is no longer the credential's.
         if str(locked_grant.connection.authentication.revision) != str(
@@ -359,9 +360,9 @@ def resolve_agent_credential(authentication, session, *, grant=None):
         ):
             raise CredentialResolutionError(
                 "The AWS credential changed while its role was being assumed; "
-                "fetch the session configuration again to use the new one"
+                "fetch the configuration again to use the new one"
             )
-        # The runtime reprovisions the session before these keys lapse.
+        # The runtime fetches its config again before these keys lapse.
         return ResolvedCredential(
             material=resolved,
             expires_at=assumed.get("Expiration"),
@@ -402,7 +403,8 @@ def resolve_agent_credential(authentication, session, *, grant=None):
     )
 
 
-# Reused per (session, grant, revision): the proxy refreshes every few seconds.
+# Reused per (caller, grant, revision): the proxy refreshes every few seconds.
+# The caller is the Agent token, or the member for a person's login.
 _ASSUMED_ROLES = OrderedDict()
 _ASSUMED_ROLES_LOCK = threading.Lock()
 _ASSUMED_ROLES_MAX_ENTRIES = 1024
@@ -412,12 +414,23 @@ _STS_CLIENT_CONFIG = Config(
     read_timeout=10,
     retries={"max_attempts": 2, "mode": "standard"},
 )
+# What AWS accepts in a role session name, and how long one may be.
+_ROLE_SESSION_NAME_UNSAFE = re.compile(r"[^\w+=,.@-]")
+_ROLE_SESSION_NAME_MAX_LENGTH = 64
 
 
-def _assumed_role_for_session(material, authentication, session, grant):
+def _role_session_name(caller):
+    """The name AWS records for the keys a caller is given."""
+
+    return _ROLE_SESSION_NAME_UNSAFE.sub("-", f"phase-agent-{caller.id}")[
+        :_ROLE_SESSION_NAME_MAX_LENGTH
+    ]
+
+
+def _assumed_role_for_caller(material, authentication, caller, grant):
     from api.utils.syncing.aws.auth import assume_aws_role
 
-    key = (str(session.pk), str(grant.id), str(authentication.revision))
+    key = (caller.id, str(grant.id), str(authentication.revision))
     now = timezone.now()
     with _ASSUMED_ROLES_LOCK:
         cached = _ASSUMED_ROLES.get(key)
@@ -431,7 +444,7 @@ def _assumed_role_for_session(material, authentication, session, grant):
         material["role_arn"],
         material.get("region"),
         material.get("external_id"),
-        role_session_name=f"phase-agent-{session.pk}",
+        role_session_name=_role_session_name(caller),
         client_config=_STS_CLIENT_CONFIG,
     )
     if isinstance(assumed.get("Expiration"), datetime):
@@ -443,19 +456,40 @@ def _assumed_role_for_session(material, authentication, session, grant):
     return assumed
 
 
-def _recheck_bindings(session, grant, connection_filter):
-    """Lock and recheck the token, session and Workflow Grant of a release."""
+def _recheck_bindings(caller, grant, connection_filter):
+    """Lock and recheck the Workflow, token and Workflow Grant of a release.
+
+    The Workflow is locked first, as every change to it is, so a release and
+    a change to its token or grant never wait on each other.
+    """
 
     now = timezone.now()
+    unavailable = CredentialResolutionError(
+        "Workflow Grant, Connection, authentication, or Agent Workflow is unavailable"
+    )
+    try:
+        locked_workflow = (
+            AgentWorkflow.objects.select_for_update(of=("self",))
+            .select_related("agent")
+            .get(
+                pk=caller.workflow.pk,
+                organisation_id=caller.organisation.id,
+                deleted_at__isnull=True,
+                agent__deleted_at__isnull=True,
+                agent__status=Agent.ACTIVE,
+            )
+        )
+    except AgentWorkflow.DoesNotExist as exc:
+        raise unavailable from exc
     locked_token = None
-    if session.agent_token_id is not None:
+    if caller.agent_token is not None:
         try:
             locked_token = (
                 AgentToken.objects.select_for_update(of=("self",))
                 .select_related("created_by__role")
                 .filter(
-                    id=session.agent_token_id,
-                    workflow_id=session.workflow_id,
+                    id=caller.agent_token.pk,
+                    workflow_id=locked_workflow.id,
                     deleted_at__isnull=True,
                 )
                 .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
@@ -463,59 +497,43 @@ def _recheck_bindings(session, grant, connection_filter):
             )
         except AgentToken.DoesNotExist as exc:
             raise CredentialResolutionError(
-                "The Agent token that opened this session is no longer active"
+                "The Agent token is no longer active"
             ) from exc
     try:
-        locked_session = (
-            AgentSession.objects.select_for_update(of=("self",))
-            .select_related(
-                "workflow__agent",
-                "opened_by_member__role",
-            )
-            .get(
-                pk=session.pk,
-                organisation_id=session.organisation_id,
-                workflow_id=session.workflow_id,
-                revoked_at__isnull=True,
-                expires_at__gt=now,
-                workflow__deleted_at__isnull=True,
-                workflow__agent__deleted_at__isnull=True,
-                workflow__agent__status=Agent.ACTIVE,
-            )
-        )
-        if locked_session.agent_token_id != getattr(locked_token, "id", None):
-            raise AgentSession.DoesNotExist
         locked_grant = (
             AgentWorkflowGrant.objects.select_for_update(of=("self",))
             .select_related("connection__authentication")
             .active(now)
             .get(
                 id=grant.id,
-                organisation_id=locked_session.organisation_id,
-                workflow_id=locked_session.workflow_id,
+                organisation_id=locked_workflow.organisation_id,
+                workflow_id=locked_workflow.id,
                 connection__deleted_at__isnull=True,
                 connection__state=AgentConnection.ACTIVE,
                 **connection_filter,
             )
         )
-    except (AgentSession.DoesNotExist, AgentWorkflowGrant.DoesNotExist) as exc:
-        raise CredentialResolutionError(
-            "Workflow Grant, Connection, authentication, or Agent session is unavailable"
-        ) from exc
-    return locked_token, locked_session, locked_grant
+    except AgentWorkflowGrant.DoesNotExist as exc:
+        raise unavailable from exc
+    return locked_token, locked_workflow, locked_grant
 
 
-def _recheck_membership(locked_token, locked_session):
-    # Membership and RBAC are live authorization state, not token/session claims.
-    # Recheck immediately before decrypting so removing a user or Workflow grant
-    # stops both their PAT sessions and any Agent tokens they created.
+def _recheck_membership(caller, locked_token, locked_workflow):
+    # Membership and RBAC are live authorization state, not something a token
+    # carries. Recheck immediately before decrypting so removing a user or a
+    # Workflow membership stops both their own logins and any Agent tokens
+    # they created.
     if locked_token is not None:
         member = locked_token.created_by
     else:
-        member = locked_session.opened_by_member
+        member = (
+            OrganisationMember.objects.select_related("role")
+            .filter(pk=getattr(caller.member, "pk", None))
+            .first()
+        )
     if not account_can_access_workflow(
         member,
-        locked_session.workflow,
+        locked_workflow,
         "create",
         resource="AgentSessions",
     ):
@@ -523,29 +541,29 @@ def _recheck_membership(locked_token, locked_session):
 
 
 @transaction.atomic
-def resolve_custom_connection(session, grant, definition, *, sealed):
-    """Release a custom Connection's value to its proxy session.
+def resolve_custom_connection(caller, grant, definition, *, sealed):
+    """Release a custom Connection's value to the caller's proxy.
 
     With ``sealed``, the ciphertext goes out under the Agent's wrapped key, behind the rechecks.
     """
 
-    locked_token, locked_session, locked_grant = _recheck_bindings(
-        session,
+    locked_token, locked_workflow, locked_grant = _recheck_bindings(
+        caller,
         grant,
         {
             "connection__service_type": HTTP_SERVICE_TYPE,
-            "connection__organisation_id": session.organisation_id,
+            "connection__organisation_id": caller.organisation.id,
             "connection__authentication__isnull": True,
         },
     )
-    _recheck_membership(locked_token, locked_session)
+    _recheck_membership(caller, locked_token, locked_workflow)
 
     connection_id = locked_grant.connection_id
     try:
         sealed_release = None
         if sealed and locked_token is not None and locked_token.wrapped_key_share:
             sealed_release = sealed_material_for_agent(
-                connection_id, locked_session.workflow.agent_id
+                connection_id, locked_workflow.agent_id
             )
         if sealed_release is not None:
             connection, sealed_material = sealed_release
@@ -554,7 +572,7 @@ def resolve_custom_connection(session, grant, definition, *, sealed):
             server_copy = server_key_copy_for_release(connection_id)
             if server_copy is None:
                 raise CredentialResolutionError(
-                    "This Connection's value cannot be released to this session: "
+                    "This Connection's value cannot be released to this client: "
                     "the server holds no copy of its key and the client cannot "
                     "open a sealed value"
                 )
@@ -586,12 +604,12 @@ def resolve_custom_connection(session, grant, definition, *, sealed):
 
 
 @transaction.atomic
-def _recheck_release(authentication, session, grant):
+def _recheck_release(authentication, caller, grant):
     """Recheck every binding of a release under row locks, and return the
     Workflow Grant as it is now."""
 
-    locked_token, locked_session, locked_grant = _recheck_bindings(
-        session,
+    locked_token, locked_workflow, locked_grant = _recheck_bindings(
+        caller,
         grant,
         {
             "connection__authentication_id": authentication.id,
@@ -599,17 +617,17 @@ def _recheck_release(authentication, session, grant):
         },
     )
     authentication = locked_grant.connection.authentication
-    if str(authentication.organisation_id) != str(locked_session.organisation_id):
-        raise CredentialResolutionError("Credential and session organisation mismatch")
-    _recheck_membership(locked_token, locked_session)
+    if str(authentication.organisation_id) != str(locked_workflow.organisation_id):
+        raise CredentialResolutionError("Credential and Workflow organisation mismatch")
+    _recheck_membership(caller, locked_token, locked_workflow)
     return locked_grant
 
 
 @transaction.atomic
-def _authorized_material(authentication, session, grant):
+def _authorized_material(authentication, caller, grant):
     """Recheck every binding under row locks and decrypt the stored material."""
 
-    locked_grant = _recheck_release(authentication, session, grant)
+    locked_grant = _recheck_release(authentication, caller, grant)
     authentication = locked_grant.connection.authentication
     try:
         material = get_credentials(authentication.id)

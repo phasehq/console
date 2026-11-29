@@ -12,7 +12,7 @@ from api.models import (
     AgentConnectionKeyCopy,
     AgentMembership,
     AgentRequest,
-    AgentSession,
+    AgentWorkflow,
     AgentWorkflowGrant,
     AgentWorkflowMembership,
     AuditEvent,
@@ -43,11 +43,13 @@ from .custom_connections import (
     agent_client,
     bearer_definition,
     custom_connection,
+    fetch_config,
+    for_workflow,
     grant,
     info,
     new_keys,
     open_as_proxy,
-    open_session,
+    runtime_post,
     seal,
     use_test_server_keypair,
     workspace,
@@ -90,7 +92,7 @@ def server_keypair(monkeypatch):
 def space(db):
     space = workspace("requests")
     space.client, space.full_token = agent_client(space)
-    space.session = open_session(space.client, space.workflow)
+    fetch_config(space.client, space.workflow)
     return space
 
 
@@ -174,11 +176,7 @@ def _poll(space, agent_request):
 
 
 def _config(space):
-    response = space.client.get(
-        f"/v1/agents/sessions/{space.session['sessionUid']}/config/"
-    )
-    assert response.status_code == 200, response.content
-    return response.json()
+    return runtime_post(space.client)
 
 
 def _assert_names_its_connection_and_grant(space, agent_request, connection):
@@ -194,9 +192,7 @@ def _assert_names_its_connection_and_grant(space, agent_request, connection):
 
 
 def _generation(space):
-    return AgentSession.objects.get(
-        pk=space.session["sessionUid"]
-    ).config_generation
+    return AgentWorkflow.objects.get(pk=space.workflow.pk).config_generation
 
 
 # Requesting
@@ -1079,10 +1075,9 @@ def test_approving_a_removal_ends_only_this_workflows_grant(space):
         assert other_grant.deleted_at is None
     # The Agent still reaches it through its other Workflow.
     assert connection.key_copies.filter(agent=space.agent).exists()
-    # The session is told to refresh, not revoked: the Agent can read the outcome.
-    session = AgentSession.objects.get(pk=space.session["sessionUid"])
-    assert session.revoked_at is None
-    assert session.config_generation == before + 1
+    # The Workflow's generation moves on and its token keeps working: the
+    # Agent can read the outcome.
+    assert _generation(space) == before + 1
     # The approved response still names the grant that was removed.
     _assert_names_its_connection_and_grant(space, agent_request, connection)
     assert _config(space)["connections"] == []
@@ -1374,7 +1369,7 @@ def test_the_queue_holds_the_pending_requests_of_every_agent(space):
         created_by=space.member,
     )
     other_client, _ = agent_client(space, other_workflow)
-    open_session(other_client, other_workflow)
+    for_workflow(other_client, other_workflow)
     update = _filed(
         _ask(
             space,
@@ -1453,7 +1448,7 @@ def test_the_queue_only_holds_requests_the_caller_may_resolve(space):
         created_by=space.member,
     )
     other_client, _ = agent_client(space, other_workflow)
-    open_session(other_client, other_workflow)
+    for_workflow(other_client, other_workflow)
     mine = _filed(_ask(space, action=_create_action()))
     _filed(_ask(space, client=other_client, action=_create_action(name="Theirs")))
 

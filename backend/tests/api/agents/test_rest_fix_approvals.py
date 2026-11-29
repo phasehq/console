@@ -22,8 +22,8 @@ from .custom_connections import (
     bearer_definition,
     custom_connection,
     filed,
+    for_workflow,
     grant,
-    open_session,
     seal,
     use_test_server_keypair,
     workspace,
@@ -37,13 +37,13 @@ def server_keypair(monkeypatch):
 def space(db):
     space = workspace("rest-fix-approvals")
     space.client, _ = agent_client(space)
-    space.session = open_session(space.client, space.workflow)
+    for_workflow(space.client, space.workflow)
     return space
 
 @pytest.fixture
 def agent(lab):
     client, _ = agent_client(lab)
-    open_session(client, lab.workflow)
+    for_workflow(client, lab.workflow)
     return client
 
 def _revoke(granted):

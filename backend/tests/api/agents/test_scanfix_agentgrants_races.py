@@ -26,8 +26,8 @@ from .custom_connections import (
     ask,
     custom_connection,
     filed,
+    for_workflow,
     grant,
-    open_session,
     use_test_server_keypair,
     workspace,
 )
@@ -37,7 +37,7 @@ def _renewal_pending(monkeypatch, label):
     use_test_server_keypair(monkeypatch)
     space = workspace(label)
     client, _ = agent_client(space)
-    open_session(client, space.workflow)
+    for_workflow(client, space.workflow)
     space.connection = custom_connection(space)
     space.granted = grant(space, space.connection)
     space.request = filed(

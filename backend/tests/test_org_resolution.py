@@ -372,27 +372,6 @@ class ResolveOrgIdTest(unittest.TestCase):
                 self.assertEqual(resolve_org_id(kwarg, "asset-1", {}), "agent-org")
             mock_get.assert_called_once_with("api", model_name)
 
-    def test_agent_session_uid_uses_the_unique_session_field(self):
-        from api.utils.access.org_resolution import resolve_org_id
-
-        mock_model = MagicMock()
-        (
-            mock_model._base_manager.filter.return_value.values_list.return_value.first.return_value
-        ) = "agent-org"
-        with patch(
-            "api.utils.access.org_resolution.apps.get_model",
-            return_value=mock_model,
-        ), patch(
-            "api.utils.access.org_resolution._path_to_organisation",
-            return_value="organisation__id",
-        ):
-            result = resolve_org_id("session_uid", "runtime-session-1", {})
-
-        self.assertEqual(result, "agent-org")
-        mock_model._base_manager.filter.assert_called_once_with(
-            session_uid="runtime-session-1"
-        )
-
 
 class InvalidationTest(unittest.TestCase):
     """post_delete signal drops the cache entry so hard-deleted resources
@@ -424,15 +403,6 @@ class InvalidationTest(unittest.TestCase):
         invalidate_org_for(OrganisationSSOProvider, "p-1")
         self.assertIsNone(cache.get("org_for:provider:p-1"))
 
-    def test_invalidate_covers_agent_session_uid(self):
-        from api.models import AgentSession
-        from api.utils.access.org_resolution import invalidate_org_for
-
-        cache.set("org_for:session_uid:runtime-session-1", "org-a", timeout=60)
-        instance = MagicMock(pk="session-pk", session_uid="runtime-session-1")
-        invalidate_org_for(AgentSession, instance.pk, instance=instance)
-        self.assertIsNone(cache.get("org_for:session_uid:runtime-session-1"))
-
 
 class AgentMutationCoverageTest(unittest.TestCase):
     def test_every_agent_mutation_names_a_resolvable_organisation(self):
@@ -444,7 +414,6 @@ class AgentMutationCoverageTest(unittest.TestCase):
         from api.utils.access.org_resolution import (
             AMBIGUOUS_KWARGS,
             KWARG_MODEL_ALIASES,
-            KWARG_MODEL_LOOKUPS,
             _path_to_organisation,
             _snake_to_pascal,
         )
@@ -454,7 +423,7 @@ class AgentMutationCoverageTest(unittest.TestCase):
             if name in ("organisation_id", "org_id"):
                 return True
             # token_id has its own probe in the middleware.
-            if name in AMBIGUOUS_KWARGS or name in KWARG_MODEL_LOOKUPS:
+            if name in AMBIGUOUS_KWARGS:
                 return True
             if not name.endswith("_id"):
                 return False

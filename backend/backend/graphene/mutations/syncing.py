@@ -39,8 +39,6 @@ from api.utils.syncing.render.main import RenderResourceType
 import graphene
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F
-from django.utils import timezone
 from graphql import GraphQLError
 from api.utils.agent_credentials import (
     CredentialResolutionError,
@@ -53,7 +51,7 @@ from api.utils.access.permissions import (
     user_has_permission,
     user_is_org_member,
 )
-from api.utils.agent_sessions import connection_sessions, revoke_agent_sessions
+from api.utils.agent_runtime import connection_workflow_ids, move_config_generation
 from api.utils.audit_logging import log_audit_event, get_actor_info_from_graphql
 from api.utils.rest import get_resolver_request_meta
 from backend.graphene.types import AppType, EnvironmentSyncType, ProviderCredentialsType
@@ -702,23 +700,15 @@ class UpdateProviderCredentials(graphene.Mutation):
                     raise GraphQLError("; ".join(exc.messages)) from exc
                 connection.save()
 
-            # Only moved Connections restart sessions; the rest refresh in place.
-            moved_active_ids = [
-                connection.id
-                for connection in moved
-                if connection.state == AgentConnection.ACTIVE
-            ]
-            if moved_active_ids:
-                revoke_agent_sessions(connection_sessions(moved_active_ids))
-            active_connection_ids = [
-                item.id
-                for item in bound_connections
-                if item.state == AgentConnection.ACTIVE
-            ]
-            if active_connection_ids:
-                connection_sessions(active_connection_ids).filter(
-                    expires_at__gt=timezone.now(),
-                ).update(config_generation=F("config_generation") + 1)
+            # Every Workflow that uses the credential fetches it again,
+            # whether or not its Connection moved.
+            move_config_generation(
+                connection_workflow_ids(
+                    item.id
+                    for item in bound_connections
+                    if item.state == AgentConnection.ACTIVE
+                )
+            )
 
         if moved:
             actor_type, actor_id, actor_metadata = get_actor_info_from_graphql(

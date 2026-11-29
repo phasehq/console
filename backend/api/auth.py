@@ -8,7 +8,7 @@ from api.utils.rest import (
     token_is_expired_or_deleted,
 )
 from api.models import AgentToken, DynamicSecret, Environment, Secret, ServiceAccountToken
-from api.utils.agent_sessions import AGENT_ACTIVITY_RESOLUTION
+from api.utils.agent_runtime import AGENT_ACTIVITY_RESOLUTION
 from api.utils.access.permissions import (
     account_can_access_workflow,
     service_account_can_access_environment,

@@ -1,11 +1,10 @@
-"""Agent rows must survive the deletion of what created them: a Session keeps
-its history when its token or member goes, and an organisation purge removes
-Workflow grants along with everything else."""
+"""What goes with what: an Agent's events outlive the token and the member
+behind them, and an organisation purge removes every Agent row it holds."""
 
 from datetime import timedelta
 
 import pytest
-from django.db import IntegrityError, transaction
+from django.apps import apps
 from django.db.models import RestrictedError
 from django.utils import timezone
 
@@ -14,7 +13,7 @@ from api.models import (
     AgentConnection,
     AgentDecoy,
     AgentEvent,
-    AgentSession,
+    AgentRequest,
     AgentToken,
     AgentWorkflowGrant,
     CustomUser,
@@ -26,7 +25,6 @@ from api.models import (
 from api.tasks import organisation_deletion as jobs
 from api.tasks.organisation_deletion import _delete_organisation
 from api.utils.agent_config import get_config_registry
-from api.utils.agent_sessions import create_agent_session
 from api.utils.agents import create_agent_with_default_workflow, mint_agent_token
 
 _ACTIONS = ["create", "read", "update", "delete"]
@@ -83,64 +81,39 @@ def lifecycle(db):
     }
 
 
+def _event(lifecycle, event_id, run="lifecycle-run-0001"):
+    return AgentEvent.objects.create(
+        event_id=event_id,
+        organisation=lifecycle["organisation"],
+        agent=lifecycle["agent"],
+        workflow=lifecycle["workflow"],
+        run=run,
+        proxy_created_at=timezone.now(),
+        event_type="request",
+        protocol="http",
+        host="sts.amazonaws.com",
+        provider="aws",
+        proxy_decision=AgentEvent.ALLOW,
+    )
+
+
 @pytest.mark.django_db
-def test_session_history_survives_its_token_being_deleted(lifecycle):
+def test_an_agents_events_survive_its_token_and_its_member_being_deleted(lifecycle):
     token, _, _ = mint_agent_token(
         agent=lifecycle["agent"],
         workflow=lifecycle["workflow"],
         name="setup",
         created_by=lifecycle["member"],
     )
-    session, _, _ = create_agent_session(
-        agent=lifecycle["agent"],
-        workflow=lifecycle["workflow"],
-        agent_token=token,
-        idempotency_key="token-session",
-    )
+    event = _event(lifecycle, "kept-0001")
 
     AgentToken.objects.filter(id=token.id).delete()
-
-    session.refresh_from_db()
-    assert session.agent_token_id is None
-    assert session.opened_by_member_id is None
-
-
-@pytest.mark.django_db
-def test_session_history_survives_its_member_being_removed(lifecycle):
-    session, _, _ = create_agent_session(
-        agent=lifecycle["agent"],
-        workflow=lifecycle["workflow"],
-        opened_by_member=lifecycle["member"],
-        idempotency_key="member-session",
-    )
-
     # A hard delete, as a user account deletion cascades into its memberships.
     OrganisationMember.objects.filter(id=lifecycle["member"].id).delete()
 
-    session.refresh_from_db()
-    assert session.opened_by_member_id is None
-    assert session.agent_token_id is None
-
-
-@pytest.mark.django_db
-def test_sessions_still_refuse_two_authenticators(lifecycle):
-    token, _, _ = mint_agent_token(
-        agent=lifecycle["agent"],
-        workflow=lifecycle["workflow"],
-        name="setup",
-        created_by=lifecycle["member"],
-    )
-    session, _, _ = create_agent_session(
-        agent=lifecycle["agent"],
-        workflow=lifecycle["workflow"],
-        agent_token=token,
-        idempotency_key="double-session",
-    )
-
-    with pytest.raises(IntegrityError), transaction.atomic():
-        AgentSession.objects.filter(pk=session.pk).update(
-            opened_by_member=lifecycle["member"]
-        )
+    event.refresh_from_db()
+    assert event.run == "lifecycle-run-0001"
+    assert str(event.workflow_id) == str(lifecycle["workflow"].id)
 
 
 @pytest.mark.django_db
@@ -187,6 +160,16 @@ def test_connections_with_grants_still_cannot_be_hard_deleted(lifecycle):
         AgentConnection.objects.filter(id=lifecycle["connection"].id).delete()
 
 
+def _agent_models():
+    """Every model of the Agents feature, whatever is added to it later."""
+
+    return [
+        model
+        for model in apps.get_app_config("api").get_models()
+        if model.__name__.startswith("Agent")
+    ]
+
+
 @pytest.mark.django_db
 def test_organisation_purge_batches_agent_runtime_rows(lifecycle, monkeypatch):
     organisation = lifecycle["organisation"]
@@ -196,37 +179,88 @@ def test_organisation_purge_batches_agent_runtime_rows(lifecycle, monkeypatch):
         connection=lifecycle["connection"],
         created_by=lifecycle["member"],
     )
-    session, _, _ = create_agent_session(
-        agent=lifecycle["agent"],
-        workflow=lifecycle["workflow"],
-        opened_by_member=lifecycle["member"],
-        idempotency_key="purge-runtime-rows",
-    )
     AgentDecoy.objects.create(
         organisation=organisation,
         agent=lifecycle["agent"],
         grant=grant,
-        session=session,
         kind="secret_access_key",
         field_name="secret_access_key",
         decoy_value="PHX-purge-decoy",
     )
     for index in range(3):
-        AgentEvent.objects.create(
-            event_id=f"purge-{index}",
-            organisation=organisation,
-            agent=lifecycle["agent"],
-            workflow=lifecycle["workflow"],
-            session=session,
-            proxy_created_at=timezone.now(),
-            event_type="request",
-            protocol="http",
-            host="sts.amazonaws.com",
-            provider="aws",
-            proxy_decision=AgentEvent.ALLOW,
-        )
+        _event(lifecycle, f"purge-{index}")
+    # A row the Console wrote itself, for no run.
+    _event(lifecycle, "purge-console", run="")
     monkeypatch.setattr(jobs, "SECRET_EVENT_BATCH_SIZE", 2)
     monkeypatch.setattr(jobs, "SECRET_EVENT_SLEEP_MS", 0)
+    organisation.deleted_at = timezone.now() - timedelta(days=8)
+    organisation.save(update_fields=["deleted_at"])
+
+    assert jobs._delete_agent_runtime_rows(organisation) is True
+    for model in (AgentEvent, AgentDecoy):
+        assert not model.objects.filter(organisation_id=organisation.id).exists()
+    _delete_organisation(organisation)
+
+    assert not Organisation.objects.filter(id=organisation.id).exists()
+
+
+@pytest.mark.django_db
+def test_the_rows_batched_ahead_of_a_purge_are_models_that_exist():
+    assert jobs.AGENT_RUNTIME_MODELS == ("AgentEvent", "AgentDecoy")
+    for name in jobs.AGENT_RUNTIME_MODELS:
+        assert apps.get_model("api", name) in _agent_models()
+
+
+@pytest.mark.django_db
+def test_organisation_purge_leaves_no_agent_row_of_any_kind(lifecycle):
+    """Whatever an Agent, a Workflow, a token, a request, a grant, a decoy or
+    an event left behind goes with its organisation."""
+
+    organisation = lifecycle["organisation"]
+    mint_agent_token(
+        agent=lifecycle["agent"],
+        workflow=lifecycle["workflow"],
+        name="setup",
+        created_by=lifecycle["member"],
+    )
+    grant = AgentWorkflowGrant.objects.create(
+        organisation=organisation,
+        workflow=lifecycle["workflow"],
+        connection=lifecycle["connection"],
+        created_by=lifecycle["member"],
+    )
+    AgentDecoy.objects.create(
+        organisation=organisation,
+        agent=lifecycle["agent"],
+        grant=grant,
+        kind="secret_access_key",
+        field_name="secret_access_key",
+        decoy_value="PHX-purge-decoy",
+    )
+    _event(lifecycle, "purge-everything")
+    AgentRequest.objects.create(
+        organisation=organisation,
+        workflow=lifecycle["workflow"],
+        connection=lifecycle["connection"],
+        grant=grant,
+        kind=AgentRequest.CREDENTIAL_UPDATE,
+        markdown="Rotate the key.",
+    )
+    populated = {
+        model.__name__ for model in _agent_models() if model._base_manager.exists()
+    }
+    assert {
+        "Agent",
+        "AgentWorkflow",
+        "AgentMembership",
+        "AgentWorkflowMembership",
+        "AgentToken",
+        "AgentConnection",
+        "AgentWorkflowGrant",
+        "AgentDecoy",
+        "AgentEvent",
+        "AgentRequest",
+    } <= populated
     organisation.deleted_at = timezone.now() - timedelta(days=8)
     organisation.save(update_fields=["deleted_at"])
 
@@ -234,5 +268,9 @@ def test_organisation_purge_batches_agent_runtime_rows(lifecycle, monkeypatch):
     _delete_organisation(organisation)
 
     assert not Organisation.objects.filter(id=organisation.id).exists()
-    for model in (AgentEvent, AgentDecoy, AgentSession):
-        assert not model.objects.filter(organisation_id=organisation.id).exists()
+    left = {
+        model.__name__: model._base_manager.count()
+        for model in _agent_models()
+        if model._base_manager.exists()
+    }
+    assert left == {}

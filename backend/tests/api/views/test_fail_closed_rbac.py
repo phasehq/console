@@ -84,7 +84,7 @@ _EXEMPT = {
     ("api.views.audit", "PublicAuditLogsView"),
     # Agent views check their principal and Workflow access; see tests/api/agents.
     ("api.views.agents.app_secrets", "AgentAppAccessView"),
-    ("api.views.agents.events", "AgentSessionEventsView"),
+    ("api.views.agents.events", "AgentRuntimeEventsView"),
     ("api.views.agents.management", "AgentCollectionView"),
     ("api.views.agents.management", "AgentRegistryView"),
     ("api.views.agents.management", "AgentTokenCreateView"),
@@ -92,13 +92,9 @@ _EXEMPT = {
     ("api.views.agents.views", "AgentRequestCancelView"),
     ("api.views.agents.views", "AgentRequestCollectionView"),
     ("api.views.agents.views", "AgentRequestDetailView"),
-    ("api.views.agents.views", "AgentSessionCapabilitiesView"),
-    ("api.views.agents.views", "AgentSessionCollectionView"),
-    ("api.views.agents.views", "AgentSessionConfigView"),
-    ("api.views.agents.views", "AgentSessionContextView"),
-    ("api.views.agents.views", "AgentSessionDiscoverView"),
-    ("api.views.agents.views", "AgentSessionRevokeView"),
-    ("api.views.agents.views", "AgentSessionRotateView"),
+    ("api.views.agents.views", "AgentRuntimeCapabilitiesView"),
+    ("api.views.agents.views", "AgentRuntimeConfigView"),
+    ("api.views.agents.views", "AgentRuntimeContextView"),
 }
 
 _PERMISSION_HELPERS = [

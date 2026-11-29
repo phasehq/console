@@ -95,7 +95,6 @@ from .graphene.agents.types import (
     AgentRequestQueueType,
     AgentRequestType,
     AgentServiceTemplateType,
-    AgentSessionType,
     AgentSettingsType,
     AgentType,
     AgentWorkflowType,
@@ -111,7 +110,6 @@ from .graphene.agents.queries import (
     resolve_agent_request_reviewer_candidates,
     resolve_agent_requests,
     resolve_agent_service_templates,
-    resolve_agent_sessions,
     resolve_agent_settings,
     resolve_agent_workflows,
     resolve_agents,
@@ -136,7 +134,6 @@ from .graphene.agents.mutations import (
     RemoveAgentWorkflowGrantAllowMutation,
     ResolveAgentRequestMutation,
     SetAgentRequestReviewersMutation,
-    RevokeAgentSessionMutation,
     RevokeAgentTokenMutation,
     RevokeAgentWorkflowGrantMutation,
     SetAgentConnectionPolicyMutation,
@@ -856,13 +853,6 @@ class Query(graphene.ObjectType):
         limit=graphene.Int(required=False),
         required=True,
     )
-    agent_sessions = graphene.List(
-        AgentSessionType,
-        organisation_id=graphene.ID(required=True),
-        agent_id=graphene.ID(required=False),
-        workflow_id=graphene.ID(required=False),
-        active_only=graphene.Boolean(default_value=False),
-    )
     agent_events = graphene.Field(
         AgentEventPageType,
         organisation_id=graphene.ID(required=True),
@@ -872,7 +862,6 @@ class Query(graphene.ObjectType):
         limit=graphene.Int(default_value=100),
         agent_id=graphene.ID(required=False),
         workflow_id=graphene.ID(required=False),
-        session_uid=graphene.String(required=False),
         proxy_decision=graphene.String(required=False),
         event_type=graphene.String(required=False),
         provider=graphene.String(required=False),
@@ -987,7 +976,6 @@ class Query(graphene.ObjectType):
     resolve_agent_request_reviewer_candidates = (
         resolve_agent_request_reviewer_candidates
     )
-    resolve_agent_sessions = resolve_agent_sessions
     resolve_agent_events = resolve_agent_events
     resolve_agent_service_templates = resolve_agent_service_templates
     resolve_agent_connection_presets = resolve_agent_connection_presets
@@ -1904,7 +1892,6 @@ class Mutation(graphene.ObjectType):
     set_agent_request_reviewers = SetAgentRequestReviewersMutation.Field()
     fulfill_agent_request = FulfillAgentRequestMutation.Field()
     approve_agent_request_action = ApproveAgentRequestActionMutation.Field()
-    revoke_agent_session = RevokeAgentSessionMutation.Field()
 
 
 schema = graphene.Schema(query=Query, mutation=Mutation)

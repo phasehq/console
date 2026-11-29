@@ -202,7 +202,7 @@ def _aws_grant():
     )
 
 
-def test_a_client_that_predates_source_negotiation_still_opens():
+def test_a_client_that_predates_source_negotiation_is_still_accepted():
     """Every shipped binding source is in the schema-1 baseline."""
 
     negotiate_client(_client(), [_aws_grant(), _binding(
@@ -214,7 +214,7 @@ def test_a_client_that_predates_source_negotiation_still_opens():
     )])
 
 
-def test_a_source_added_after_schema_1_is_refused_at_open():
+def test_a_source_added_after_schema_1_is_refused():
     grant = _aws_grant()
     grant["service"]["environment_bindings"].append(
         {
@@ -236,7 +236,7 @@ def test_a_source_added_after_schema_1_is_refused_at_open():
     assert failure.value.details["missingInjectionActions"] == []
 
 
-def test_a_client_that_advertises_the_new_source_opens():
+def test_a_client_that_advertises_the_new_source_is_accepted():
     grant = _aws_grant()
     grant["service"]["environment_bindings"].append(
         {

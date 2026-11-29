@@ -25,7 +25,7 @@ from api.utils.agent_config.http_definition import (
     secret_field_names,
     validate_definition,
 )
-from api.utils.agent_sessions import refresh_connection_sessions
+from api.utils.agent_runtime import connection_workflow_ids, move_config_generation
 from api.utils.crypto import (
     decrypt_asymmetric,
     ed25519_pk_to_kx,
@@ -378,7 +378,7 @@ def update_custom_connection(
     if name is not None:
         connection.name = name
     _save(connection, member)
-    refresh_connection_sessions([connection.id])
+    move_config_generation(connection_workflow_ids([connection.id]))
     return changes
 
 
@@ -399,7 +399,7 @@ def write_custom_connection_value(connection, sealed_value, member):
 
     _set_value(connection, sealed_value, load_definition(connection.config), member)
     _save(connection, member)
-    refresh_connection_sessions([connection.id])
+    move_config_generation(connection_workflow_ids([connection.id]))
 
 
 def ensure_agent_key_copy(connection, agent):

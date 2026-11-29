@@ -11,7 +11,7 @@ from api.models import AgentRequest
 from api.utils.agent_app_access import grant_access
 
 from .app_secrets import app_connection, grant_app, lab, member  # noqa: F401
-from .custom_connections import agent_client, approve, ask, filed, info, open_session
+from .custom_connections import agent_client, approve, ask, filed, for_workflow, info
 
 def _app_access(agent, lab, environments, access, duration=3600):
     return filed(
@@ -33,7 +33,7 @@ def _app_access(agent, lab, environments, access, duration=3600):
 @pytest.fixture
 def agent(lab):
     client, _ = agent_client(lab)
-    open_session(client, lab.workflow)
+    for_workflow(client, lab.workflow)
     return client
 
 def test_a_reader_cannot_extend_a_grant_that_keeps_live_write_allows(lab, agent):

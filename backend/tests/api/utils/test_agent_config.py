@@ -835,7 +835,7 @@ def test_a_token_provider_never_takes_hosts_from_a_member():
 
 
 def test_every_packaged_decoy_format_renders_with_its_prefix():
-    from api.utils.agent_sessions import render_decoy_format
+    from api.utils.agent_runtime import render_decoy_format
 
     prefixes = {
         "github": "ghp_",

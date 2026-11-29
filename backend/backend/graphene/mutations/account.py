@@ -195,8 +195,7 @@ class DeleteAccountMutation(graphene.Mutation):
 
             # The CustomUser hard-delete cascades through OrganisationMember
             # and bypasses its soft-delete override. Retire Agent access first
-            # so member-created tokens can never revive after reassignment and
-            # every live Agent session is revoked synchronously.
+            # so member-created tokens can never revive after reassignment.
             for membership in memberships:
                 membership.retire_agent_access()
 

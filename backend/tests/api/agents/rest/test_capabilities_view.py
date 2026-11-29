@@ -1,5 +1,3 @@
-from uuid import uuid4
-
 import pytest
 from rest_framework.test import APIClient
 
@@ -13,13 +11,12 @@ from api.models import (
     ProviderCredentials,
     Role,
 )
-from api.utils.agent_sessions import create_agent_session
 from api.utils.agents import create_agent_with_default_workflow
 from api.utils.agent_config import get_config_registry
 
 
 @pytest.fixture
-def capability_session(db):
+def capability_runtime(db):
     organisation = Organisation.objects.create(
         name="Agent capability discovery",
         identity_key="00" * 32,
@@ -96,12 +93,6 @@ def capability_session(db):
         )
         connections[service_type] = connection
 
-    session, session_credential, _ = create_agent_session(
-        agent=agent,
-        workflow=workflow,
-        opened_by_member=member,
-        idempotency_key=f"capabilities-{uuid4()}",
-    )
     client = APIClient()
     client.force_authenticate(
         user=user,
@@ -116,22 +107,33 @@ def capability_session(db):
             "org_only": True,
         },
     )
-    client.credentials(HTTP_X_PHASE_SESSION_CREDENTIAL=session_credential)
     return {
         "client": client,
-        "session": session,
+        "workflow": workflow,
         "connections": connections,
     }
 
 
+def _call(runtime, endpoint, **extra):
+    """One runtime call, carrying what every one of them carries."""
+
+    return runtime["client"].post(
+        f"/v1/agents/runtime/{endpoint}/",
+        {
+            "schemaVersion": 1,
+            "workflowId": str(runtime["workflow"].id),
+            "client": {"name": "phase-cli", "supportedSchemaVersions": [1]},
+            **extra,
+        },
+        format="json",
+    )
+
+
 @pytest.mark.django_db
 def test_capabilities_are_versioned_and_derived_from_service_templates(
-    capability_session,
+    capability_runtime,
 ):
-    session = capability_session["session"]
-    response = capability_session["client"].get(
-        f"/v1/agents/sessions/{session.session_uid}/capabilities/"
-    )
+    response = _call(capability_runtime, "capabilities")
 
     assert response.status_code == 200, response.content
     body = response.json()
@@ -139,13 +141,11 @@ def test_capabilities_are_versioned_and_derived_from_service_templates(
         "schemaVersion",
         "matcherSchemaVersion",
         "kind",
-        "sessionUid",
         "services",
     }
     assert body["schemaVersion"] == 1
     assert body["matcherSchemaVersion"] == 1
     assert body["kind"] == "phase.ai.capabilities"
-    assert body["sessionUid"] == str(session.session_uid)
     assert [service["serviceType"] for service in body["services"]] == [
         "aws",
         "cloudflare",
@@ -186,7 +186,7 @@ def test_capabilities_are_versioned_and_derived_from_service_templates(
         "credentialProviders": ["aws", "aws_assume_role"],
         "clientMatchers": [{"kind": "executable", "values": ["aws"]}],
         "connectionIds": [
-            str(capability_session["connections"]["aws"].id)
+            str(capability_runtime["connections"]["aws"].id)
         ],
     }
     assert postgres["clientMatchers"] == [
@@ -212,7 +212,7 @@ def test_capabilities_are_versioned_and_derived_from_service_templates(
         {"kind": "uri_scheme", "values": ["postgres", "postgresql"]},
     ]
     assert postgres["connectionIds"] == [
-        str(capability_session["connections"]["postgres"].id)
+        str(capability_runtime["connections"]["postgres"].id)
     ]
     rendered = response.content.decode()
     for secret_bearing_key in (
@@ -228,18 +228,14 @@ def test_capabilities_are_versioned_and_derived_from_service_templates(
 
 @pytest.mark.django_db
 def test_context_can_be_scoped_to_one_dynamically_registered_service(
-    capability_session,
+    capability_runtime,
 ):
-    session = capability_session["session"]
-    response = capability_session["client"].get(
-        f"/v1/agents/sessions/{session.session_uid}/context/",
-        {"serviceType": "postgres"},
-    )
+    response = _call(capability_runtime, "context", serviceType="postgres")
 
     assert response.status_code == 200, response.content
     body = response.json()
+    assert set(body) == {"schemaVersion", "markdown", "serviceType"}
     assert body["schemaVersion"] == 1
-    assert body["sessionUid"] == str(session.session_uid)
     assert body["serviceType"] == "postgres"
     assert "PostgreSQL connection" in body["markdown"]
     assert "Amazon Web Services connection" not in body["markdown"]
@@ -247,18 +243,12 @@ def test_context_can_be_scoped_to_one_dynamically_registered_service(
 
 @pytest.mark.django_db
 def test_supported_services_remain_discoverable_without_workflow_connections(
-    capability_session,
+    capability_runtime,
 ):
     AgentWorkflowGrant.objects.all().delete()
-    session = capability_session["session"]
 
-    capabilities = capability_session["client"].get(
-        f"/v1/agents/sessions/{session.session_uid}/capabilities/"
-    )
-    context = capability_session["client"].get(
-        f"/v1/agents/sessions/{session.session_uid}/context/",
-        {"serviceType": "postgres"},
-    )
+    capabilities = _call(capability_runtime, "capabilities")
+    context = _call(capability_runtime, "context", serviceType="postgres")
 
     assert capabilities.status_code == 200, capabilities.content
     assert {
@@ -281,16 +271,13 @@ def test_supported_services_remain_discoverable_without_workflow_connections(
 
 @pytest.mark.django_db
 def test_invalid_runtime_configuration_does_not_hide_capability_discovery(
-    capability_session,
+    capability_runtime,
 ):
-    connection = capability_session["connections"]["postgres"]
+    connection = capability_runtime["connections"]["postgres"]
     connection.config = {"hosts": "invalid-runtime-config"}
     connection.save(update_fields=["config", "updated_at"])
-    session = capability_session["session"]
 
-    response = capability_session["client"].get(
-        f"/v1/agents/sessions/{session.session_uid}/capabilities/"
-    )
+    response = _call(capability_runtime, "capabilities")
 
     assert response.status_code == 200, response.content
     services = {
@@ -302,17 +289,13 @@ def test_invalid_runtime_configuration_does_not_hide_capability_discovery(
 
 @pytest.mark.django_db
 def test_scoped_context_ignores_an_unrelated_invalid_connection(
-    capability_session,
+    capability_runtime,
 ):
-    aws = capability_session["connections"]["aws"]
+    aws = capability_runtime["connections"]["aws"]
     aws.config = {"hosts": "invalid-runtime-config"}
     aws.save(update_fields=["config", "updated_at"])
-    session = capability_session["session"]
 
-    response = capability_session["client"].get(
-        f"/v1/agents/sessions/{session.session_uid}/context/",
-        {"serviceType": "postgres"},
-    )
+    response = _call(capability_runtime, "context", serviceType="postgres")
 
     assert response.status_code == 200, response.content
     assert "PostgreSQL connection" in response.json()["markdown"]
@@ -320,31 +303,48 @@ def test_scoped_context_ignores_an_unrelated_invalid_connection(
 
 
 @pytest.mark.django_db
-def test_context_rejects_unknown_or_ambiguous_service_selectors(
-    capability_session,
+def test_context_rejects_unknown_or_malformed_service_selectors(
+    capability_runtime,
 ):
-    session = capability_session["session"]
-    path = f"/v1/agents/sessions/{session.session_uid}/context/"
-
-    unknown = capability_session["client"].get(
-        path, {"serviceType": "not_registered"}
-    )
-    duplicate = capability_session["client"].get(
-        path + "?serviceType=aws&serviceType=postgres"
-    )
+    unknown = _call(capability_runtime, "context", serviceType="not_registered")
+    several = _call(capability_runtime, "context", serviceType=["aws", "postgres"])
 
     assert unknown.status_code == 404
     assert unknown.json()["error"]["code"] == "unknown_context_service_type"
-    assert duplicate.status_code == 400
-    assert duplicate.json()["error"]["code"] == "invalid_context_service_type"
+    assert several.status_code == 400
+    assert several.json()["error"]["code"] == "invalid_context_service_type"
 
 
 @pytest.mark.django_db
-def test_capabilities_reject_query_parameters(capability_session):
-    session = capability_session["session"]
-    response = capability_session["client"].get(
-        f"/v1/agents/sessions/{session.session_uid}/capabilities/?provider=aws"
+def test_context_without_a_selector_covers_every_connection_the_client_can_enforce(
+    capability_runtime,
+):
+    response = _call(capability_runtime, "context")
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert set(body) == {"schemaVersion", "markdown"}
+    assert "PostgreSQL connection" in body["markdown"]
+    # This client listed none of what an AWS Connection needs enforced.
+    assert "Amazon Web Services connection" not in body["markdown"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("endpoint", ["capabilities", "context"])
+def test_a_call_that_names_no_workflow_is_refused_for_a_persons_login(
+    capability_runtime, endpoint
+):
+    response = capability_runtime["client"].post(
+        f"/v1/agents/runtime/{endpoint}/", {"schemaVersion": 1}, format="json"
     )
 
     assert response.status_code == 400
-    assert response.json()["error"]["code"] == "unsupported_capabilities_query"
+    assert response.json()["error"]["code"] == "workflow_required"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("endpoint", ["capabilities", "context", "config", "events"])
+def test_the_runtime_routes_take_no_get(capability_runtime, endpoint):
+    response = capability_runtime["client"].get(f"/v1/agents/runtime/{endpoint}/")
+
+    assert response.status_code == 405

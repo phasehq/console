@@ -1,1 +1,1 @@
-"""Versioned runtime API for Phase AI Agent proxy sessions."""
+"""Versioned runtime API for Phase AI Agent proxies."""

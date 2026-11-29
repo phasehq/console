@@ -37,10 +37,10 @@ from .custom_connections import (
     custom_connection,
     definition,
     filed,
+    for_workflow,
     grant,
     graphql,
     info,
-    open_session,
     packaged_connection,
     refused,
     seal,
@@ -198,7 +198,7 @@ def test_granting_a_custom_connection_takes_no_integration_credentials(space):
 def test_renewing_a_packaged_connection_takes_integration_credentials_read(space):
     client, _ = agent_client(space)
     # Opened before the grant: this Connection's credential holds no material.
-    open_session(client, space.workflow)
+    for_workflow(client, space.workflow)
     connection = packaged_connection(space, "postgres")
     grant(space, connection)
     agent_request = filed(
@@ -281,7 +281,7 @@ def test_an_agents_change_to_text_it_reads_asks_the_reviewer_for_the_secret(spac
     connection = custom_connection(space, bearer_definition(path="/v1/*"))
     grant(space, connection)
     client, _ = agent_client(space)
-    open_session(client, space.workflow)
+    for_workflow(client, space.workflow)
     requested = bearer_definition(path="/v2/*")
     agent_request = filed(
         ask(
@@ -384,7 +384,7 @@ def test_an_editor_who_cannot_reach_the_app_is_not_told_its_name(lab):
 def test_an_agent_is_not_told_the_name_of_an_app_in_a_refusal(lab):
     # The token's creator, lab.member, is not a member of the app.
     client, _ = agent_client(lab)
-    open_session(client, lab.workflow)
+    for_workflow(client, lab.workflow)
 
     response = ask(
         client,

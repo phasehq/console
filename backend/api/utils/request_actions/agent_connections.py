@@ -39,7 +39,7 @@ from api.utils.agent_connection_values import (
     update_custom_connection,
     write_custom_connection_value,
 )
-from api.utils.agent_sessions import refresh_workflow_sessions
+from api.utils.agent_runtime import move_config_generation
 
 from . import (
     ActionError,
@@ -449,7 +449,7 @@ class CreateConnection(ActionHandler):
             grant, _ = grant_connection_access(
                 request.workflow, connection, member, expires_at=expires_at
             )
-        refresh_workflow_sessions([request.workflow_id])
+        move_config_generation([request.workflow_id])
         request.connection = connection
         request.grant = grant
         request.credential_name = connection.name[:_MAX_DISPLAY_NAME_LENGTH]

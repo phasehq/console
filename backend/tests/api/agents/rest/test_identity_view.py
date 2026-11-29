@@ -167,8 +167,14 @@ def test_event_ingestion_uses_the_same_canonical_authentication_error(identity):
     client.credentials(HTTP_AUTHORIZATION="Bearer Agent invalid-agent-token")
 
     response = client.post(
-        "/v1/agents/sessions/missing-session/events/",
-        {"schemaVersion": 1, "batchId": "batch-one", "events": []},
+        "/v1/agents/runtime/events/",
+        {
+            "schemaVersion": 1,
+            "run": "run-identity-0001",
+            "client": {"supportedSchemaVersions": [1]},
+            "batchId": "batch-one",
+            "events": [],
+        },
         format="json",
     )
 

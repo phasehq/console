@@ -17,9 +17,9 @@ from .custom_connections import (
     custom_connection,
     definition,
     filed,
+    for_workflow,
     grant,
     new_keys,
-    open_session,
     packaged_connection,
     seal,
     use_test_server_keypair,
@@ -80,7 +80,7 @@ def test_the_refusal_reaches_a_member_granting_the_connection(space):
 
 def test_the_refusal_reaches_a_member_approving_a_new_connection(space):
     _give(space, _exporting(space, "First API"))
-    open_session(space.client, space.workflow)
+    for_workflow(space.client, space.workflow)
     asked = definition()
     agent_request = filed(
         ask(

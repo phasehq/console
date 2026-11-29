@@ -37,6 +37,7 @@ from .custom_connections import (
     ask,
     bearer_definition,
     custom_connection,
+    fetch_config,
     filed,
     generation,
     grant,
@@ -44,10 +45,10 @@ from .custom_connections import (
     info,
     live_packaged_connection,
     member_client,
-    open_session,
     packaged_connection,
+    post_events,
     refused,
-    session_get,
+    runtime_post,
     set_policy,
     unrestricted_policy,
     use_test_server_keypair,
@@ -75,7 +76,7 @@ def space(db):
     space.connection = custom_connection(space, bearer_definition(), name="GitHub")
     space.grant = grant(space, space.connection)
     space.client, space.full_token = agent_client(space)
-    space.session = open_session(space.client, space.workflow, features=POLICY_FEATURES)
+    space.started = fetch_config(space.client, space.workflow, features=POLICY_FEATURES)
     return space
 
 
@@ -117,16 +118,11 @@ BLOCKED_CALL = {
 }
 
 
-# The policy in a session payload
+# The policy in a config payload
 
 
 def test_a_connection_with_no_policy_gains_only_the_documented_keys(space):
-    opened = space.session
-    for payload in (
-        opened,
-        session_get(space.client, opened),
-        session_get(space.client, opened, "discover"),
-    ):
+    for payload in (space.started, runtime_post(space.client)):
         connection = _only(payload)
         assert connection["policy"] == unrestricted_policy()
         # A call's class comes from its method, so no list travels with it.
@@ -135,18 +131,18 @@ def test_a_connection_with_no_policy_gains_only_the_documented_keys(space):
         assert payload["expiredConnections"] == []
 
 
-def test_a_policy_set_by_a_member_reaches_the_session(space):
-    before = generation(space.session)
+def test_a_policy_set_by_a_member_reaches_the_proxy(space):
+    before = generation(space.workflow)
 
     stored = _set_policy(space, ASK_DELETES)
 
     assert stored.policy == ASK_DELETES
     assert AgentConnection.objects.get(id=space.connection.id).policy == ASK_DELETES
-    # Changing a policy tells the live sessions to fetch again.
-    assert generation(space.session) == before + 1
-    for endpoint in ("config", "discover"):
-        policy = _only(session_get(space.client, space.session, endpoint))["policy"]
-        assert policy == unrestricted_policy(rules=ASK_DELETES["rules"])
+    # Changing a policy moves the generation of the Workflows it holds.
+    assert generation(space.workflow) == before + 1
+    refreshed = runtime_post(space.client)
+    assert refreshed["configGeneration"] == before + 1
+    assert _only(refreshed)["policy"] == unrestricted_policy(rules=ASK_DELETES["rules"])
     audit = AuditEvent.objects.filter(
         resource_type=AuditEvent.AGENT_CONNECTION,
         resource_id=str(space.connection.id),
@@ -160,12 +156,12 @@ def test_a_policy_set_by_a_member_reaches_the_session(space):
 
 def test_setting_the_same_policy_again_changes_nothing(space):
     _set_policy(space, ASK_DELETES)
-    before = generation(space.session)
+    before = generation(space.workflow)
     audits = AuditEvent.objects.count()
 
     _set_policy(space, ASK_DELETES)
 
-    assert generation(space.session) == before
+    assert generation(space.workflow) == before
     assert AuditEvent.objects.count() == audits
 
 
@@ -174,19 +170,19 @@ def test_a_policy_is_cleared_with_an_empty_one(space, cleared):
     _set_policy(space, BLOCK_DELETES)
 
     assert _set_policy(space, cleared).policy == {}
-    assert _only(session_get(space.client, space.session))["policy"] == unrestricted_policy()
+    assert _only(runtime_post(space.client))["policy"] == unrestricted_policy()
 
 
 def test_a_non_allow_default_is_carried(space):
     _set_policy(space, {"version": 1, "default": "ask"})
 
-    policy = _only(session_get(space.client, space.session))["policy"]
+    policy = _only(runtime_post(space.client))["policy"]
     assert (policy["default"], policy["rules"]) == ("ask", [])
 
 
 def test_the_context_says_what_the_rules_do_with_each_method(space):
     def markdown():
-        return session_get(space.client, space.session, "context")["markdown"]
+        return runtime_post(space.client, "context")["markdown"]
 
     assert "Allowed: GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE." in markdown()
 
@@ -230,7 +226,7 @@ def test_a_rule_for_every_path_counts_for_every_call_in_the_context(space, path)
         }
     )
 
-    markdown = session_get(space.client, space.session, "context")["markdown"]
+    markdown = runtime_post(space.client, "context")["markdown"]
 
     assert "Blocked: GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE." in markdown
     assert "Allowed:" not in markdown
@@ -245,21 +241,24 @@ def test_one_policy_holds_every_workflow_granted_the_connection(space):
     )
     other_grant = grant(space, space.connection, other)
     other_client, _ = agent_client(space, other)
-    other_session = open_session(other_client, other, features=POLICY_FEATURES)
+    fetch_config(other_client, other, features=POLICY_FEATURES)
     ungranted = create_agent_workflow(
         agent=space.agent, name="Third workflow", created_by=space.member
     )
     idle_client, _ = agent_client(space, ungranted)
-    idle_session = open_session(idle_client, ungranted, features=POLICY_FEATURES)
-    before = [generation(session) for session in (space.session, other_session, idle_session)]
+    fetch_config(idle_client, ungranted, features=POLICY_FEATURES)
+    workflows = (space.workflow, other, ungranted)
+    before = [generation(workflow) for workflow in workflows]
 
     _set_policy(space, ASK_DELETES)
 
-    # Every Workflow granted the Connection is told to fetch its config again,
-    # and no other.
-    assert [
-        generation(session) for session in (space.session, other_session, idle_session)
-    ] == [before[0] + 1, before[1] + 1, before[2]]
+    # The generation of every Workflow granted the Connection moves on, and
+    # of no other.
+    assert [generation(workflow) for workflow in workflows] == [
+        before[0] + 1,
+        before[1] + 1,
+        before[2],
+    ]
     expiry = iso_timestamp(timezone.now() + timedelta(hours=1))
     first_allow = {"id": "first", "class": "delete", "expiresAt": expiry, "requestId": "r-1"}
     second_allow = {"id": "second", **DELETE_X, "expiresAt": expiry, "requestId": "r-2"}
@@ -270,18 +269,17 @@ def test_one_policy_holds_every_workflow_granted_the_connection(space):
         temporary_allows=[second_allow]
     )
 
-    for endpoint in ("config", "discover"):
-        first = _only(session_get(space.client, space.session, endpoint))["policy"]
-        second = _only(session_get(other_client, other_session, endpoint))["policy"]
-        assert first == unrestricted_policy(
-            rules=ASK_DELETES["rules"],
-            temporaryAllows=[{"id": "first", "class": "delete", "expiresAt": expiry}],
-        )
-        # The same rules, and only this Workflow's own allow.
-        assert second == unrestricted_policy(
-            rules=ASK_DELETES["rules"],
-            temporaryAllows=[{"id": "second", **DELETE_X, "expiresAt": expiry}],
-        )
+    first = _only(runtime_post(space.client))["policy"]
+    second = _only(runtime_post(other_client))["policy"]
+    assert first == unrestricted_policy(
+        rules=ASK_DELETES["rules"],
+        temporaryAllows=[{"id": "first", "class": "delete", "expiresAt": expiry}],
+    )
+    # The same rules, and only this Workflow's own allow.
+    assert second == unrestricted_policy(
+        rules=ASK_DELETES["rules"],
+        temporaryAllows=[{"id": "second", **DELETE_X, "expiresAt": expiry}],
+    )
 
 
 def test_a_connection_no_workflow_has_takes_a_policy(db):
@@ -294,7 +292,7 @@ def test_a_connection_no_workflow_has_takes_a_policy(db):
     # A Workflow granted it afterwards is held to the policy already there.
     grant(space, connection)
     client = member_client(space)
-    opened = open_session(client, space.workflow, features=POLICY_FEATURES)
+    opened = fetch_config(client, space.workflow, features=POLICY_FEATURES)
     assert _only(opened)["policy"] == unrestricted_policy(rules=BLOCK_DELETES["rules"])
 
 
@@ -313,14 +311,14 @@ def test_a_connection_no_workflow_has_takes_a_policy(db):
     ],
 )
 def test_an_invalid_policy_is_refused(space, policy, message):
-    before = generation(space.session)
+    before = generation(space.workflow)
 
     with pytest.raises(GraphQLError, match=message):
         _set_policy(space, policy)
 
     space.connection.refresh_from_db()
     assert space.connection.policy == {}
-    assert generation(space.session) == before
+    assert generation(space.workflow) == before
 
 
 def test_a_postgresql_connection_takes_no_policy(space):
@@ -459,36 +457,40 @@ def test_the_console_reads_a_connections_policy_and_its_locked_secret_guard(spac
 # Clients that do not enforce policies
 
 
-def test_a_restricted_connection_is_left_out_for_a_client_without_the_feature(space):
+def test_a_restricted_connection_is_not_sent_to_a_client_without_the_feature(space):
+    """A refresh is checked as a start is, so the secret of a Connection that
+    gained rules stops reaching a client that cannot enforce them."""
+
     old = member_client(space)
-    old_session = open_session(old, space.workflow)
-    assert _only(old_session)["policy"] == unrestricted_policy()
+    assert _only(fetch_config(old, space.workflow))["policy"] == unrestricted_policy()
 
     _set_policy(space, {"version": 1, "rules": [{"class": "read", "effect": "allow"}]})
     # A policy that cannot stop a call needs no enforcement.
-    assert _only(session_get(old, old_session))["serviceType"] == "http"
+    assert _only(runtime_post(old))["serviceType"] == "http"
 
     for policy in (ASK_DELETES, BLOCK_DELETES, {"version": 1, "default": "ask"}):
         _set_policy(space, policy)
-        for endpoint in ("config", "discover"):
-            assert session_get(old, old_session, endpoint)["connections"] == []
-        assert "GitHub" not in session_get(old, old_session, "context")["markdown"]
-        assert _only(session_get(space.client, space.session))["policy"]["rules"] == (
+        refusal = runtime_post(old, expect=400)["error"]
+        assert refusal["code"] == "client_capability_mismatch"
+        assert refusal["details"]["missingFeatures"] == ["access_policy"]
+        assert "secretMaterial" not in str(refusal)
+        assert "GitHub" not in runtime_post(old, "context")["markdown"]
+        assert _only(runtime_post(space.client))["policy"]["rules"] == (
             policy.get("rules", [])
         )
-    assert "GitHub" in session_get(space.client, space.session, "context")["markdown"]
+    assert "GitHub" in runtime_post(space.client, "context")["markdown"]
 
 
-def test_a_client_without_the_feature_cannot_open_onto_a_restricted_connection(space):
+def test_a_client_without_the_feature_cannot_start_on_a_restricted_connection(space):
     _set_policy(space, BLOCK_DELETES)
 
-    refusal = open_session(member_client(space), space.workflow, expect=400)
+    refusal = fetch_config(member_client(space), space.workflow, expect=400)
 
     assert refusal["error"]["code"] == "client_capability_mismatch"
     assert refusal["error"]["details"]["missingFeatures"] == ["access_policy"]
     # The secret guard alone needs no feature.
     _set_policy(space, None)
-    assert _only(open_session(member_client(space), space.workflow))["policy"][
+    assert _only(fetch_config(member_client(space), space.workflow))["policy"][
         "managed"
     ] == [SECRET_GUARD]
 
@@ -517,7 +519,7 @@ def test_credential_minting_is_refused_everywhere_it_could_be_written(space):
 def test_the_secret_guard_is_in_every_http_payload_and_never_stored(space):
     _set_policy(space, BLOCK_DELETES)
 
-    policy = _only(session_get(space.client, space.session))["policy"]
+    policy = _only(runtime_post(space.client))["policy"]
 
     assert policy["managed"] == [SECRET_GUARD]
     space.connection.refresh_from_db()
@@ -570,7 +572,7 @@ def test_approving_adds_a_temporary_allow_to_that_grant(space):
     agent_request = filed(
         ask(space.client, durationSeconds=1800, action=_allow_action(space, blockedCall=BLOCKED_CALL))
     )
-    before = generation(space.session)
+    before = generation(space.workflow)
     started = timezone.now()
 
     result = approve(space, agent_request)
@@ -581,11 +583,11 @@ def test_approving_adds_a_temporary_allow_to_that_grant(space):
     assert allow["match"] == DELETE_X["match"]
     assert allow["requestId"] == str(agent_request.id)
     assert set(allow) == {"id", "match", "expiresAt", "requestId"}
-    assert generation(space.session) == before + 1
+    assert generation(space.workflow) == before + 1
     # The policy itself is untouched.
     space.connection.refresh_from_db()
     assert space.connection.policy == ASK_DELETES
-    [sent] = _only(session_get(space.client, space.session))["policy"]["temporaryAllows"]
+    [sent] = _only(runtime_post(space.client))["policy"]["temporaryAllows"]
     assert sent == {"id": allow["id"], "match": DELETE_X["match"], "expiresAt": allow["expiresAt"]}
     applied = result.request.applied_action
     assert applied["allow"] == DELETE_X
@@ -759,7 +761,7 @@ def test_expired_allows_are_ignored_on_read_and_pruned(space):
     )
     AgentConnection.objects.filter(id=space.connection.id).update(policy=ASK_DELETES)
 
-    sent = _only(session_get(space.client, space.session, "discover"))["policy"]
+    sent = _only(runtime_post(space.client))["policy"]
 
     assert [allow["id"] for allow in sent["temporaryAllows"]] == ["live"]
     space.grant.refresh_from_db()
@@ -796,12 +798,12 @@ def test_an_explicit_dedup_key_reused_after_an_approval_is_not_a_conflict(space)
     assert again.json()["id"] != str(first.id)
 
 
-def test_the_sessions_are_refreshed_only_after_the_approval_commits(space):
-    # The runtime locks a session and then a grant, so the approval, which holds
-    # the grant lock, must not touch session rows before it commits.
+def test_the_generation_moves_only_after_the_approval_commits(space):
+    # The runtime locks a Workflow and then a grant, so the approval, which
+    # holds the grant lock, must not touch the Workflow row before it commits.
     _set_policy(space, ASK_DELETES)
     agent_request = filed(ask(space.client, action=_allow_action(space)))
-    before = generation(space.session)
+    before = generation(space.workflow)
 
     with TestCase.captureOnCommitCallbacks(execute=False) as callbacks:
         ApproveAgentRequestActionMutation.mutate(
@@ -811,10 +813,10 @@ def test_the_sessions_are_refreshed_only_after_the_approval_commits(space):
             expected_revision=str(agent_request.revision),
         )
 
-    assert generation(space.session) == before
+    assert generation(space.workflow) == before
     assert len(callbacks) == 1
     callbacks[0]()
-    assert generation(space.session) == before + 1
+    assert generation(space.workflow) == before + 1
 
 
 def test_a_grant_holds_a_bounded_number_of_live_allows(space):
@@ -869,11 +871,7 @@ def _event(event_id, **members):
 
 
 def _ship(space, *events):
-    return space.client.post(
-        f"/v1/agents/sessions/{space.session['sessionUid']}/events/",
-        {"schemaVersion": 1, "batchId": "policy-events", "events": list(events)},
-        format="json",
-    )
+    return post_events(space.client, list(events), batch_id="policy-events")
 
 
 def test_events_for_stopped_calls_and_scrubbed_responses_are_accepted(space):
@@ -934,7 +932,7 @@ def test_events_for_stopped_calls_and_scrubbed_responses_are_accepted(space):
     assert response.json()["accepted"] == 6
     events = {
         event.event_id: event
-        for event in AgentEvent.objects.filter(session_id=space.session["sessionUid"])
+        for event in AgentEvent.objects.filter(run=space.client.envelope["run"])
     }
     assert events["blocked"].detail["rule"] == rule
     assert events["blocked"].detail["connection_id"] == str(space.connection.id)
@@ -1034,10 +1032,10 @@ def _live_allow(allow_id, **members):
     return {"id": allow_id, **(members or {"class": "delete"}), "expiresAt": expires}
 
 
-def test_removing_an_allow_ends_it_and_tells_the_live_sessions(space):
+def test_removing_an_allow_ends_it_and_moves_the_generation(space):
     first, second = _live_allow("first"), _live_allow("second", **DELETE_X)
     _store_allows(space, first, second)
-    before = generation(space.session)
+    before = generation(space.workflow)
 
     result = _remove_allow(space, "first")
 
@@ -1046,8 +1044,8 @@ def test_removing_an_allow_ends_it_and_tells_the_live_sessions(space):
     assert space.grant.temporary_allows == [second]
     space.connection.refresh_from_db()
     assert space.connection.policy == ASK_DELETES
-    assert generation(space.session) == before + 1
-    [sent] = _only(session_get(space.client, space.session))["policy"]["temporaryAllows"]
+    assert generation(space.workflow) == before + 1
+    [sent] = _only(runtime_post(space.client))["policy"]["temporaryAllows"]
     assert sent["id"] == "second"
     audit = AuditEvent.objects.filter(
         resource_type=AuditEvent.AGENT_CONNECTION,
@@ -1061,14 +1059,14 @@ def test_removing_an_allow_ends_it_and_tells_the_live_sessions(space):
 @pytest.mark.parametrize("allow_id", ["missing", ""])
 def test_an_unknown_allow_is_not_found(space, allow_id):
     _store_allows(space, _live_allow("live"))
-    before = generation(space.session)
+    before = generation(space.workflow)
 
     with pytest.raises(GraphQLError, match="Temporary allow not found"):
         _remove_allow(space, allow_id)
 
     space.grant.refresh_from_db()
     assert [allow["id"] for allow in space.grant.temporary_allows] == ["live"]
-    assert generation(space.session) == before
+    assert generation(space.workflow) == before
 
 
 def test_an_expired_allow_is_not_found(space):
@@ -1156,7 +1154,7 @@ def aws(db):
     space.http = custom_connection(space, bearer_definition(), name="Example API")
     space.http_grant = grant(space, space.http)
     space.client, space.full_token = agent_client(space)
-    space.session = open_session(space.client, space.workflow, features=POLICY_FEATURES)
+    space.started = fetch_config(space.client, space.workflow, features=POLICY_FEATURES)
     return space
 
 
@@ -1181,11 +1179,10 @@ def test_an_aws_connection_takes_the_same_rules_as_any_http_connection(aws):
     stored = _set_policy(aws, policy)
 
     assert stored.policy == policy
-    for endpoint in ("config", "discover"):
-        sent = _connection(session_get(aws.client, aws.session, endpoint), aws.connection)
-        assert sent["policy"] == unrestricted_policy(rules=policy["rules"])
-        # No list of AWS actions travels with it.
-        assert not {"actionClasses", "operationClasses"} & set(sent)
+    sent = _connection(runtime_post(aws.client), aws.connection)
+    assert sent["policy"] == unrestricted_policy(rules=policy["rules"])
+    # No list of AWS actions travels with it.
+    assert not {"actionClasses", "operationClasses"} & set(sent)
     for rule in (
         {"operation": "ec2:TerminateInstances", "effect": "ask"},
         {"class": "admin", "effect": "block"},
@@ -1211,13 +1208,13 @@ def test_an_agent_asks_to_be_allowed_an_aws_call_by_its_method_and_path(aws):
     aws.grant.refresh_from_db()
     [allow] = aws.grant.temporary_allows
     assert allow["match"] == AWS_POST["match"]
-    for endpoint in ("config", "discover"):
-        sent = _connection(session_get(aws.client, aws.session, endpoint), aws.connection)
-        assert sent["policy"]["temporaryAllows"] == [
-            {"id": allow["id"], **AWS_POST, "expiresAt": allow["expiresAt"]}
-        ]
+    refreshed = runtime_post(aws.client)
+    sent = _connection(refreshed, aws.connection)
+    assert sent["policy"]["temporaryAllows"] == [
+        {"id": allow["id"], **AWS_POST, "expiresAt": allow["expiresAt"]}
+    ]
     # The other Connection of the same Workflow is not opened by it.
-    other = _connection(session_get(aws.client, aws.session), aws.http)
+    other = _connection(refreshed, aws.http)
     assert other["policy"]["temporaryAllows"] == []
 
 

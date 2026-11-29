@@ -26,7 +26,6 @@ from api.models import (
     TeamMembership,
 )
 from api.utils.agent_app_access import DEFAULT_POLICY, decide, grant_access
-from api.utils.agent_sessions import create_agent_session
 from api.utils.agents import create_agent_workflow
 from backend.graphene.agents.mutations import (
     AssignAgentMemberMutation,
@@ -135,7 +134,7 @@ def test_lifting_a_block_with_no_live_allow_needs_no_secrets_permission(lab):
 _EVENTS = """
 query($organisationId: ID!) {
   agentEvents(organisationId: $organisationId, limit: 10) {
-    events { eventId connection { name config policy } session { sessionUid clientInfo } }
+    events { eventId run connection { name config policy } }
   }
 }
 """
@@ -161,22 +160,16 @@ def _log_reader(space, label, **extra):
 
 
 @pytest.mark.django_db
-def test_an_event_shows_its_connection_and_session_only_to_their_readers():
+def test_an_event_shows_its_connection_only_to_readers_of_connections():
     space = workspace("events")
     connection = packaged_connection(space)
-    session, _, _ = create_agent_session(
-        agent=space.agent,
-        workflow=space.workflow,
-        opened_by_member=space.member,
-        client_info={"name": "phase-cli", "hostname": "laptop-1"},
-    )
     AgentEvent.objects.create(
         event_id="event-1",
         organisation=space.organisation,
         agent=space.agent,
         workflow=space.workflow,
         connection=connection,
-        session=session,
+        run="proxy-start-0001",
         proxy_created_at=timezone.now(),
         event_type="request",
         protocol="http",
@@ -190,7 +183,8 @@ def test_an_event_shows_its_connection_and_session_only_to_their_readers():
     result = graphql(space, _EVENTS, member=logs_only, **variables)
     assert result.errors is None, result.errors
     [event] = result.data["agentEvents"]["events"]
-    assert event == {"eventId": "event-1", "connection": None, "session": None}
+    # The run is a label the CLI made up; it names no machine and no person.
+    assert event == {"eventId": "event-1", "run": "proxy-start-0001", "connection": None}
 
     connections_too = _log_reader(
         space, "connections-too", AgentConnections=["read"]
@@ -198,19 +192,6 @@ def test_an_event_shows_its_connection_and_session_only_to_their_readers():
     result = graphql(space, _EVENTS, member=connections_too, **variables)
     [event] = result.data["agentEvents"]["events"]
     assert event["connection"]["name"] == connection.name
-    assert event["session"] is None
-
-    sessions_too = add_member(
-        space.organisation,
-        "sessions-too",
-        permissions={"Agents": ["read"], "Logs": ["read"]},
-        agent_permissions={"AgentWorkflows": ["read"], "AgentSessions": ["read"]},
-    )
-    _assign(space, sessions_too)
-    result = graphql(space, _EVENTS, member=sessions_too, **variables)
-    [event] = result.data["agentEvents"]["events"]
-    assert event["connection"] is None
-    assert event["session"]["sessionUid"] == str(session.session_uid)
 
 
 @pytest.mark.django_db

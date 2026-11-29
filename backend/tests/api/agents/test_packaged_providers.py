@@ -11,7 +11,6 @@ from api.models import (
     AgentConnection,
     AgentEvent,
     AgentRequest,
-    AgentSession,
     AuditEvent,
 )
 from api.utils.agent_config import get_config_registry
@@ -36,16 +35,17 @@ from .custom_connections import (
     SERVER_KEYPAIR,
     agent_client,
     ask,
+    fetch_config,
     filed,
+    for_workflow,
     generation,
     grant,
     graphql,
     live_packaged_connection,
     member_client,
-    open_session,
     provider_credential,
     refused,
-    session_get,
+    runtime_post,
     set_policy,
     unrestricted_policy,
     use_test_server_keypair,
@@ -288,17 +288,17 @@ def test_aws_and_postgres_definitions_gained_nothing():
     assert registry.get_service("postgres")["host_rules_mode"] == "required_endpoint"
 
 
-# The session payload
+# The config payload
 
 
 @pytest.mark.parametrize("provider", ALL)
-def test_a_provider_connection_reaches_the_session(space, provider):
+def test_a_provider_connection_reaches_the_proxy(space, provider):
     expected = PROVIDERS[provider]
     connection = live_packaged_connection(space, provider, expected["material"])
     granted = grant(space, connection)
     client = member_client(space)
 
-    opened = open_session(client, space.workflow)
+    opened = fetch_config(client, space.workflow)
 
     sent = _only(opened)
     decoy = sent["decoyMaterial"]["token"]
@@ -362,9 +362,9 @@ def test_a_provider_connection_reaches_the_session(space, provider):
         assert absent not in sent
     assert opened["configEnv"] == {}
 
-    discovered = _only(session_get(client, opened, "discover"))
-    assert "secretMaterial" not in discovered
-    assert "live-" not in str(discovered)
+    # A refresh keeps the decoy the Agent already holds, and everything else
+    # the CLI answers discover from.
+    refreshed = _only(runtime_post(client))
     for key in (
         "hosts",
         "injection",
@@ -374,10 +374,8 @@ def test_a_provider_connection_reaches_the_session(space, provider):
         "policy",
         "environmentBindings",
     ):
-        assert discovered[key] == sent[key], key
-    assert "operationClasses" not in discovered
-    # A refresh keeps the decoy the Agent already holds.
-    refreshed = _only(session_get(client, opened))
+        assert refreshed[key] == sent[key], key
+    assert "operationClasses" not in refreshed
     assert refreshed["decoyMaterial"] == {"token": decoy}
     assert refreshed["secretMaterial"] == expected["live"]
 
@@ -385,12 +383,11 @@ def test_a_provider_connection_reaches_the_session(space, provider):
 @pytest.mark.parametrize("provider", ALL)
 def test_a_provider_is_in_the_catalog_and_the_context(space, provider):
     expected = PROVIDERS[provider]
-    client = member_client(space)
-    opened = open_session(client, space.workflow)
+    client = for_workflow(member_client(space), space.workflow)
 
     listed = {
         service["serviceType"]: service
-        for service in session_get(client, opened, "capabilities")["services"]
+        for service in runtime_post(client, "capabilities")["services"]
     }
     # Listed before the Workflow has it, so an Agent knows it can ask.
     assert listed[provider] == {
@@ -400,20 +397,21 @@ def test_a_provider_is_in_the_catalog_and_the_context(space, provider):
         "clientMatchers": [{"kind": "executable", "values": [expected["executable"]]}],
         "connectionIds": [],
     }
-    unbound = session_get(client, opened, "context", serviceType=provider)["markdown"]
+    unbound = runtime_post(client, "context", serviceType=provider)["markdown"]
     assert unbound.startswith(f"### {expected['display']}")
     assert "no granted Connection" in unbound
 
     connection = live_packaged_connection(space, provider, expected["material"])
     grant(space, connection)
-    session_get(client, opened)
 
     listed = {
         service["serviceType"]: service
-        for service in session_get(client, opened, "capabilities")["services"]
+        for service in runtime_post(client, "capabilities")["services"]
     }
     assert listed[provider]["connectionIds"] == [str(connection.id)]
-    context = session_get(client, opened, "context", serviceType=provider)["markdown"]
+    # Asked before any config: what the context names is read from the
+    # credential as it is now.
+    context = runtime_post(client, "context", serviceType=provider)["markdown"]
     assert f"### {connection.name}" in context
     assert all(name in context for name in expected["env"])
     assert "live-" not in context
@@ -443,7 +441,7 @@ def test_a_credential_with_missing_fields_is_refused(space, provider):
         credential.save()
         granted = grant(space, connection)
 
-        refusal = open_session(member_client(space), space.workflow, expect=400)
+        refusal = fetch_config(member_client(space), space.workflow, expect=400)
 
         error = refusal["error"]
         assert error["code"] == "credential_resolution_failed", (label, error)
@@ -462,7 +460,7 @@ def test_a_cloudflare_credential_needs_its_account_id(space):
     )
     grant(space, connection)
 
-    refusal = open_session(member_client(space), space.workflow, expect=400)
+    refusal = fetch_config(member_client(space), space.workflow, expect=400)
 
     assert refusal["error"]["code"] == "credential_resolution_failed"
     assert "'account_id' is missing or invalid" in refusal["error"]["details"]["reason"]
@@ -474,7 +472,7 @@ def test_a_pasted_token_loses_its_surrounding_whitespace(space):
     )
     grant(space, connection)
 
-    opened = open_session(member_client(space), space.workflow)
+    opened = fetch_config(member_client(space), space.workflow)
 
     assert _only(opened)["secretMaterial"] == {"token": "live-vercel-token"}
 
@@ -501,13 +499,9 @@ def test_only_the_github_connection_carries_other_value_formats(space):
         grant(space, connection)
     client = member_client(space)
 
-    opened = open_session(client, space.workflow)
+    opened = fetch_config(client, space.workflow)
 
-    for payload in (
-        opened,
-        session_get(client, opened),
-        session_get(client, opened, "discover"),
-    ):
+    for payload in (opened, runtime_post(client)):
         injections = {
             item["serviceType"]: item["injection"] for item in payload["connections"]
         }
@@ -530,21 +524,24 @@ def test_a_client_that_cannot_attach_is_not_sent_these_connections(space):
         space, "github", PROVIDERS["github"]["material"]
     )
     client = member_client(space)
-    # Opened before the Connection was granted, by a client that would block
+    # Started before the Connection was granted, by a client that would block
     # a request carrying no credential instead of attaching to it.
-    old = open_session(client, space.workflow, features=[])
+    assert fetch_config(client, space.workflow, features=[])["connections"] == []
     grant(space, connection)
 
-    assert session_get(client, old)["connections"] == []
-    assert session_get(client, old, "discover")["connections"] == []
-    refusal = open_session(member_client(space), space.workflow, features=[], expect=400)
+    # Its refresh is refused as a start is.
+    refusal = runtime_post(client, expect=400)
+    assert refusal == fetch_config(
+        member_client(space), space.workflow, features=[], expect=400
+    )
+    assert "live-" not in str(refusal)
     assert refusal["error"]["code"] == "client_capability_mismatch"
     # GitHub's secret guard comes from its manifest as well.
     assert refusal["error"]["details"]["missingFeatures"] == [
         "provider_rules",
         "when_absent",
     ]
-    without_action = open_session(
+    without_action = fetch_config(
         member_client(space),
         space.workflow,
         actions=["aws_sigv4", "pg_handshake"],
@@ -553,7 +550,7 @@ def test_a_client_that_cannot_attach_is_not_sent_these_connections(space):
     assert without_action["error"]["details"]["missingInjectionActions"] == [
         "set_header"
     ]
-    assert _only(open_session(member_client(space), space.workflow))[
+    assert _only(fetch_config(member_client(space), space.workflow))[
         "injection"
     ] == _injection("github")
 
@@ -584,7 +581,7 @@ def test_a_github_enterprise_credential_names_the_connections_hosts(space):
     }
     assert str(connection.host_rules_authored_by_id) == str(space.member.id)
     grant(space, connection)
-    sent = _only(open_session(member_client(space), space.workflow))
+    sent = _only(fetch_config(member_client(space), space.workflow))
     assert sent["hosts"] == connection.config["hosts"]
     assert sent["connectionConfig"] == connection.config
     assert sent["secretMaterial"] == {"token": "live-github-token"}
@@ -750,11 +747,12 @@ def test_editing_a_bound_credentials_endpoint_moves_its_connection(space):
     connection = _create(space, "gitlab", credential)
     grant(space, connection)
     client = member_client(space)
-    opened = open_session(client, space.workflow)
-    before = generation(opened)
+    fetch_config(client, space.workflow)
+    before = generation(space.workflow)
     version = connection.host_rules_version
 
-    # A new token leaves the Connection where it is and refreshes its sessions.
+    # A new token leaves the Connection where it is and moves the generation
+    # of the Workflows that use it.
     credential = _edit_credential(
         space,
         credential,
@@ -762,8 +760,8 @@ def test_editing_a_bound_credentials_endpoint_moves_its_connection(space):
     )
     connection.refresh_from_db()
     assert connection.host_rules_version == version
-    assert generation(opened) == before + 1
-    assert _only(session_get(client, opened))["secretMaterial"] == {
+    assert generation(space.workflow) == before + 1
+    assert _only(runtime_post(client))["secretMaterial"] == {
         "token": "live-rotated-token"
     }
 
@@ -775,7 +773,7 @@ def test_editing_a_bound_credentials_endpoint_moves_its_connection(space):
             {"gitlab_host": "http://gitlab.example.com", "gitlab_token": "live-moved-token"},
         )
 
-    # A new endpoint moves the Connection with it and ends its sessions.
+    # A new endpoint moves the Connection with it, and the generation again.
     _edit_credential(
         space,
         credential,
@@ -788,7 +786,7 @@ def test_editing_a_bound_credentials_endpoint_moves_its_connection(space):
         ]
     }
     assert connection.host_rules_version != version
-    assert AgentSession.objects.get(pk=opened["sessionUid"]).revoked_at is not None
+    assert generation(space.workflow) == before + 2
     audit = AuditEvent.objects.filter(
         resource_type=AuditEvent.AGENT_CONNECTION,
         resource_id=str(connection.id),
@@ -796,7 +794,8 @@ def test_editing_a_bound_credentials_endpoint_moves_its_connection(space):
     ).latest("timestamp")
     assert audit.old_values["config"] == {"hosts": PROVIDERS["gitlab"]["hosts"]}
     assert audit.new_values["config"] == connection.config
-    fresh = _only(open_session(member_client(space), space.workflow))
+    # The proxy that was running takes the move on its next refresh.
+    fresh = _only(runtime_post(client))
     assert fresh["hosts"] == connection.config["hosts"]
     assert fresh["secretMaterial"] == {"token": "live-moved-token"}
 
@@ -822,7 +821,7 @@ def test_a_token_never_goes_to_hosts_its_credential_does_not_name(space):
     drifted = {"hosts": [{"match": "exact", "value": "evil.example.com", "port": 443}]}
     AgentConnection.objects.filter(id=connection.id).update(config=drifted)
 
-    refusal = open_session(member_client(space), space.workflow, expect=400)
+    refusal = fetch_config(member_client(space), space.workflow, expect=400)
 
     assert refusal["error"]["code"] == "credential_resolution_failed"
     assert "routing does not match" in refusal["error"]["details"]["reason"]
@@ -836,14 +835,11 @@ def test_a_blocked_host_cannot_be_added_to_a_token_providers_hosts(space, provid
     )
     config = dict(connection.config)
     grant(space, connection)
-    client = member_client(space)
-    opened = open_session(client, space.workflow)
     event = AgentEvent.objects.create(
         event_id="blocked-host",
         organisation=space.organisation,
         agent=space.agent,
         workflow=space.workflow,
-        session_id=opened["sessionUid"],
         proxy_created_at=connection.created_at,
         event_type="request",
         protocol="http",
@@ -876,7 +872,7 @@ def test_a_blocked_host_cannot_be_added_to_a_token_providers_hosts(space, provid
 def test_an_agent_asks_for_a_provider_with_an_ordinary_setup_request(space, provider):
     expected = PROVIDERS[provider]
     client, _ = agent_client(space)
-    opened = open_session(client, space.workflow)
+    fetch_config(client, space.workflow)
 
     agent_request = filed(
         ask(
@@ -909,7 +905,7 @@ def test_an_agent_asks_for_a_provider_with_an_ordinary_setup_request(space, prov
         provider, connection.config
     ) == expected["hosts"]
     assert result.runtime_action == "restart_required"
-    sent = _only(session_get(client, opened))
+    sent = _only(runtime_post(client))
     assert sent["grantId"] == str(result.grant.id)
     assert sent["hosts"] == expected["hosts"]
     assert sent["secretMaterial"] == expected["live"]
@@ -917,7 +913,7 @@ def test_an_agent_asks_for_a_provider_with_an_ordinary_setup_request(space, prov
 
 def test_a_setup_request_is_refused_a_credential_agents_cannot_use(space):
     client, _ = agent_client(space)
-    open_session(client, space.workflow)
+    for_workflow(client, space.workflow)
     agent_request = filed(
         ask(
             client,
@@ -955,7 +951,7 @@ def test_a_provider_credential_fits_only_its_own_service(space):
     with pytest.raises(GraphQLError, match="incompatible with this service"):
         _create(space, "render", vercel)
     client, _ = agent_client(space)
-    open_session(client, space.workflow)
+    for_workflow(client, space.workflow)
     refused(
         ask(
             client,
@@ -979,7 +975,7 @@ def test_a_provider_connection_takes_access_rules_like_any_http_connection(space
     space.connection = connection
     grant(space, connection)
     client, _ = agent_client(space)
-    opened = open_session(client, space.workflow, features=POLICY_FEATURES)
+    opened = fetch_config(client, space.workflow, features=POLICY_FEATURES)
     policy = {
         "version": 1,
         "default": "allow",
@@ -992,7 +988,7 @@ def test_a_provider_connection_takes_access_rules_like_any_http_connection(space
     stored = set_policy(space, policy)
 
     assert stored.policy == policy
-    assert _only(session_get(client, opened))["policy"] == unrestricted_policy(
+    assert _only(runtime_post(client))["policy"] == unrestricted_policy(
         rules=policy["rules"]
     )
     # No Connection takes a rule by AWS action.

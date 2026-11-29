@@ -1,4 +1,4 @@
-"""Build the per-Connection configuration an Agent proxy session receives."""
+"""Build the per-Connection configuration an Agent proxy receives."""
 
 from collections import Counter
 from copy import deepcopy
@@ -7,13 +7,11 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from django.utils import timezone
-from django.utils.dateparse import parse_datetime
 
 from api.models import (
     AgentDecoy,
     AgentEvent,
     AgentConnection,
-    AgentSession,
     AgentWorkflowGrant,
 )
 from api.utils.agent_access import (
@@ -34,7 +32,7 @@ from api.utils.agent_credentials import (
     resolve_custom_connection,
 )
 from api.utils.agent_app_access import APP_CLASSES, app_access_entries
-from api.utils.agent_sessions import create_decoy
+from api.utils.agent_runtime import create_decoy
 from api.utils.agent_config import (
     APP_DISPLAY_NAME,
     APP_SERVICE_TYPE,
@@ -53,9 +51,6 @@ from api.utils.agent_config.registry import (
     WHEN_ABSENT_FEATURE,
 )
 from api.views.agents.base import AgentRuntimeError, SCHEMA_VERSION
-
-
-_RUNTIME_SNAPSHOT_VERSION = 1
 
 
 def _normalise_material_key(value):
@@ -139,8 +134,8 @@ def _workflow_config_env(connections):
 
 # A CLI that doesn't list the environment-binding sources it supports is
 # assumed to support the four that schema 1 shipped with. Any newer source must
-# be listed, so an older CLI is refused when the session opens rather than
-# failing partway through it.
+# be listed, so an older CLI is refused its config rather than failing on what
+# it was sent.
 BASELINE_ENVIRONMENT_BINDING_SOURCES = frozenset(
     {"connection_config", "decoy", "identifier", "runtime"}
 )
@@ -203,9 +198,9 @@ def required_client_features(item):
 
 
 def client_can_enforce(client, item):
-    """Whether a session's client listed what this grant needs.
+    """Whether the client that sent a call listed what this grant needs.
 
-    Grants can come after session open, so a client that cannot enforce a feature gets no Connection.
+    A client that cannot enforce a feature gets no Connection.
     """
 
     service = item["service"]
@@ -218,9 +213,7 @@ def client_can_enforce(client, item):
         )
     except (AgentRuntimeError, AttributeError):
         return False
-    # The protocols and injection actions a client listed when its session
-    # opened hold for a grant made since, as they did for the grants it opened
-    # with.
+    # A client that lists protocols or injection actions is held to them.
     if protocols and service["protocol"] not in protocols:
         return False
     needed = {injection["action"] for injection in _service_injections(service)}
@@ -303,7 +296,7 @@ def prepare_workflow(workflow, *, service_type=None):
     end_lapsed_access(workflow.grants.all())
     prune_temporary_allows(workflow.grants.all())
     # App Connections never reach the proxy: the Console serves their
-    # secrets itself, so they can never fail or shape a session.
+    # secrets itself, so they can never fail or shape a proxy's config.
     grants_query = (
         workflow.grants.exclude(connection__service_type=APP_SERVICE_TYPE)
         .select_related(
@@ -384,23 +377,23 @@ def prepare_workflow(workflow, *, service_type=None):
     return prepared
 
 
-def _session_grants(session, *, service_type=None):
-    """The Workflow's Connections this session's client is able to enforce."""
+def _enforceable_grants(caller, *, service_type=None):
+    """The Workflow's Connections the caller's client is able to enforce."""
 
     return [
         item
-        for item in prepare_workflow(session.workflow, service_type=service_type)
-        if client_can_enforce(session.client_info, item)
+        for item in prepare_workflow(caller.workflow, service_type=service_type)
+        if client_can_enforce(caller.client, item)
     ]
 
 
-def _wants_sealed_material(session):
-    """An Agent-token session whose client can open a value sealed to its Agent."""
+def _wants_sealed_material(caller):
+    """An Agent token whose client can open a value sealed to its Agent."""
 
-    if session.agent_token_id is None:
+    if caller.agent_token is None:
         return False
     try:
-        features = _client_strings(session.client_info, "features", "features")
+        features = _client_strings(caller.client, "features", "features")
     except (AgentRuntimeError, AttributeError):
         return False
     return "sealed_material" in features
@@ -417,61 +410,20 @@ def _custom_credential(connection):
     )
 
 
-def _decoy_for(session, authentication, field, format_string, *, grant):
-    existing = AgentDecoy.objects.filter(
-        session=session, grant=grant, field_name=field
-    ).first()
+def _decoy_for(authentication, field, format_string, *, grant):
+    """The grant's decoy for a field: made once, the same for as long as the
+    grant lasts."""
+
+    existing = AgentDecoy.objects.filter(grant=grant, field_name=field).first()
     if existing is not None:
         return existing.decoy_value
     return create_decoy(
-        session=session,
         authentication=authentication,
         field_name=field,
         kind=field,
         format_string=format_string,
         grant=grant,
     ).decoy_value
-
-
-def _existing_decoy_for(session, field, *, grant):
-    """Read an already-issued decoy without resolving credential material."""
-
-    decoy = AgentDecoy.objects.filter(
-        session=session, grant=grant, field_name=field
-    ).first()
-    return decoy.decoy_value if decoy is not None else None
-
-
-def _saved_runtime_for(session, grant, credential):
-    """What the session saved for this Grant when it opened, if still current."""
-
-    snapshot = session.runtime_snapshot or {}
-    if (
-        not isinstance(snapshot, dict)
-        or snapshot.get("version") != _RUNTIME_SNAPSHOT_VERSION
-    ):
-        return {}
-    connections = snapshot.get("connections", {})
-    if not isinstance(connections, dict):
-        return {}
-    saved = connections.get(str(grant.id), {})
-    if not isinstance(saved, dict):
-        return {}
-    expected = {
-        "connection_id": str(grant.connection_id),
-        "credential_id": str(credential.id),
-        "credential_revision": str(credential.revision),
-    }
-    if any(str(saved.get(key, "")) != value for key, value in expected.items()):
-        return {}
-    return saved
-
-
-def _snapshot_expiry(value):
-    if value is None:
-        return None
-    isoformat = getattr(value, "isoformat", None)
-    return isoformat() if callable(isoformat) else str(value)
 
 
 def _resolve_environment_bindings(
@@ -511,13 +463,7 @@ def _resolve_environment_bindings(
     return resolved
 
 
-def _connection_payload(
-    item,
-    session,
-    *,
-    include_secrets=True,
-    key_shares=None,
-):
+def _connection_payload(item, caller, *, key_shares=None):
     grant = item["grant"]
     service = item["service"]
     connection = grant.connection
@@ -528,48 +474,30 @@ def _connection_payload(
         _custom_credential(connection) if custom else connection.authentication
     )
     authorization = connection_authorization(grant, custom=custom)
-    authorization_allowed = authorization["state"] == "allowed"
-    should_resolve = include_secrets and authorization_allowed
-    saved_runtime = (
-        _saved_runtime_for(session, grant, credential)
-        if not include_secrets and authorization_allowed
-        else {}
-    )
+    should_resolve = authorization["state"] == "allowed"
     material = {}
     # A custom Connection's identifiers are part of its definition. They need
-    # no resolving and are never sent as secret material, in either lane.
+    # no resolving and are never sent as secret material.
     defined_identifiers = (
-        service["identifier_values"] if custom and authorization_allowed else {}
+        service["identifier_values"] if custom and should_resolve else {}
     )
     runtime_config = deepcopy(
         custom_definition if custom else (connection.config or {})
     )
-    saved_config = saved_runtime.get("connection_config")
-    if isinstance(saved_config, dict):
-        # On rediscovery, restore only the settings that become environment
-        # variables; everything else comes from the Connection as it is now.
-        for binding in service["environment_bindings"]:
-            source_field = binding["source_field"]
-            if (
-                binding["action"] == "set"
-                and binding["source"] == "connection_config"
-                and source_field in saved_config
-            ):
-                runtime_config[source_field] = deepcopy(saved_config[source_field])
     resolved = None
     if should_resolve:
         try:
             if custom:
                 resolved = resolve_custom_connection(
-                    session,
+                    caller,
                     grant,
                     custom_definition,
-                    sealed=_wants_sealed_material(session),
+                    sealed=_wants_sealed_material(caller),
                 )
                 credential.revision = resolved.revision
             else:
                 resolved = resolve_agent_credential(
-                    credential, session, grant=grant
+                    credential, caller, grant=grant
                 )
         except CredentialResolutionError as exc:
             # The proxy never sees this failure, so record it in the activity
@@ -577,11 +505,10 @@ def _connection_payload(
             try:
                 AgentEvent.objects.create(
                     event_id=f"server-credential-error-{uuid4()}",
-                    organisation=session.organisation,
-                    agent=session.agent,
-                    workflow=session.workflow,
+                    organisation=caller.organisation,
+                    agent=caller.agent,
+                    workflow=caller.workflow,
                     connection=grant.connection,
-                    session=session,
                     proxy_created_at=timezone.now(),
                     event_type="credential_resolution_error",
                     protocol=service["protocol"],
@@ -633,15 +560,6 @@ def _connection_payload(
             )
 
     identifiers = {}
-    if not include_secrets and authorization_allowed:
-        saved_identifiers = saved_runtime.get("identifiers", {})
-        if isinstance(saved_identifiers, dict):
-            identifiers = {
-                field: str(saved_identifiers[field])
-                for field, definition in service["fields"].items()
-                if definition["class"] == "identifier"
-                and saved_identifiers.get(field) is not None
-            }
     decoy_material = {}
     process_decoy_fields = {
         binding["source_field"]
@@ -653,19 +571,12 @@ def _connection_payload(
             # The live AWS key ID stays with the proxy; the agent sees a decoy.
             if service["service_type"] == "aws" and field == "access_key_id":
                 if should_resolve:
-                    value = _decoy_for(
-                        session,
+                    identifiers[field] = _decoy_for(
                         connection.authentication,
                         field,
                         service["decoy_format"][field],
                         grant=grant,
                     )
-                elif not include_secrets and authorization_allowed:
-                    value = _existing_decoy_for(session, field, grant=grant)
-                else:
-                    value = None
-                if value is not None:
-                    identifiers[field] = value
                 continue
             value = material.get(field, defined_identifiers.get(field))
             if value is None:
@@ -677,20 +588,12 @@ def _connection_payload(
         if should_resolve and (
             custom or field in material or field in process_decoy_fields
         ):
-            decoy = _decoy_for(
-                session,
+            decoy_material[field] = _decoy_for(
                 connection.authentication,
                 field,
                 service["decoy_format"][field],
                 grant=grant,
             )
-        elif not include_secrets and authorization_allowed:
-            decoy = _existing_decoy_for(session, field, grant=grant)
-        else:
-            decoy = None
-        if decoy is None:
-            continue
-        decoy_material[field] = decoy
 
     environment_bindings = _resolve_environment_bindings(
         service,
@@ -718,13 +621,6 @@ def _connection_payload(
     else:
         generation = str(credential.revision)
     credential_expiry = resolved.expires_at if resolved else None
-    if resolved is None and saved_runtime:
-        saved_generation = saved_runtime.get("material_generation")
-        if isinstance(saved_generation, str) and saved_generation:
-            generation = saved_generation
-        saved_expiry = saved_runtime.get("credential_expires_at")
-        if isinstance(saved_expiry, str):
-            credential_expiry = parse_datetime(saved_expiry)
     payload = {
         "grant_id": str(grant.id),
         "connection_id": str(grant.connection_id),
@@ -761,7 +657,7 @@ def _connection_payload(
         # The rules are the Connection's, the same for every Workflow granted
         # it; the temporary allows are this Workflow's own. Both are read from
         # the grant as the release checked it, so a rule or an allow changed
-        # since this session's grants were listed is not sent with the secret.
+        # since the Workflow's grants were listed is not sent with the secret.
         checked = getattr(resolved, "grant", None) or grant
         payload["policy"] = compile_policy(
             checked.connection.policy, checked.temporary_allows, timezone.now()
@@ -792,61 +688,24 @@ def provider_rules(service):
     return rules
 
 
-def resolve_workflow_config(
-    session,
-    *,
-    include_secrets=True,
-    prepared_grants=None,
-):
-    prepared = (
-        _session_grants(session)
-        if prepared_grants is None
-        else prepared_grants
-    )
+def resolve_workflow_config(caller, prepared_grants):
+    """The config a proxy runs a Workflow with, secrets included, for the
+    grants the caller's client was checked against."""
+
     key_shares = []
     connections = [
-        _connection_payload(
-            item,
-            session,
-            include_secrets=include_secrets,
-            key_shares=key_shares,
-        )
-        for item in prepared
+        _connection_payload(item, caller, key_shares=key_shares)
+        for item in prepared_grants
     ]
-    config_env = _workflow_config_env(connections)
-    if include_secrets:
-        runtime_snapshot = {
-            "version": _RUNTIME_SNAPSHOT_VERSION,
-            "connections": {
-                connection["grant_id"]: {
-                    "connection_id": connection["connection_id"],
-                    "credential_id": connection["credential_id"],
-                    "credential_revision": connection["credential_revision"],
-                    "identifiers": deepcopy(connection["identifiers"]),
-                    "connection_config": deepcopy(connection["connection_config"]),
-                    "material_generation": connection["material_generation"],
-                    "credential_expires_at": _snapshot_expiry(
-                        connection.get("credential_expires_at")
-                    ),
-                }
-                for connection in connections
-                if connection["authorization"]["state"] == "allowed"
-            },
-        }
-        if session.runtime_snapshot != runtime_snapshot:
-            AgentSession.objects.filter(
-                pk=session.pk, revoked_at__isnull=True
-            ).update(runtime_snapshot=runtime_snapshot)
-            session.runtime_snapshot = runtime_snapshot
     config = {
-        "config_env": config_env,
+        "config_env": _workflow_config_env(connections),
         "connections": connections,
         # The apps whose secrets this Workflow can use through the Console,
         # as GET /v1/agents/app-access/ lists them.
-        "app_connections": app_access_entries(session.workflow),
+        "app_connections": app_access_entries(caller.workflow),
         # What this Workflow lost to an expiry, so the proxy can tell the
         # Agent what to ask to renew.
-        "expired_connections": expired_connections(session.workflow),
+        "expired_connections": expired_connections(caller.workflow),
     }
     if key_shares:
         # The proxy rebuilds the Agent's key from its token and this share to
@@ -855,16 +714,49 @@ def resolve_workflow_config(
     return config
 
 
+_CONTEXT_PLACEHOLDER = re.compile(r"\{\{\s*([a-z][a-z0-9_.]*)\s*\}\}")
+
+
 def _render_context_template(template, identifiers):
     values = dict(identifiers)
 
     def replace(match):
         return str(values.get(match.group(1), "not disclosed"))
 
-    return re.sub(r"\{\{\s*([a-z][a-z0-9_.]*)\s*\}\}", replace, template)
+    return _CONTEXT_PLACEHOLDER.sub(replace, template)
 
 
-def resolve_runtime_capabilities(session):
+def _context_identifiers(caller, item):
+    """The identifiers a packaged Connection's context names, read from its
+    credential as it is now through the same checked release config uses.
+
+    Only non-secret identifier fields are read, and nothing is released when
+    the context names none. One that cannot be read shows as not disclosed.
+    """
+
+    service = item["service"]
+    named = {
+        field
+        for field in _CONTEXT_PLACEHOLDER.findall(service["context_template"])
+        if service["fields"].get(field, {}).get("class") == "identifier"
+    }
+    if not named:
+        return {}
+    grant = item["grant"]
+    try:
+        resolved = resolve_agent_credential(
+            grant.connection.authentication, caller, grant=grant
+        )
+    except CredentialResolutionError:
+        return {}
+    return {
+        field: value
+        for field in named
+        if (value := _material_value(resolved.material, field)) is not None
+    }
+
+
+def resolve_runtime_capabilities(workflow):
     """Services this Workflow can use and the Connection IDs serving each.
 
     Never includes credentials or Connection settings.
@@ -873,11 +765,11 @@ def resolve_runtime_capabilities(session):
     registry = get_config_registry()
     connection_ids = {}
     # Custom Connections are not a packaged service a client can match on, so
-    # they are not listed here; the session config carries them.
+    # they are not listed here; the config carries them.
     active_grants = AgentWorkflowGrant.objects.active().filter(
-        organisation=session.organisation,
-        workflow=session.workflow,
-        connection__organisation=session.organisation,
+        organisation=workflow.organisation_id,
+        workflow=workflow,
+        connection__organisation=workflow.organisation_id,
         connection__deleted_at__isnull=True,
         connection__state=AgentConnection.ACTIVE,
     ).values_list("connection__service_type", "connection_id")
@@ -903,13 +795,13 @@ def resolve_runtime_capabilities(session):
     return services
 
 
-def compose_context(session, *, service_type=None):
-    """Markdown the agent reads about its Connections.
+def compose_context(caller, *, service_type=None):
+    """Markdown the agent reads about its Connections, as they are now.
 
-    Built from the registry and saved non-secret identifiers, never credential material.
+    Built from the registry and non-secret identifiers, never secret material.
     """
 
-    prepared = _session_grants(session, service_type=service_type)
+    prepared = _enforceable_grants(caller, service_type=service_type)
     generated_sections = []
     if service_type is not None and not prepared:
         display_name = (
@@ -928,9 +820,7 @@ def compose_context(session, *, service_type=None):
         if "definition" in item:
             identifiers = service["identifier_values"]
         else:
-            identifiers = _saved_runtime_for(
-                session, grant, grant.connection.authentication
-            ).get("identifiers", {})
+            identifiers = _context_identifiers(caller, item)
         generated = _render_context_template(
             service["context_template"], identifiers
         )
@@ -946,10 +836,10 @@ def compose_context(session, *, service_type=None):
             section += f"\n\n{_http_access_line(grant.connection.policy)}"
         generated_sections.append(section)
     if service_type is None:
-        apps = app_secrets_section(session.workflow)
+        apps = app_secrets_section(caller.workflow)
         if apps:
             generated_sections.append(apps)
-        notes = workflow_notes_section(session.workflow)
+        notes = workflow_notes_section(caller.workflow)
         if notes:
             generated_sections.append(notes)
     return "\n\n".join(generated_sections)
