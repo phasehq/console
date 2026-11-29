@@ -358,6 +358,7 @@ def authorize_agent_secrets_call(request):
             **{"class": access_class},
         )
     if access_class in ("create", "update") and _body_has_override(request):
+        call["refused"] = True
         raise AgentSecretsRefusal(
             status.HTTP_400_BAD_REQUEST,
             "agent_override_unsupported",

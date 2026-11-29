@@ -606,6 +606,10 @@ def test_overrides_are_refused_on_write_and_absent_on_read(lab):
     )
     assert not Secret.objects.filter(environment=lab.dev, deleted_at__isnull=True).exclude(pk=secret.pk).exists()
     assert PersonalSecret.objects.count() == 1
+    # Each refusal is in the Agent's log, as any refusal is.
+    refused = AgentEvent.objects.filter(reason="agent_override_unsupported")
+    assert sorted(event.detail["class"] for event in refused) == ["create", "update"]
+    assert {(event.proxy_decision, event.outcome) for event in refused} == {(AgentEvent.BLOCK, "denied")}
 
 
 # --- Writing references ---
