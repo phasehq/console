@@ -52,7 +52,7 @@ def _events(lab):
 
 
 @pytest.mark.django_db
-def test_default_policy_allows_reads_and_records_them_for_the_agent(lab):
+def test_default_policy_allows_reads_and_the_apps_log_names_the_agent(lab):
     put_secret(lab.dev, "DATABASE_URL", "postgres://dev")
     connection = app_connection(lab, [lab.dev])
     grant_app(lab, connection)
@@ -67,16 +67,8 @@ def test_default_policy_allows_reads_and_records_them_for_the_agent(lab):
     assert str(event.agent_token_id) == str(client.agent_token.id)
     assert str(event.agent_workflow_id) == str(lab.workflow.id)
     assert event.user_id is None and event.service_account_id is None
-    [agent_event] = _events(lab)
-    assert agent_event.proxy_decision == AgentEvent.ALLOW
-    assert agent_event.outcome == "allowed"
-    assert str(agent_event.connection_id) == str(connection.id)
-    assert agent_event.detail["class"] == "read"
-    assert agent_event.detail["environment_name"] == "Development"
-    recorded = json.dumps(
-        [agent_event.detail, agent_event.path, agent_event.reason, agent_event.host]
-    )
-    assert "DATABASE_URL" not in recorded and "postgres://dev" not in recorded
+    # Stored once: the app's own log holds the read, so no Agent event repeats it.
+    assert _events(lab) == []
 
 
 @pytest.mark.django_db
@@ -143,8 +135,11 @@ def test_a_temporary_allow_lifts_ask_for_each_write(lab):
         (SecretEvent.READ, agent_id),
         (SecretEvent.DELETE, agent_id),
     ]
-    assert [event.proxy_decision for event in _events(lab)] == [AgentEvent.ALLOW] * 4
-    assert all("API_KEY" not in json.dumps(event.detail) for event in _events(lab))
+    logged = SecretEvent.objects.filter(environment=lab.dev)
+    assert {str(event.agent_token_id) for event in logged} == {str(client.agent_token.id)}
+    assert {str(event.agent_workflow_id) for event in logged} == {str(lab.workflow.id)}
+    # Each allowed call is in the app's own log alone.
+    assert _events(lab) == []
 
 
 @pytest.mark.django_db

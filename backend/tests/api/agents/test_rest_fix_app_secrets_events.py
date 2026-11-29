@@ -1,9 +1,10 @@
-"""Every call an Agent token makes to the secrets API leaves an event, also
-one the API itself fails."""
+"""A call an Agent token makes to the secrets API that the app's own log does
+not hold leaves an Agent event: one the API itself fails, and a read that
+finds nothing."""
 
 import pytest
 
-from api.models import AgentEvent
+from api.models import AgentEvent, SecretEvent
 
 from .app_secrets import (
     app_connection,
@@ -63,3 +64,52 @@ def test_calls_the_secrets_api_fails_itself_are_recorded(writer):
         assert (event.proxy_decision, event.outcome) == (AgentEvent.ALLOW, "error")
         assert event.detail["environment_name"] == "Development"
         assert event.session_id is None
+    assert not SecretEvent.objects.filter(environment=writer.dev).exists()
+
+
+@pytest.mark.django_db
+def test_an_allowed_read_that_finds_nothing_is_recorded(writer):
+    put_secret(writer.dev, "KEPT", "v")
+
+    nothing = writer.client.get(f"{writer.url}&key=ABSENT")
+
+    assert (nothing.status_code, nothing.json()) == (200, [])
+    # The app's own log has an entry per secret read, so none for this call.
+    assert not SecretEvent.objects.filter(environment=writer.dev).exists()
+    [event] = AgentEvent.objects.filter(
+        workflow=writer.workflow, event_type="app_secrets"
+    )
+    assert (event.method, event.status_code) == ("GET", 200)
+    assert (event.proxy_decision, event.outcome) == (AgentEvent.ALLOW, "allowed")
+    assert event.detail["class"] == "read"
+    assert "ABSENT" not in f"{event.path} {event.detail} {event.reason}"
+
+
+@pytest.mark.django_db
+def test_an_allowed_call_the_apps_log_holds_leaves_no_agent_event(writer):
+    created = _post(writer, "one")
+    assert created.status_code == 200, created.content
+    secret_id = created.json()[0]["id"]
+    calls = [
+        writer.client.get(writer.url),
+        writer.client.put(
+            writer.url, {"secrets": [{"id": secret_id, "value": "two"}]}, format="json"
+        ),
+        writer.client.delete(writer.url, {"secrets": [secret_id]}, format="json"),
+    ]
+
+    assert [call.status_code for call in calls] == [200, 200, 200]
+    logged = SecretEvent.objects.filter(environment=writer.dev).order_by("timestamp")
+    assert [entry.event_type for entry in logged] == [
+        SecretEvent.CREATE,
+        SecretEvent.READ,
+        SecretEvent.UPDATE,
+        SecretEvent.DELETE,
+    ]
+    for entry in logged:
+        assert str(entry.agent_id) == str(writer.agent.id)
+        assert str(entry.agent_token_id) == str(writer.client.agent_token.id)
+        assert str(entry.agent_workflow_id) == str(writer.workflow.id)
+    assert not AgentEvent.objects.filter(
+        workflow=writer.workflow, event_type="app_secrets"
+    ).exists()

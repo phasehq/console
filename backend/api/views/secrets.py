@@ -27,6 +27,7 @@ from api.utils.agent_app_access import AgentSecretsReader
 from api.views.agents.app_secrets import (
     AgentSecretsMixin,
     authorize_agent_secrets_call,
+    note_app_log_entries,
 )
 
 from api.utils.crypto import encrypt_asymmetric, validate_encrypted_string
@@ -734,7 +735,7 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
 
     def _log_events(self, request, secrets, event_type, ip_address, user_agent):
         auth = request.auth
-        log_secret_events_bulk(
+        entries = log_secret_events_bulk(
             secrets,
             event_type,
             auth["org_member"],
@@ -745,6 +746,7 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
             agent_token=auth.get("agent_token"),
             agent_workflow=auth.get("workflow"),
         )
+        note_app_log_entries(request, entries)
 
     def get(self, request, *args, **kwargs):
         env = request.auth["environment"]

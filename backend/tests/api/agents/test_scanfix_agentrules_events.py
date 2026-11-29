@@ -14,7 +14,7 @@ from .app_secrets import (
     app_connection,
     grant_app,
     lab,  # noqa: F401
-    put_secret,
+    refusal,
     secrets_url,
     token_client,
 )
@@ -110,12 +110,15 @@ def test_future_dated_events_never_hide_a_newer_console_event_from_the_newest_pa
     )
     assert response.status_code == 202, response.content
 
-    # The Console records an Agent's app secrets read itself, at its own time,
-    # after the reports above arrived.
-    put_secret(reporting.dev, "DB_PASSWORD", "dev-password-value")
+    # The Console records a write an Agent must ask for itself, at its own
+    # time, after the reports above arrived.
     grant_app(reporting, app_connection(reporting, [reporting.dev]))
-    read = token_client(reporting).get(secrets_url(reporting.app, "development"))
-    assert read.status_code == 200, read.content
+    asked = token_client(reporting).post(
+        secrets_url(reporting.app, "development"),
+        {"secrets": [{"key": "DB_PASSWORD", "value": "dev-password-value"}]},
+        format="json",
+    )
+    refusal(asked, 403, "agent_access_ask")
 
     page = graphql(
         reporting,

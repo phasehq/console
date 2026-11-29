@@ -1,7 +1,10 @@
 """App secrets for Agent tokens on the public secrets API.
 
-Every call an Agent token makes leaves one event naming the app, environment and class,
-never a key or value.
+Every call an Agent token makes to an app's secrets is recorded once. One that
+reads or writes secrets is in the app's own log, which names the Agent, its
+token and its Workflow. Any other leaves an Agent event naming the app,
+environment and class, never a key or value: an ask, a refusal, a call that
+failed, and a read that found nothing.
 """
 
 import json
@@ -82,7 +85,8 @@ def is_agent_request(request):
 
 
 class AgentSecretsMixin:
-    """Renders refusals of Agent calls and records each call as an event."""
+    """Renders refusals of Agent calls and records the calls the app's own
+    log does not hold."""
 
     def handle_exception(self, exc):
         if isinstance(exc, AgentSecretsRefusal):
@@ -382,13 +386,25 @@ _DECISIONS = {
 }
 
 
+def note_app_log_entries(request, entries):
+    """Note that the app's own log holds an Agent's call: the entries written
+    for the secrets it read or wrote."""
+
+    call = getattr(request, "_agent_secrets_call", None)
+    if isinstance(call, dict) and entries:
+        call["in_app_log"] = True
+
+
 def record_agent_secrets_call(request, response):
-    """One Agent event per call, so the Agent's Logs tab shows it. A failure
-    to record never changes the answer."""
+    """One Agent event for a call the app's own log does not hold, so the
+    Agent's Logs tab shows it. A failure to record never changes the answer."""
 
     call = getattr(request, "_agent_secrets_call", None)
     auth = getattr(request, "_auth", None)
     if call is None or not isinstance(auth, dict) or auth.get("agent") is None:
+        return
+    if response.status_code < 400 and call.get("in_app_log"):
+        # Stored once: the app's log names the Agent, its token and its Workflow.
         return
     try:
         decision = call.get("decision")
