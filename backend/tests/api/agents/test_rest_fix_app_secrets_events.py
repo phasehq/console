@@ -1,6 +1,6 @@
-"""A call an Agent token makes to the secrets API that the app's own log does
-not hold leaves an Agent event: one the API itself fails, and a read that
-finds nothing."""
+"""An allowed call an Agent token makes to the secrets API leaves no Agent
+event, whatever came of it. The app's own log records each secret it read or
+wrote, and names the Agent, its token and its Workflow."""
 
 import pytest
 
@@ -32,61 +32,15 @@ def _post(lab, value, key="NEW"):
         lab.url, {"secrets": [{"key": key, "value": value}]}, format="json"
     )
 
-@pytest.mark.django_db
-def test_calls_the_secrets_api_fails_itself_are_recorded(writer):
-    put_secret(writer.dev, "DUP", "v")
 
-    duplicate = _post(writer, "x", key="DUP")
-    missing = writer.client.put(
-        writer.url,
-        {"secrets": [{"id": "00000000-0000-0000-0000-000000000000", "value": "x"}]},
-        format="json",
+def _agent_events(lab):
+    return list(
+        AgentEvent.objects.filter(workflow=lab.workflow, event_type="app_secrets")
     )
-    malformed = writer.client.post(writer.url, {"secrets": []}, format="json")
-
-    assert (duplicate.status_code, missing.status_code, malformed.status_code) == (
-        409,
-        404,
-        400,
-    )
-    events = list(
-        AgentEvent.objects.filter(
-            workflow=writer.workflow, event_type="app_secrets"
-        ).order_by("ingest_seq")
-    )
-    assert [(event.method, event.status_code) for event in events] == [
-        ("POST", 409),
-        ("PUT", 404),
-        ("POST", 400),
-    ]
-    for event in events:
-        # Allowed by the grant; the call itself failed.
-        assert (event.proxy_decision, event.outcome) == (AgentEvent.ALLOW, "error")
-        assert event.detail["environment_name"] == "Development"
-        assert event.session_id is None
-    assert not SecretEvent.objects.filter(environment=writer.dev).exists()
 
 
 @pytest.mark.django_db
-def test_an_allowed_read_that_finds_nothing_is_recorded(writer):
-    put_secret(writer.dev, "KEPT", "v")
-
-    nothing = writer.client.get(f"{writer.url}&key=ABSENT")
-
-    assert (nothing.status_code, nothing.json()) == (200, [])
-    # The app's own log has an entry per secret read, so none for this call.
-    assert not SecretEvent.objects.filter(environment=writer.dev).exists()
-    [event] = AgentEvent.objects.filter(
-        workflow=writer.workflow, event_type="app_secrets"
-    )
-    assert (event.method, event.status_code) == ("GET", 200)
-    assert (event.proxy_decision, event.outcome) == (AgentEvent.ALLOW, "allowed")
-    assert event.detail["class"] == "read"
-    assert "ABSENT" not in f"{event.path} {event.detail} {event.reason}"
-
-
-@pytest.mark.django_db
-def test_an_allowed_call_the_apps_log_holds_leaves_no_agent_event(writer):
+def test_the_apps_log_names_the_agent_for_each_kind_of_allowed_call(writer):
     created = _post(writer, "one")
     assert created.status_code == 200, created.content
     secret_id = created.json()[0]["id"]
@@ -110,6 +64,64 @@ def test_an_allowed_call_the_apps_log_holds_leaves_no_agent_event(writer):
         assert str(entry.agent_id) == str(writer.agent.id)
         assert str(entry.agent_token_id) == str(writer.client.agent_token.id)
         assert str(entry.agent_workflow_id) == str(writer.workflow.id)
-    assert not AgentEvent.objects.filter(
-        workflow=writer.workflow, event_type="app_secrets"
-    ).exists()
+    assert _agent_events(writer) == []
+
+
+@pytest.mark.django_db
+def test_an_allowed_call_the_secrets_api_fails_itself_leaves_no_agent_event(writer):
+    put_secret(writer.dev, "DUP", "v")
+
+    duplicate = _post(writer, "x", key="DUP")
+    missing = writer.client.put(
+        writer.url,
+        {"secrets": [{"id": "00000000-0000-0000-0000-000000000000", "value": "x"}]},
+        format="json",
+    )
+    malformed = writer.client.post(writer.url, {"secrets": []}, format="json")
+
+    assert (duplicate.status_code, missing.status_code, malformed.status_code) == (
+        409,
+        404,
+        400,
+    )
+    # Nothing was read or written, so no log has anything to hold.
+    assert _agent_events(writer) == []
+    assert not SecretEvent.objects.filter(environment=writer.dev).exists()
+
+
+@pytest.mark.django_db
+def test_an_allowed_read_that_finds_nothing_leaves_no_agent_event(writer):
+    put_secret(writer.dev, "KEPT", "v")
+
+    nothing = writer.client.get(f"{writer.url}&key=ABSENT")
+
+    assert (nothing.status_code, nothing.json()) == (200, [])
+    assert _agent_events(writer) == []
+    assert not SecretEvent.objects.filter(environment=writer.dev).exists()
+
+
+@pytest.mark.django_db
+def test_an_ask_and_a_refusal_each_leave_an_agent_event(lab):
+    policy = {
+        "version": 1,
+        "default": "ask",
+        "rules": [{"class": "delete", "effect": "block"}],
+    }
+    grant_app(lab, app_connection(lab, [lab.dev], policy=policy))
+    client = token_client(lab)
+    url = secrets_url(lab.app, "Development")
+
+    asked = client.get(url)
+    blocked = client.delete(url, {"secrets": ["x"]}, format="json")
+
+    assert (asked.status_code, blocked.status_code) == (403, 403)
+    events = sorted(_agent_events(lab), key=lambda event: event.ingest_seq)
+    assert [
+        (event.method, event.proxy_decision, event.outcome, event.reason)
+        for event in events
+    ] == [
+        ("GET", AgentEvent.ASK, "denied", "agent_access_ask"),
+        ("DELETE", AgentEvent.BLOCK, "denied", "agent_access_blocked"),
+    ]
+    for event in events:
+        assert event.detail["environment_name"] == "Development"

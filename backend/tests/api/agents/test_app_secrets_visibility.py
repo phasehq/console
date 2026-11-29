@@ -53,7 +53,7 @@ QUERY = """query($org: ID!, $workflow: ID!) {
 def scene(lab):
     """A granted Connection on Development and Staging, an expired one on
     Development and Production, an app access request, an allow request, and
-    an Agent's call to each of Development and Staging."""
+    a write the Agent had to ask for in each of Development and Staging."""
 
     covered = [lab.dev, lab.staging]
     connection = app_connection(lab, covered, name=connection_name(lab.app, covered))
@@ -94,7 +94,13 @@ def scene(lab):
     )
     token = token_client(lab)
     for name in ("Development", "Staging"):
-        assert token.get(secrets_url(lab.app, name)).status_code == 200
+        # A write asks under the default rules, and so leaves an Agent event.
+        asked = token.post(
+            secrets_url(lab.app, name),
+            {"secrets": [{"key": "NEW", "value": "v"}]},
+            format="json",
+        )
+        assert asked.status_code == 403, asked.content
     return SimpleNamespace(
         lab=lab,
         connection=connection,

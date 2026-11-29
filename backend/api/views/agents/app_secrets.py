@@ -1,10 +1,9 @@
 """App secrets for Agent tokens on the public secrets API.
 
-Every call an Agent token makes to an app's secrets is recorded once. One that
-reads or writes secrets is in the app's own log, which names the Agent, its
-token and its Workflow. Any other leaves an Agent event naming the app,
-environment and class, never a key or value: an ask, a refusal, a call that
-failed, and a read that found nothing.
+A call an Agent token makes that is asked about or refused leaves an Agent
+event naming the app, environment and class, never a key or value. An allowed
+call leaves none: the app's own log records each secret it read or wrote, and
+names the Agent, its token and its Workflow.
 """
 
 import json
@@ -85,8 +84,8 @@ def is_agent_request(request):
 
 
 class AgentSecretsMixin:
-    """Renders refusals of Agent calls and records the calls the app's own
-    log does not hold."""
+    """Renders refusals of Agent calls and records each ask and refusal as
+    an event."""
 
     def handle_exception(self, exc):
         if isinstance(exc, AgentSecretsRefusal):
@@ -378,7 +377,6 @@ def authorize_agent_secrets_call(request):
 
 
 _DECISIONS = {
-    "allow": AgentEvent.ALLOW,
     "ask": AgentEvent.ASK,
     "block": AgentEvent.BLOCK,
     "missing": AgentEvent.BLOCK,
@@ -386,31 +384,23 @@ _DECISIONS = {
 }
 
 
-def note_app_log_entries(request, entries):
-    """Note that the app's own log holds an Agent's call: the entries written
-    for the secrets it read or wrote."""
-
-    call = getattr(request, "_agent_secrets_call", None)
-    if isinstance(call, dict) and entries:
-        call["in_app_log"] = True
-
-
 def record_agent_secrets_call(request, response):
-    """One Agent event for a call the app's own log does not hold, so the
-    Agent's Logs tab shows it. A failure to record never changes the answer."""
+    """One Agent event for a call that was asked about or refused, so the
+    Agent's Logs tab shows it. An allowed call leaves none, whether it read or
+    wrote secrets, found nothing or failed: what it read or wrote is in the
+    app's own log. A failure to record never changes the answer."""
 
     call = getattr(request, "_agent_secrets_call", None)
     auth = getattr(request, "_auth", None)
     if call is None or not isinstance(auth, dict) or auth.get("agent") is None:
         return
-    if response.status_code < 400 and call.get("in_app_log"):
-        # Stored once: the app's log names the Agent, its token and its Workflow.
-        return
     try:
         decision = call.get("decision")
+        if getattr(decision, "effect", None) == "allow" and not call.get("refused"):
+            return
         environment = call.get("environment")
-        # The secrets views answer some failures with a plain JsonResponse,
-        # which carries no parsed data.
+        # A refusal carries its code; a failure before the decision may carry
+        # no parsed data at all.
         data = getattr(response, "data", None)
         code = data.get("code", "") if isinstance(data, dict) else ""
         if call.get("refused"):
@@ -420,12 +410,6 @@ def record_agent_secrets_call(request, response):
             proxy_decision = _DECISIONS[decision.effect]
         else:
             proxy_decision = AgentEvent.BLOCK if code else AgentEvent.ERROR
-        if response.status_code < 400:
-            outcome = "allowed"
-        elif proxy_decision == AgentEvent.ALLOW:
-            outcome = "error"
-        else:
-            outcome = "denied"
         detail = {"class": call.get("class") or ""}
         if environment is not None:
             detail.update(
@@ -458,7 +442,7 @@ def record_agent_secrets_call(request, response):
             provider=APP_SERVICE_TYPE,
             status_code=response.status_code,
             proxy_decision=proxy_decision,
-            outcome=outcome,
+            outcome="denied",
             reason=str(code)[:512],
             detail=detail,
         )
