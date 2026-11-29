@@ -66,7 +66,6 @@ const COLUMN_COUNT = 7
 const PROXY_DECISIONS = [
   { value: 'allow', label: 'Allow', color: 'text-emerald-500', tone: 'green' },
   { value: 'block', label: 'Block', color: 'text-red-500', tone: 'red' },
-  { value: 'auth_deny', label: 'Authentication denied', color: 'text-amber-500', tone: 'amber' },
   { value: 'error', label: 'Error', color: 'text-red-500', tone: 'red' },
 ] as const
 

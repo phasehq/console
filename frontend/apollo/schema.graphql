@@ -100,8 +100,7 @@ type Query {
   agentRequests(organisationId: ID!, requestId: ID, agentId: ID, workflowId: ID, status: String, limit: Int, scope: String): [AgentRequestType]
   agentRequestReviewerCandidates(organisationId: ID!, requestId: ID!): [OrganisationMemberType!]!
   agentRequestQueue(organisationId: ID!, limit: Int): AgentRequestQueueType!
-  agentSessions(organisationId: ID!, agentId: ID, workflowId: ID, activeOnly: Boolean = false): [AgentSessionType]
-  agentEvents(organisationId: ID!, cursor: String, before: String, order: String, limit: Int = 100, agentId: ID, workflowId: ID, sessionUid: String, proxyDecision: String, eventType: String, provider: String, start: DateTime, end: DateTime): AgentEventPageType
+  agentEvents(organisationId: ID!, cursor: String, before: String, order: String, limit: Int = 100, agentId: ID, workflowId: ID, proxyDecision: String, eventType: String, provider: String, start: DateTime, end: DateTime): AgentEventPageType
   agentServiceTemplates(organisationId: ID!, serviceType: String): [AgentServiceTemplateType]
   agentConnectionPresets(organisationId: ID!, presetId: ID): [AgentConnectionPresetType!]!
   agentSettings(organisationId: ID!): AgentSettingsType!
@@ -1750,13 +1749,10 @@ type AgentType {
   workflows: [AgentWorkflowType]!
   memberships: [AgentMembershipType]!
   tokens: [AgentTokenType]!
-  sessions: [AgentSessionType]!
   canManageMembers: Boolean!
   viewerWorkflowIds: [ID!]!
   tokenCount: Int!
   workflowCount: Int!
-  sessionCount: Int!
-  activeSessionCount: Int!
 }
 
 """An enumeration."""
@@ -1892,23 +1888,6 @@ type AgentTokenType {
   lastUsedAt: DateTime
 }
 
-type AgentSessionType {
-  workflow: AgentWorkflowType!
-  sessionUid: String!
-  expiresAt: DateTime!
-  maxExpiresAt: DateTime
-  revokedAt: DateTime
-
-  """"""
-  configGeneration: BigInt!
-  clientInfo: GenericScalar
-  harnessLabel: String!
-  createdAt: DateTime!
-  lastSeenAt: DateTime!
-  id: String!
-  agent: AgentType!
-}
-
 type AgentRequestType {
   id: String!
   workflow: AgentWorkflowType!
@@ -1969,7 +1948,7 @@ type AgentEventType {
   agent: AgentType
   workflow: AgentWorkflowType
   connection: AgentConnectionType
-  session: AgentSessionType
+  run: String!
   proxyCreatedAt: DateTime!
   ingestedAt: DateTime!
   eventType: String!
@@ -2004,9 +1983,6 @@ enum ApiAgentEventProxyDecisionChoices {
 
   """Ask"""
   ASK
-
-  """Authentication denied"""
-  AUTH_DENY
 
   """Error"""
   ERROR
@@ -2450,7 +2426,6 @@ type Mutation {
   ``inputs`` is never stored, for example a secret sealed in the reviewer's browser.
   """
   approveAgentRequestAction(action: GenericScalar, durationSeconds: Int, expectedRevision: String!, inputs: GenericScalar, requestId: ID!, resolutionNote: String, untilRevoked: Boolean): ApproveAgentRequestActionMutation
-  revokeAgentSession(sessionUid: String!): RevokeAgentSessionMutation
 }
 
 type CreateOrganisationMutation {
@@ -3459,8 +3434,4 @@ Approve a request that carries a typed action, and carry the action out.
 type ApproveAgentRequestActionMutation {
   request: AgentRequestType!
   runtimeAction: String!
-}
-
-type RevokeAgentSessionMutation {
-  session: AgentSessionType!
 }

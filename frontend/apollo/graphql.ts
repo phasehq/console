@@ -249,7 +249,7 @@ export type AgentEventType = {
   proxyCreatedAt: Scalars['DateTime']['output'];
   proxyDecision: ApiAgentEventProxyDecisionChoices;
   reason: Scalars['String']['output'];
-  session?: Maybe<AgentSessionType>;
+  run: Scalars['String']['output'];
   statusCode?: Maybe<Scalars['Int']['output']>;
   workflow?: Maybe<AgentWorkflowType>;
 };
@@ -338,22 +338,6 @@ export type AgentServiceTemplateType = {
   serviceType: Scalars['String']['output'];
 };
 
-export type AgentSessionType = {
-  __typename?: 'AgentSessionType';
-  agent: AgentType;
-  clientInfo?: Maybe<Scalars['GenericScalar']['output']>;
-  configGeneration: Scalars['BigInt']['output'];
-  createdAt: Scalars['DateTime']['output'];
-  expiresAt: Scalars['DateTime']['output'];
-  harnessLabel: Scalars['String']['output'];
-  id: Scalars['String']['output'];
-  lastSeenAt: Scalars['DateTime']['output'];
-  maxExpiresAt?: Maybe<Scalars['DateTime']['output']>;
-  revokedAt?: Maybe<Scalars['DateTime']['output']>;
-  sessionUid: Scalars['String']['output'];
-  workflow: AgentWorkflowType;
-};
-
 /** Organisation-wide Agent settings, with the bounds a change must keep. */
 export type AgentSettingsType = {
   __typename?: 'AgentSettingsType';
@@ -379,7 +363,6 @@ export type AgentTokenType = {
 
 export type AgentType = {
   __typename?: 'AgentType';
-  activeSessionCount: Scalars['Int']['output'];
   canManageMembers: Scalars['Boolean']['output'];
   createdAt: Scalars['DateTime']['output'];
   createdBy?: Maybe<OrganisationMemberType>;
@@ -389,8 +372,6 @@ export type AgentType = {
   memberships: Array<Maybe<AgentMembershipType>>;
   name: Scalars['String']['output'];
   organisation: OrganisationType;
-  sessionCount: Scalars['Int']['output'];
-  sessions: Array<Maybe<AgentSessionType>>;
   status: ApiAgentStatusChoices;
   tokenCount: Scalars['Int']['output'];
   tokens: Array<Maybe<AgentTokenType>>;
@@ -465,8 +446,6 @@ export enum ApiAgentEventProxyDecisionChoices {
   Allow = 'ALLOW',
   /** Ask */
   Ask = 'ASK',
-  /** Authentication denied */
-  AuthDeny = 'AUTH_DENY',
   /** Block */
   Block = 'BLOCK',
   /** Error */
@@ -2263,7 +2242,6 @@ export type Mutation = {
   resumeRotatingSecret?: Maybe<ResumeRotatingSecretMutation>;
   resumeSubscription?: Maybe<UpdateSubscriptionResponse>;
   retryLogStreamDelivery?: Maybe<RetryLogStreamDeliveryMutation>;
-  revokeAgentSession?: Maybe<RevokeAgentSessionMutation>;
   revokeAgentToken?: Maybe<RevokeAgentTokenMutation>;
   revokeAgentWorkflowGrant?: Maybe<RevokeAgentWorkflowGrantMutation>;
   revokeDynamicSecretLease?: Maybe<RevokeLeaseMutation>;
@@ -3239,11 +3217,6 @@ export type MutationRetryLogStreamDeliveryArgs = {
 };
 
 
-export type MutationRevokeAgentSessionArgs = {
-  sessionUid: Scalars['String']['input'];
-};
-
-
 export type MutationRevokeAgentTokenArgs = {
   tokenId: Scalars['ID']['input'];
 };
@@ -3820,7 +3793,6 @@ export type Query = {
   agentRequestReviewerCandidates: Array<OrganisationMemberType>;
   agentRequests?: Maybe<Array<Maybe<AgentRequestType>>>;
   agentServiceTemplates?: Maybe<Array<Maybe<AgentServiceTemplateType>>>;
-  agentSessions?: Maybe<Array<Maybe<AgentSessionType>>>;
   agentSettings: AgentSettingsType;
   agentWorkflows?: Maybe<Array<Maybe<AgentWorkflowType>>>;
   agents?: Maybe<Array<Maybe<AgentType>>>;
@@ -3940,7 +3912,6 @@ export type QueryAgentEventsArgs = {
   organisationId: Scalars['ID']['input'];
   provider?: InputMaybe<Scalars['String']['input']>;
   proxyDecision?: InputMaybe<Scalars['String']['input']>;
-  sessionUid?: InputMaybe<Scalars['String']['input']>;
   start?: InputMaybe<Scalars['DateTime']['input']>;
   workflowId?: InputMaybe<Scalars['ID']['input']>;
 };
@@ -3980,14 +3951,6 @@ export type QueryAgentRequestsArgs = {
 export type QueryAgentServiceTemplatesArgs = {
   organisationId: Scalars['ID']['input'];
   serviceType?: InputMaybe<Scalars['String']['input']>;
-};
-
-
-export type QueryAgentSessionsArgs = {
-  activeOnly?: InputMaybe<Scalars['Boolean']['input']>;
-  agentId?: InputMaybe<Scalars['ID']['input']>;
-  organisationId: Scalars['ID']['input'];
-  workflowId?: InputMaybe<Scalars['ID']['input']>;
 };
 
 
@@ -4606,11 +4569,6 @@ export type ResumeRotatingSecretMutation = {
 export type RetryLogStreamDeliveryMutation = {
   __typename?: 'RetryLogStreamDeliveryMutation';
   ok?: Maybe<Scalars['Boolean']['output']>;
-};
-
-export type RevokeAgentSessionMutation = {
-  __typename?: 'RevokeAgentSessionMutation';
-  session: AgentSessionType;
 };
 
 export type RevokeAgentTokenMutation = {
