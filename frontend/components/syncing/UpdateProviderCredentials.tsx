@@ -318,8 +318,8 @@ export const UpdateProviderCredentials = (props: {
           {agentConnectionCount === 1
             ? '1 Agent Connection uses this credential. Saving moves it'
             : `${agentConnectionCount} Agent Connections use this credential. Saving moves them`}{' '}
-          to {agentEndpoint?.where} and restarts the Agent sessions that use{' '}
-          {agentConnectionCount === 1 ? 'it' : 'them'}.
+          to {agentEndpoint?.where}, and Agents using {agentConnectionCount === 1 ? 'it' : 'them'}{' '}
+          have to be restarted.
         </div>
       )}
       {validationError && (

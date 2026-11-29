@@ -6,8 +6,6 @@ query GetAgents($organisationId: ID!) {
     status
     lastSeenAt
     tokenCount
-    sessionCount
-    activeSessionCount
     createdBy {
       id
       email

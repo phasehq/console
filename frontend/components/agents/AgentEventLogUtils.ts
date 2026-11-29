@@ -21,7 +21,6 @@ export type AgentEventRow = {
   detail?: Record<string, unknown> | null
   workflow?: { id: string; name: string } | null
   connection?: { id: string; name: string } | null
-  session?: { sessionUid: string } | null
 }
 
 export type AgentEventConnectionCandidate = {

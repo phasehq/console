@@ -22,8 +22,6 @@ type AgentRow = {
   status: string
   lastSeenAt?: string | null
   tokenCount: number
-  sessionCount: number
-  activeSessionCount: number
   createdBy?: {
     id: string
     fullName?: string | null
@@ -58,7 +56,7 @@ export default function AccessAgentsPage(props: { params: Promise<{ team: string
       <div>
         <h2 className="text-base font-medium">Agent identities</h2>
         <p className="mt-0.5 text-sm text-neutral-500">
-          Review Agent creators, assigned members, and active runtime sessions.
+          Review Agent creators, assigned members, and tokens.
         </p>
       </div>
 
@@ -82,7 +80,7 @@ export default function AccessAgentsPage(props: { params: Promise<{ team: string
                   Assigned members
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Runtime
+                  Tokens
                 </th>
                 <th className="px-6 py-3">
                   <span className="sr-only">Actions</span>
@@ -116,13 +114,10 @@ export default function AccessAgentsPage(props: { params: Promise<{ team: string
                       )}
                     </td>
                     <td className="px-6 py-2 whitespace-nowrap">
-                      <div>
-                        <span className="font-medium">{agent.activeSessionCount}</span>
-                        <span className="text-neutral-500"> active sessions</span>
-                      </div>
-                      <div className="mt-0.5 text-2xs text-neutral-500">
-                        {agent.sessionCount} total sessions, {agent.tokenCount} tokens
-                      </div>
+                      <span className="font-medium">{agent.tokenCount}</span>{' '}
+                      <span className="text-neutral-500">
+                        {agent.tokenCount === 1 ? 'token' : 'tokens'}
+                      </span>
                     </td>
                     <td className="px-6 py-2">
                       <div className="flex items-center justify-end gap-2">

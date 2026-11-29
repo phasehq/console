@@ -725,7 +725,7 @@ export function AgentActionApproveDialog({
       setSecrets({})
       toast.success(
         result?.data?.approveAgentRequestAction?.runtimeAction === 'restart_required'
-          ? 'Request approved. The Agent restarts its session to pick up the change.'
+          ? 'Request approved. The Agent has to be restarted to pick up the change.'
           : 'Request approved'
       )
       onDone?.()

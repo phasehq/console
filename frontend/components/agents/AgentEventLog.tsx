@@ -233,9 +233,6 @@ function LeakProtectionDetail({
         <LogField label="Event ID">
           <span className="break-all">{event.eventId}</span>
         </LogField>
-        <LogField label="Session">
-          <span className="break-all">{event.session?.sessionUid || 'Unavailable'}</span>
-        </LogField>
         {event.connection && <LogField label="Connection">{event.connection.name}</LogField>}
         <LogField label="Timestamp">
           <AgentTime value={event.proxyCreatedAt} />
@@ -842,11 +839,6 @@ export function AgentEventLog({
                                   <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                                     <LogField label="Event ID">
                                       <span className="break-all">{event.eventId}</span>
-                                    </LogField>
-                                    <LogField label="Session">
-                                      <span className="break-all">
-                                        {event.session?.sessionUid || 'Unavailable'}
-                                      </span>
                                     </LogField>
                                     <LogField label="Connection">
                                       {event.connection?.name || 'None'}

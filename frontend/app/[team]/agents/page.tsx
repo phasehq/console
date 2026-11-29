@@ -86,7 +86,6 @@ export default function AgentsOverviewPage(props: { params: Promise<{ team: stri
           harnessType: agent.harnessType,
           status: agent.status,
           lastSeenAt: agent.lastSeenAt,
-          activeSessionCount: agent.activeSessionCount,
           canMintToken:
             canCreateTokens &&
             isAgentActive(agent.status) &&

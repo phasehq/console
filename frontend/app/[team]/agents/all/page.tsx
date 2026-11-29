@@ -36,7 +36,6 @@ type AgentRow = {
   createdBy?: { id: string; fullName?: string | null; email?: string | null } | null
   memberships: Array<{ id: string } | null>
   workflows: Array<AgentWorkflowSummary | null>
-  activeSessionCount: number
 }
 
 type AgentWorkflowSummary = { id: string; name: string; createdAt?: string | null }
@@ -215,21 +214,14 @@ export default function AgentsPage(props: { params: Promise<{ team: string }> })
                         <td className="px-6 py-2">
                           <AgentWorkflowNames workflows={agent.workflows} />
                         </td>
-                        <td className="px-6 py-2 whitespace-nowrap">
-                          <span className="font-medium">{agent.activeSessionCount}</span>
-                          <span className="text-neutral-500">
-                            {' '}
-                            active {agent.activeSessionCount === 1 ? 'session' : 'sessions'}
-                          </span>
-                          <div className="text-2xs text-neutral-500">
-                            {agent.lastSeenAt ? (
-                              <>
-                                Last seen <AgentTime value={agent.lastSeenAt} />
-                              </>
-                            ) : (
-                              'Never seen'
-                            )}
-                          </div>
+                        <td className="px-6 py-2 text-neutral-600 dark:text-neutral-400 whitespace-nowrap">
+                          {agent.lastSeenAt ? (
+                            <>
+                              Last seen <AgentTime value={agent.lastSeenAt} />
+                            </>
+                          ) : (
+                            'Never seen'
+                          )}
                         </td>
                         <td className="px-6 py-2 text-right">
                           <Link href={agentsPath(params.team, agent.id)}>

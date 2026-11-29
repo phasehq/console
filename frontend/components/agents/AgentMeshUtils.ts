@@ -12,7 +12,6 @@ export type MeshAgentInput = {
   harnessType: string
   status: string
   lastSeenAt?: string | null
-  activeSessionCount: number
   canMintToken: boolean
 }
 

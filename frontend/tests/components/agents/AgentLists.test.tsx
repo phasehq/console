@@ -57,8 +57,6 @@ const agent = (id: string, name: string, harnessType: string, status = 'ACTIVE')
   status,
   lastSeenAt: null,
   tokenCount: 0,
-  sessionCount: 0,
-  activeSessionCount: 0,
   createdBy: { id: 'member-1', email: 'rohan@phase.dev', fullName: 'Rohan' },
   memberships: [],
   canManageMembers: true,
@@ -159,7 +157,21 @@ describe('Agent lists', () => {
     )
     expect(names).toEqual(['Default', 'Cost reports', 'Deploys', '+1 more'])
     expect(cells[3].querySelector('[title="Incident response"]')).not.toBeNull()
-    expect(cells[4].textContent).toBe('0 active sessionsNever seen')
+    expect(cells[4].textContent).toBe('Never seen')
+  })
+
+  test('counts tokens on Access > Agents, and no page counts sessions', async () => {
+    await render(<AccessAgentsPage params={Promise.resolve({ team: 'acme' })} />)
+
+    const headers = Array.from(container.querySelectorAll('thead th')).map((th) => th.textContent)
+    expect(headers.slice(0, 4)).toEqual(['Agent', 'Created by', 'Assigned members', 'Tokens'])
+    expect(rowFor('release-assistant').querySelectorAll('td')[3].textContent).toBe('0 tokens')
+    expect(container.textContent).toContain('Review Agent creators, assigned members, and tokens.')
+    expect(container.textContent).not.toMatch(/session/i)
+
+    await render(<AgentsPage params={Promise.resolve({ team: 'acme' })} />)
+    expect(rowFor('release-assistant').querySelectorAll('td')[4].textContent).toBe('Never seen')
+    expect(container.textContent).not.toMatch(/session/i)
   })
 
   test('shows times relative, with the full timestamp on hover', async () => {

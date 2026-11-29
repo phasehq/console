@@ -17,7 +17,6 @@ const deployBot = {
   name: 'Deploy bot',
   harnessType: 'CODEX',
   status: 'ACTIVE',
-  activeSessionCount: 0,
   canMintToken: true,
 }
 
@@ -44,7 +43,6 @@ const model = buildMeshModel({
       name: 'Deploy bot',
       harnessType: 'CODEX',
       status: 'ACTIVE',
-      activeSessionCount: 1,
       canMintToken: true,
     },
   ],

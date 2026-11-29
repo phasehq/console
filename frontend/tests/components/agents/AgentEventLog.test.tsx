@@ -90,7 +90,6 @@ const event = (reason = 'lockdown_unbound_host') => ({
   reason,
   workflow: { id: 'workflow-1', name: 'Default' },
   connection: null,
-  session: { sessionUid: 'session-1' },
 })
 
 describe('AgentEventLog blocked host action', () => {
@@ -721,7 +720,6 @@ describe('AgentEventLog leak protection', () => {
     path: '/v1/messages',
     statusCode: null,
     proxyDecision: 'ALLOW',
-    session: { sessionUid: 'session-1' },
     ...changes,
   })
 
@@ -903,6 +901,8 @@ describe('AgentEventLog leak protection', () => {
     expect(field(panel, 'Outcome')?.textContent).toBe('ok')
     expect(field(panel, 'Reason')?.textContent).toBe('upstream_ok')
     expect(field(panel, 'Bytes in / out')?.textContent).toBe('0 / 0')
+    expect(field(panel, 'Event ID')?.textContent).toBe('request')
+    expect(field(panel, 'Session')).toBeUndefined()
     expect(panel.querySelector('pre')?.textContent).toBe('{"aws_sigv4_failure":"none"}')
     expect(field(panel, 'Tool')).toBeUndefined()
   })
@@ -971,8 +971,15 @@ describe('AgentEventLog leak protection', () => {
       '5 distinct secrets in the request',
     ])
     expect(field(panel, 'Token formats')?.textContent).toBe('AWS access key ID')
-    // What the words replace is not repeated.
-    for (const label of ['Outcome', 'Bytes in / out', 'Credential action', 'Provider', 'Reason'])
+    // What the words replace is not repeated, and no row names a session.
+    for (const label of [
+      'Outcome',
+      'Bytes in / out',
+      'Credential action',
+      'Provider',
+      'Reason',
+      'Session',
+    ])
       expect(field(panel, label)).toBeUndefined()
     expect(panel.querySelector('pre')).toBeNull()
     expect(panel.textContent).not.toContain('inventory_hits')

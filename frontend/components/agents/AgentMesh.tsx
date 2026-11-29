@@ -366,7 +366,6 @@ function AgentCard({
         </div>
       </div>
       <div className="px-3 pb-2.5 text-2xs text-neutral-500">
-        {plural(agent.activeSessionCount, 'active session')} ·{' '}
         {agent.lastSeenAt ? (
           <span title={formatAgentDate(agent.lastSeenAt)}>
             Last active {meshRelativeAge(agent.lastSeenAt, now, 'long')}

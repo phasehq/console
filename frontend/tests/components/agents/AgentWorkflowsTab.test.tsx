@@ -76,7 +76,6 @@ const rolePermissions = (permissions: Record<string, string[]>) =>
     agent_permissions: {
       AgentWorkflows: ['read', 'create', 'update', 'delete'],
       AgentTokens: ['create', 'read', 'delete'],
-      AgentSessions: ['read', 'delete'],
     },
     global_access: false,
   })
