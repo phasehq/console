@@ -6,7 +6,6 @@ query GetAgentEvents(
   $order: String
   $limit: Int = 100
   $workflowId: ID
-  $sessionUid: String
   $proxyDecision: String
   $eventType: String
   $provider: String
@@ -21,7 +20,6 @@ query GetAgentEvents(
     order: $order
     limit: $limit
     workflowId: $workflowId
-    sessionUid: $sessionUid
     proxyDecision: $proxyDecision
     eventType: $eventType
     provider: $provider

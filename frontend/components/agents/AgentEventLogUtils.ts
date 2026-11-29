@@ -125,6 +125,17 @@ export const agentEventAuthority = (event: Pick<AgentEventRow, 'host' | 'port'>)
 }
 
 /**
+ * "+3 more like this" for an event that stands for identical calls the CLI left out since its
+ * last row of the kind. Empty when the event records none.
+ */
+export const agentEventRepeatsLabel = (event: Pick<AgentEventRow, 'detail'>) => {
+  const repeats = event.detail?.repeats
+  return typeof repeats === 'number' && Number.isInteger(repeats) && repeats > 0
+    ? `+${repeats.toLocaleString()} more like this`
+    : ''
+}
+
+/**
  * Whether a member may add a host to Connections of this service from the log:
  * only a service whose host rules are an optional override takes one.
  */

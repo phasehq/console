@@ -659,7 +659,7 @@ export function AgentMembers({
                         <EditAgentMemberDialog membership={membership} workflows={workflows} />
                         <ConfirmAgentAction
                           title="Remove Agent member"
-                          description={`Remove ${displayName(membership.member)} from this Agent? Their tokens and active sessions for these workflows will stop working.`}
+                          description={`Remove ${displayName(membership.member)} from this Agent? Their tokens for these workflows will stop working.`}
                           actionLabel="Remove"
                           triggerVariant="danger"
                           triggerProps={{ icon: FaTimes }}

@@ -560,7 +560,7 @@ export function DeleteAgentDialog({
       title="Delete Agent"
       triggerVariant="danger"
       triggerProps={{ icon: FaTrashAlt }}
-      description={`Delete ${agentName}? Its tokens and active sessions will stop working, and pending or approved runtime access will be revoked. This cannot be undone.`}
+      description={`Delete ${agentName}? Its tokens will stop working, and pending or approved runtime access will be revoked. This cannot be undone.`}
       actionLabel="Delete"
       onConfirm={async () => {
         const result = await deleteAgent({

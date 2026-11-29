@@ -121,9 +121,6 @@ export const agentCardSurface = (
     !highlight && 'border-neutral-500/20'
   )
 
-export const isActiveSession = (session: { revokedAt?: string | null; expiresAt: string }) =>
-  !session.revokedAt && new Date(session.expiresAt).valueOf() > Date.now()
-
 export function AgentBadge({
   children,
   tone = 'neutral',

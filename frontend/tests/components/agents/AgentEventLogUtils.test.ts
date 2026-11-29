@@ -4,6 +4,7 @@ import {
   agentConnectionTakesHostOverride,
   describePolicyRule,
   agentEventAuthority,
+  agentEventRepeatsLabel,
   canAllowAgentConnectionHost,
   mergeAgentEventRows,
   newestAgentEventSequence,
@@ -164,6 +165,23 @@ describe('blocked host actions', () => {
     expect(
       describePolicyRule({ match: { methods: ['POST'], path: '/v1/x/*' }, effect: 'ask' })
     ).toBe('POST /v1/x/*: Ask')
+  })
+
+  test('counts the identical calls an event stands for, when it records a whole number above zero', () => {
+    expect(agentEventRepeatsLabel({ detail: { repeats: 3 } })).toBe('+3 more like this')
+    expect(agentEventRepeatsLabel({ detail: { repeats: 1 } })).toBe('+1 more like this')
+    for (const detail of [
+      null,
+      undefined,
+      {},
+      { repeats: 0 },
+      { repeats: -2 },
+      { repeats: 1.5 },
+      { repeats: '3' },
+      { repeats: null },
+      { repeats: true },
+    ])
+      expect(agentEventRepeatsLabel({ detail })).toBe('')
   })
 
   test.each([

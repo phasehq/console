@@ -35,6 +35,7 @@ import {
 import {
   agentEventKey,
   agentEventAuthority,
+  agentEventRepeatsLabel,
   blockedHostConnectionCandidate,
   blockedHostConnectionCandidates,
   mergeAgentEventRows,
@@ -51,7 +52,6 @@ import {
   type LeakProtection,
   type LeakTone,
 } from './AgentLeakProtection'
-import { AgentSelect } from './AgentSelect'
 import { Withheld } from './WithheldAsset'
 
 // The page size of the secret and SCIM logs.
@@ -105,7 +105,6 @@ type EventOrder = 'newest' | 'oldest'
 
 type EventFilters = {
   workflowId: string
-  sessionUid: string
   proxyDecision: string
   eventType: string
   provider: string
@@ -116,7 +115,6 @@ type EventFilters = {
 
 const emptyFilters: EventFilters = {
   workflowId: '',
-  sessionUid: '',
   proxyDecision: '',
   eventType: '',
   provider: '',
@@ -177,7 +175,7 @@ function AllowHostAction({
   return (
     <ConfirmAgentAction
       title={label}
-      description={`${consequence} Active sessions using ${connection.name} end and must be restarted.`}
+      description={`${consequence} Anything using ${connection.name} right now must be restarted.`}
       actionLabel={label}
       danger={false}
       triggerVariant="secondary"
@@ -200,6 +198,7 @@ const requestLine = (event: AgentEventRow) =>
 
 /** The Request cell of a leak protection event: what happened, then the tool and how its request was captured. */
 function LeakProtectionRequest({ event, leak }: { event: AgentEventRow; leak: LeakProtection }) {
+  const repeats = agentEventRepeatsLabel(event)
   return (
     <>
       <div className={LEAK_TONE_TEXT[leak.tone]} title={requestLine(event)}>
@@ -209,7 +208,10 @@ function LeakProtectionRequest({ event, leak }: { event: AgentEventRow; leak: Le
         {leak.severity && (
           <AgentBadge tone={LEAK_TONE_BADGE[leak.severity.tone]}>{leak.severity.label}</AgentBadge>
         )}
-        <span>{[leak.tool, leak.capture].filter(Boolean).join(' · ') || 'Leak protection'}</span>
+        <span>
+          {[leak.tool, leak.capture].filter(Boolean).join(' · ') || 'Leak protection'}
+          {repeats && ` · ${repeats}`}
+        </span>
       </div>
     </>
   )
@@ -310,7 +312,6 @@ export function AgentEventLog({
   organisationId,
   agentId,
   workflows,
-  sessions,
   canRead,
   canAllowHosts,
 }: {
@@ -318,7 +319,6 @@ export function AgentEventLog({
   organisationId: string
   agentId: string
   workflows: AgentEventWorkflow[]
-  sessions: Array<{ sessionUid: string; workflow: { id: string; name: string } }>
   canRead: boolean
   canAllowHosts: boolean
 }) {
@@ -346,7 +346,6 @@ export function AgentEventLog({
       organisationId,
       agentId,
       workflowId: filters.workflowId || null,
-      sessionUid: filters.sessionUid || null,
       proxyDecision: filters.proxyDecision || null,
       eventType: filters.eventType || null,
       provider: filters.provider || null,
@@ -622,23 +621,6 @@ export function AgentEventLog({
               </div>
             </AgentFilterSection>
           )}
-          {sessions.length > 0 && (
-            <AgentFilterSection title="Session">
-              <AgentSelect
-                id="event-session"
-                value={filters.sessionUid}
-                onChange={(sessionUid) => setFilters((current) => ({ ...current, sessionUid }))}
-                options={[
-                  { value: '', label: 'All sessions' },
-                  ...sessions.map((session) => ({
-                    value: session.sessionUid,
-                    label: `${session.workflow.name} / ${session.sessionUid.slice(0, 12)}`,
-                  })),
-                ]}
-                size="xs"
-              />
-            </AgentFilterSection>
-          )}
           <AgentFilterSection title="Provider">
             <form onSubmit={applyProviderFilter} className="flex items-center gap-2">
               <Input
@@ -716,6 +698,7 @@ export function AgentEventLog({
                   const decision = proxyDecision(event.proxyDecision)
                   const policy = policyDecisionDetail(event)
                   const leak = describeLeakProtection(event)
+                  const repeats = agentEventRepeatsLabel(event)
                   const pageIndex = pageStarts.indexOf(key)
                   return (
                     <Fragment key={key}>
@@ -782,6 +765,7 @@ export function AgentEventLog({
                               <div className="text-2xs text-neutral-500">
                                 {event.connection?.name ||
                                   (connection ? `Target: ${connection.name}` : 'No connection')}
+                                {repeats && ` · ${repeats}`}
                               </div>
                             </>
                           )}
@@ -814,11 +798,9 @@ export function AgentEventLog({
                               {event.statusCode == null
                                 ? event.outcome || 'No status'
                                 : `HTTP ${event.statusCode}`}
-                              <div className="text-2xs">
-                                {event.latencyMs == null
-                                  ? 'Latency unknown'
-                                  : `${event.latencyMs} ms`}
-                              </div>
+                              {event.latencyMs != null && (
+                                <div className="text-2xs">{event.latencyMs} ms</div>
+                              )}
                             </>
                           )}
                         </td>

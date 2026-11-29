@@ -1,9 +1,4 @@
-query GetAgentDetail(
-  $organisationId: ID!
-  $agentId: ID!
-  $includeSessions: Boolean!
-  $includeRequests: Boolean!
-) {
+query GetAgentDetail($organisationId: ID!, $agentId: ID!, $includeRequests: Boolean!) {
   agents(organisationId: $organisationId, agentId: $agentId) {
     id
     name
@@ -85,20 +80,6 @@ query GetAgentDetail(
           }
         }
       }
-    }
-  }
-  agentSessions(organisationId: $organisationId, agentId: $agentId) @include(if: $includeSessions) {
-    id
-    sessionUid
-    expiresAt
-    revokedAt
-    harnessLabel
-    clientInfo
-    createdAt
-    lastSeenAt
-    workflow {
-      id
-      name
     }
   }
   agentRequests(organisationId: $organisationId, agentId: $agentId, status: "pending")

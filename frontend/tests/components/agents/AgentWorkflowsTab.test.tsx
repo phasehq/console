@@ -2,6 +2,7 @@ import React, { act, Suspense } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { useMutation, useQuery } from '@apollo/client'
 import AgentDetailPage from '@/app/[team]/agents/[agent]/page'
+import { GetAgentDetail } from '@/graphql/queries/agents/getAgentDetail.gql'
 import { GetAgentMemberships } from '@/graphql/queries/agents/getAgentMemberships.gql'
 
 jest.mock('@/graphql/queries/agents/getAgentDetail.gql', () => ({
@@ -16,7 +17,6 @@ jest.mock('@/graphql/queries/agents/getAgentMemberships.gql', () => ({
 jest.mock('@/graphql/mutations/agents/manageAgents.gql', () => ({
   DeleteAgentWorkflowOp: Symbol('DeleteAgentWorkflowOp'),
   RevokeAgentTokenOp: Symbol('RevokeAgentTokenOp'),
-  RevokeAgentSessionOp: Symbol('RevokeAgentSessionOp'),
   RevokeAgentWorkflowGrantOp: Symbol('RevokeAgentWorkflowGrantOp'),
   UpdateAgentOp: Symbol('UpdateAgentOp'),
 }))
@@ -154,7 +154,6 @@ const mockDetail = (
   workflows: Array<ReturnType<typeof workflow>>,
   agentRequests: Array<ReturnType<typeof pendingRequest>> = [],
   tokens: Array<Record<string, unknown>> = [],
-  agentSessions: Array<Record<string, unknown>> = [],
   status = 'ACTIVE'
 ) =>
   (useQuery as jest.Mock).mockImplementation((query, options) =>
@@ -178,7 +177,6 @@ const mockDetail = (
                 },
               ],
               agentWorkflows: workflows,
-              agentSessions,
               agentRequests,
             },
             loading: false,
@@ -497,93 +495,23 @@ describe('Agent page', () => {
     expect(revoke.parentElement!.className).toContain('group-hover:opacity-100')
   })
 
-  test('active session rows show a red Revoke on hover too', async () => {
-    mockDetail(
-      [workflow('default-workflow', 'Default', '2026-09-01T00:00:00Z', [staging])],
-      [],
-      [],
-      [
-        {
-          id: 'session-1',
-          sessionUid: 'sess_0123456789abcdef',
-          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-          revokedAt: null,
-          harnessLabel: 'Claude Code',
-          clientInfo: { name: 'phase-cli', version: '2.4.0' },
-          createdAt: '2026-09-06T00:00:00Z',
-          lastSeenAt: '2026-09-07T00:00:00Z',
-          workflow: { id: 'default-workflow', name: 'Default' },
-        },
-      ]
-    )
+  test('shows no sessions: no tab, no count in the header and nothing asked of the server', async () => {
+    mockDetail([workflow('default-workflow', 'Default', '2026-09-01T00:00:00Z', [staging])])
 
+    // A link to the tab that is gone opens the Overview.
     await render('sessions')
 
-    const row = Array.from(container.querySelectorAll('tbody tr')).find((element) =>
-      element.textContent?.includes('sess_0123456')
-    )!
-    const revoke = Array.from(row.querySelectorAll('button')).find(
-      (button) => button.textContent === 'Revoke'
-    )!
-    expect(revoke.dataset.variant).toBe('danger')
-    expect(revoke.dataset.icon).toBe('FaTimes')
-    expect(row.classList).toContain('group')
-    expect(revoke.parentElement!.className).toContain('group-hover:opacity-100')
-  })
-
-  test('session rows show the harness, the full ID, the client and the status, active first', async () => {
-    const session = (
-      id: string,
-      lastSeenAt: string,
-      state: 'active' | 'expired' | 'revoked',
-      clientInfo: unknown = { name: 'phase-cli', version: '2.4.0' }
-    ) => ({
-      id,
-      sessionUid: `${id}-0000-4000-8000-000000000000`,
-      expiresAt: new Date(Date.now() + (state === 'expired' ? -1 : 1) * 3_600_000).toISOString(),
-      revokedAt: state === 'revoked' ? '2026-09-07T00:00:00Z' : null,
-      harnessLabel: `Harness ${id}`,
-      clientInfo,
-      createdAt: '2026-09-06T00:00:00Z',
-      lastSeenAt,
-      workflow: { id: 'default-workflow', name: 'Default' },
-    })
-    mockDetail(
-      [workflow('default-workflow', 'Default', '2026-09-01T00:00:00Z', [staging])],
-      [],
-      [],
-      [
-        session('expired', '2026-09-09T00:00:00Z', 'expired'),
-        session('older', '2026-09-07T00:00:00Z', 'active', { name: 42 }),
-        session('revoked', '2026-09-08T00:00:00Z', 'revoked'),
-        session('newer', '2026-09-08T00:00:00Z', 'active'),
-      ]
-    )
-
-    await render('sessions')
-
-    const rows = Array.from(container.querySelectorAll('tbody tr'))
-    // Active first, then the most recently seen.
-    expect(rows.map((row) => row.querySelector('td')!.firstElementChild!.textContent)).toEqual([
-      'Harness newer',
-      'Harness older',
-      'Harness expired',
-      'Harness revoked',
+    expect(
+      within(container, '[role="tab"]').map((element) => element.textContent?.split(' ')[0])
+    ).toEqual(['Overview', 'Workflows', 'Logs', 'Tokens', 'Members'])
+    expect(tab('Overview').getAttribute('aria-selected')).toBe('true')
+    expect(container.textContent).not.toMatch(/session/i)
+    const detail = (useQuery as jest.Mock).mock.calls.find(([query]) => query === GetAgentDetail)!
+    expect(Object.keys(detail[1].variables).sort()).toEqual([
+      'agentId',
+      'includeRequests',
+      'organisationId',
     ])
-    const [newer, older, expired, revoked] = rows
-    const id = newer.querySelector('code')!
-    expect(id.textContent).toBe('newer-0000-4000-8000-000000000000')
-    // Plain text to select, not a button.
-    expect(id.closest('button')).toBeNull()
-    expect(newer.querySelector('[title="Copy session ID"]')).toBeNull()
-    expect(id.parentElement!.className).not.toContain('-m')
-    expect(newer.textContent).toContain('· phase-cli 2.4.0')
-    expect(newer.textContent).toContain('Activeexpires in ')
-    // Client metadata comes from the CLI, so only string fields show.
-    expect(older.textContent).not.toContain('·')
-    expect(expired.textContent).toContain('Expired')
-    expect(revoked.textContent).toContain('Revoked')
-    expect(within(expired, 'button').map((button) => button.textContent)).not.toContain('Revoke')
   })
 
   test('Workflow cards show their buttons on hover, with a red Delete and Revoke', async () => {
@@ -626,9 +554,10 @@ describe('Agent page', () => {
 
     const danger = container.querySelector<HTMLElement>('section[aria-label="Danger Zone"]')!
     expect(danger.textContent).toContain(
-      'These actions take effect immediately and may interrupt active sessions.'
+      'These actions take effect immediately and may cut off work in progress.'
     )
     expect(danger.textContent).toContain('Disable Agent')
+    expect(danger.textContent).toContain('Its tokens stop working until it is enabled again.')
     expect(danger.textContent).toContain('stub-delete-agent')
     expect(container.textContent?.match(/stub-delete-agent/g)).toHaveLength(1)
     // Only deleting is irreversible, so only its row is red; disabling is amber, in the same shape.
@@ -669,7 +598,6 @@ describe('Agent page', () => {
       [workflow('default-workflow', 'Default', '2026-09-01T00:00:00Z', [staging])],
       [],
       [],
-      [],
       'DISABLED'
     )
 
@@ -677,6 +605,7 @@ describe('Agent page', () => {
 
     const danger = container.querySelector<HTMLElement>('section[aria-label="Danger Zone"]')!
     expect(danger.textContent).toContain('Enable Agent')
+    expect(danger.textContent).toContain('Let its tokens work again.')
     const enableRow = button(danger, 'Enable').parentElement!
     expect(enableRow.className.split(' ')).toEqual(
       expect.arrayContaining(['rounded-lg', 'p-3', 'ring-1', 'ring-inset', 'ring-neutral-500/20'])

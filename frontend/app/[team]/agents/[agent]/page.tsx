@@ -33,7 +33,6 @@ import { GetAgentAssets } from '@/graphql/queries/agents/getAgentAssets.gql'
 import {
   DeleteAgentWorkflowOp,
   RevokeAgentTokenOp,
-  RevokeAgentSessionOp,
   RevokeAgentWorkflowGrantOp,
   UpdateAgentOp,
 } from '@/graphql/mutations/agents/manageAgents.gql'
@@ -93,7 +92,6 @@ import {
   AgentTime,
   agentCardSurface,
   humanizeAgentValue,
-  isActiveSession,
   agentRowActions,
 } from '@/components/agents/AgentUI'
 import { AppEnvironments, WithheldApp } from '@/components/agents/WithheldAsset'
@@ -132,25 +130,6 @@ type Workflow = {
 }
 
 type WorkflowGrant = NonNullable<Workflow['grants'][number]>
-
-type AgentSession = {
-  id: string
-  sessionUid: string
-  expiresAt: string
-  revokedAt?: string | null
-  harnessLabel: string
-  clientInfo?: unknown
-  createdAt: string
-  lastSeenAt: string
-  workflow: { id: string; name: string }
-}
-
-/** "phase-cli 2.4.0", from the client metadata the CLI sent when it opened the session. */
-const sessionClient = (clientInfo: unknown) => {
-  if (!clientInfo || typeof clientInfo !== 'object') return ''
-  const { name, version } = clientInfo as { name?: unknown; version?: unknown }
-  return [name, version].filter((part) => typeof part === 'string' && part).join(' ')
-}
 
 const WORKFLOW_STARTER_PROMPT = `Help me connect this workflow to AWS or PostgreSQL through Phase.
 Request the least-privileged credentials to add or migrate through the Phase request flow, then wait for my approval.
@@ -207,15 +186,12 @@ export default function AgentDetailPage(props: {
     canReadConnections && userHasPermission(organisationPermissions, 'AgentConnections', 'update')
   const canReadTokens =
     !!organisationPermissions && userHasPermission(organisationPermissions, 'AgentTokens', 'read')
-  const canReadSessions =
-    !!organisationPermissions && userHasPermission(organisationPermissions, 'AgentSessions', 'read')
   const canReadRequests =
     !!organisationPermissions && userHasPermission(organisationPermissions, 'AgentRequests', 'read')
   const { data, loading, error, refetch } = useQuery(GetAgentDetail, {
     variables: {
       organisationId: organisation?.id,
       agentId: params.agent,
-      includeSessions: canReadSessions,
       includeRequests: canReadRequests,
     },
     skip: !organisation?.id,
@@ -233,7 +209,6 @@ export default function AgentDetailPage(props: {
     fetchPolicy: 'cache-and-network',
   })
   const [updateAgent, { loading: updating }] = useMutation(UpdateAgentOp)
-  const [revokeSession] = useMutation(RevokeAgentSessionOp)
   const [revokeGrant] = useMutation(RevokeAgentWorkflowGrantOp)
   const [deleteWorkflow] = useMutation(DeleteAgentWorkflowOp)
   const [revokeToken] = useMutation(RevokeAgentTokenOp)
@@ -261,9 +236,6 @@ export default function AgentDetailPage(props: {
   const canDeleteWorkflow =
     !!organisationPermissions &&
     userHasPermission(organisationPermissions, 'AgentWorkflows', 'delete')
-  const canRevokeSession =
-    !!organisationPermissions &&
-    userHasPermission(organisationPermissions, 'AgentSessions', 'delete')
   const canMintToken =
     !!agent &&
     agentActive &&
@@ -274,13 +246,6 @@ export default function AgentDetailPage(props: {
     !!agent &&
     !!organisationPermissions &&
     userHasPermission(organisationPermissions, 'AgentTokens', 'delete')
-  const sessions: AgentSession[] = (data?.agentSessions || []).filter(Boolean)
-  // Active sessions first, then the most recently seen.
-  const sortedSessions = [...sessions].sort(
-    (left, right) =>
-      Number(isActiveSession(right)) - Number(isActiveSession(left)) ||
-      Date.parse(right.lastSeenAt) - Date.parse(left.lastSeenAt)
-  )
   const connections = (assetsData?.agentConnections || []).filter(Boolean)
   const hostRulesModeByService = new Map<string, string | null | undefined>(
     (assetsData?.agentServiceTemplates || [])
@@ -290,7 +255,6 @@ export default function AgentDetailPage(props: {
         service!.hostRulesMode,
       ])
   )
-  const activeSessions = sessions.filter(isActiveSession)
   const pendingRequests: MeshRequestChip[] = (data?.agentRequests || [])
     .filter(Boolean)
     .map(meshRequestChip)
@@ -330,7 +294,7 @@ export default function AgentDetailPage(props: {
   )
 
   useEffect(() => {
-    const tabIndex = ['overview', 'workflows', 'sessions', 'logs', 'tokens', 'members'].indexOf(
+    const tabIndex = ['overview', 'workflows', 'logs', 'tokens', 'members'].indexOf(
       requestedTab?.toLowerCase() || ''
     )
     if (tabIndex >= 0) setSelectedTab(tabIndex)
@@ -344,7 +308,7 @@ export default function AgentDetailPage(props: {
         refetchQueries: ['GetAgentDetail', 'GetAgents'],
         awaitRefetchQueries: true,
       })
-      toast.success(agentActive ? 'Agent disabled and active sessions revoked' : 'Agent enabled')
+      toast.success(agentActive ? 'Agent disabled' : 'Agent enabled')
     } catch (mutationError) {
       toastUnhandledError(mutationError, 'The operation failed')
     }
@@ -390,7 +354,7 @@ export default function AgentDetailPage(props: {
         <div>
           <div className="text-base font-medium">Danger Zone</div>
           <div className="text-sm text-neutral-500">
-            These actions take effect immediately and may interrupt active sessions.
+            These actions take effect immediately and may cut off work in progress.
           </div>
         </div>
         {canUpdate && (
@@ -407,8 +371,8 @@ export default function AgentDetailPage(props: {
               </div>
               <div className="text-xs text-neutral-500">
                 {agentActive
-                  ? 'End its active sessions and refuse new ones until it is enabled again.'
-                  : 'Let its tokens open sessions again.'}
+                  ? 'Its tokens stop working until it is enabled again.'
+                  : 'Let its tokens work again.'}
               </div>
             </div>
             <Button
@@ -442,7 +406,6 @@ export default function AgentDetailPage(props: {
   const tabs: Array<{ name: string; count?: number | string; pending?: number }> = [
     { name: 'Overview' },
     { name: 'Workflows', count: workflows.length, pending: pendingRequests.length },
-    { name: 'Sessions', count: canReadSessions ? sessions.length : '—' },
     // The log shows its own live state, so the tab needs no count.
     { name: 'Logs' },
     { name: 'Tokens', count: agent.tokens.length },
@@ -519,15 +482,6 @@ export default function AgentDetailPage(props: {
               </span>
             ) : (
               'Never seen'
-            )}
-            {canReadSessions && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {activeSessions.length} active{' '}
-                  {activeSessions.length === 1 ? 'session' : 'sessions'}
-                </span>
-              </>
             )}
           </span>
         </div>
@@ -658,7 +612,7 @@ export default function AgentDetailPage(props: {
                             {canDeleteWorkflow && workflows.length > 1 && (
                               <ConfirmAgentAction
                                 title="Delete Workflow"
-                                description="Its tokens, grants, config values, and active sessions will be revoked."
+                                description="Its tokens, grants, and config values will be revoked."
                                 actionLabel="Delete"
                                 triggerVariant="danger"
                                 triggerProps={{ icon: FaTrashAlt }}
@@ -862,108 +816,6 @@ export default function AgentDetailPage(props: {
           </Tab.Panel>
 
           <Tab.Panel>
-            {!canReadSessions ? (
-              <AgentAccessDenied subtitle="You do not have permission to view Agent sessions." />
-            ) : sessions.length === 0 ? (
-              <AgentEmpty
-                title="No sessions"
-                subtitle="Sessions appear after an Agent opens a Workflow through the Phase CLI."
-              />
-            ) : (
-              <div className={clsx(agentCardSurface(), 'overflow-x-auto px-4')}>
-                <table className="table-auto min-w-full divide-y divide-zinc-500/40 text-sm">
-                  <thead>
-                    <tr>
-                      <th className="py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                        Session
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                        Workflow
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                        Started
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                        Last seen
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                        Status
-                      </th>
-                      <th className="px-4 py-3">
-                        <span className="sr-only">Actions</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-500/20">
-                    {sortedSessions.map((session) => {
-                      const active = isActiveSession(session)
-                      const client = sessionClient(session.clientInfo)
-                      return (
-                        <tr key={session.id} className="group">
-                          <td className="py-1.5">
-                            <div className="font-medium leading-tight">
-                              {session.harnessLabel || 'Unlabelled harness'}
-                            </div>
-                            <div className="mt-1 flex items-center gap-1.5 text-2xs leading-4 text-neutral-500">
-                              <code className="text-2xs text-neutral-500">
-                                {session.sessionUid}
-                              </code>
-                              {client && <span>· {client}</span>}
-                            </div>
-                          </td>
-                          <td className="px-4 py-1.5">{session.workflow.name}</td>
-                          <td className="whitespace-nowrap px-4 py-1.5 text-neutral-500">
-                            <AgentTime value={session.createdAt} />
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-1.5 text-neutral-500">
-                            <AgentTime value={session.lastSeenAt} />
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-1.5">
-                            <span className="flex items-center gap-2 text-xs text-neutral-500">
-                              <AgentBadge tone={active ? 'green' : 'neutral'}>
-                                {session.revokedAt ? 'Revoked' : active ? 'Active' : 'Expired'}
-                              </AgentBadge>
-                              {active ? (
-                                <span>
-                                  expires <AgentTime value={session.expiresAt} />
-                                </span>
-                              ) : (
-                                <AgentTime value={session.revokedAt || session.expiresAt} />
-                              )}
-                            </span>
-                          </td>
-                          <td className="px-4 py-1.5 text-right">
-                            {canRevokeSession && active && (
-                              // On row hover, like the token rows below.
-                              <div className={clsx('flex justify-end', agentRowActions.row)}>
-                                <ConfirmAgentAction
-                                  title="Revoke Agent session"
-                                  description="The session key will stop working immediately."
-                                  actionLabel="Revoke"
-                                  triggerVariant="danger"
-                                  triggerProps={{ icon: FaTimes }}
-                                  onConfirm={async () => {
-                                    await revokeSession({
-                                      variables: { sessionUid: session.sessionUid },
-                                      refetchQueries: ['GetAgentDetail'],
-                                      awaitRefetchQueries: true,
-                                    })
-                                    toast.success('Session revoked')
-                                  }}
-                                />
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Tab.Panel>
-
-          <Tab.Panel>
             <AgentEventLog
               team={params.team}
               organisationId={organisation!.id}
@@ -984,7 +836,6 @@ export default function AgentDetailPage(props: {
                     hostReviewPending: hostReviewPendingIds.has(connection.id),
                   })),
               }))}
-              sessions={sessions.map(({ sessionUid, workflow }) => ({ sessionUid, workflow }))}
               canRead={canReadLogs}
               canAllowHosts={canAllowHosts}
             />
@@ -1053,7 +904,7 @@ export default function AgentDetailPage(props: {
                             <div className={clsx('flex justify-end', agentRowActions.row)}>
                               <ConfirmAgentAction
                                 title="Revoke Agent token"
-                                description="The token and every active session opened with it will stop working immediately."
+                                description="The token will stop working immediately, wherever it is in use."
                                 actionLabel="Revoke"
                                 triggerVariant="danger"
                                 triggerProps={{ icon: FaTimes }}

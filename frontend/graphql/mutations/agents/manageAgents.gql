@@ -150,16 +150,6 @@ mutation RevokeAgentWorkflowGrantOp($grantId: ID!) {
   }
 }
 
-mutation RevokeAgentSessionOp($sessionUid: String!) {
-  revokeAgentSession(sessionUid: $sessionUid) {
-    session {
-      id
-      sessionUid
-      revokedAt
-    }
-  }
-}
-
 mutation AssignAgentMemberOp($agentId: ID!, $memberId: ID!, $workflowIds: [ID!]!) {
   assignAgentMember(agentId: $agentId, memberId: $memberId, workflowIds: $workflowIds) {
     membership {

@@ -158,12 +158,6 @@ describe('AgentEventLog blocked host action', () => {
               connections,
             },
           ]}
-          sessions={[
-            {
-              sessionUid: 'session-1',
-              workflow: { id: 'workflow-1', name: 'Default' },
-            },
-          ]}
           canRead
           canAllowHosts={canAllowHosts}
         />
@@ -190,7 +184,7 @@ describe('AgentEventLog blocked host action', () => {
     await act(async () => button!.click())
     expect(allowHost).not.toHaveBeenCalled()
     expect(container.textContent).toContain(
-      'ssmmessages.eu-central-1.amazonaws.com:443 will be permanently allowed on AWS production. Every Workflow granted this Connection can reach it. Active sessions using AWS production end and must be restarted.'
+      'ssmmessages.eu-central-1.amazonaws.com:443 will be permanently allowed on AWS production. Every Workflow granted this Connection can reach it. Anything using AWS production right now must be restarted.'
     )
     act(() => confirmButton('Confirm Allow host').click())
     expect(button!.disabled).toBe(true)
@@ -401,7 +395,6 @@ describe('AgentEventLog paging', () => {
           organisationId="org-1"
           agentId="agent-1"
           workflows={[]}
-          sessions={[]}
           canRead
           canAllowHosts={false}
         />
@@ -450,7 +443,6 @@ describe('AgentEventLog paging', () => {
           organisationId="org-1"
           agentId="agent-1"
           workflows={[]}
-          sessions={[]}
           canRead
           canAllowHosts={false}
         />
@@ -468,7 +460,6 @@ describe('AgentEventLog paging', () => {
           organisationId="org-1"
           agentId="agent-1"
           workflows={[]}
-          sessions={[]}
           canRead
           canAllowHosts={false}
         />
@@ -579,6 +570,22 @@ describe('AgentEventLog paging', () => {
     expect(start).toBeLessThanOrEqual(Date.now() - 3_600_000 + 1000)
     expect(variables.end).toBeNull()
   })
+
+  test('offers no filter by session', async () => {
+    query.mockResolvedValue({
+      data: { agentEvents: { events: [row('9')], nextCursor: 'c', hasMore: false } },
+    })
+    await renderLog()
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[title="Filter Agent events"]')!.click()
+    )
+
+    expect(container.textContent).toContain('Proxy decision')
+    expect(container.textContent).not.toContain('All sessions')
+    expect(container.querySelector('#event-session')).toBeNull()
+    expect(query.mock.calls[0][0].variables).not.toHaveProperty('sessionUid')
+    expect((useQuery as jest.Mock).mock.calls.at(-1)[1].variables).not.toHaveProperty('sessionUid')
+  })
 })
 
 describe('AgentEventLog access rules', () => {
@@ -611,7 +618,6 @@ describe('AgentEventLog access rules', () => {
           organisationId="org-1"
           agentId="agent-1"
           workflows={[{ id: 'workflow-1', name: 'Default', connections: [] }]}
-          sessions={[]}
           canRead
           canAllowHosts={false}
         />
@@ -798,7 +804,6 @@ describe('AgentEventLog leak protection', () => {
           organisationId="org-1"
           agentId="agent-1"
           workflows={[{ id: 'workflow-1', name: 'Default', connections: [] }]}
-          sessions={[]}
           canRead
           canAllowHosts
         />
@@ -900,6 +905,54 @@ describe('AgentEventLog leak protection', () => {
     expect(field(panel, 'Bytes in / out')?.textContent).toBe('0 / 0')
     expect(panel.querySelector('pre')?.textContent).toBe('{"aws_sigv4_failure":"none"}')
     expect(field(panel, 'Tool')).toBeUndefined()
+  })
+
+  test('shows how long a call took only when the row has a time', async () => {
+    await renderLog([
+      { ...CENSORED, eventId: 'untimed-leak', latencyMs: null },
+      { ...REQUEST, eventId: 'untimed', latencyMs: null },
+      { ...REQUEST, eventId: 'instant', ingestSeq: '5', latencyMs: 0 },
+      { ...REQUEST, eventId: 'no-status', ingestSeq: '6', statusCode: null, latencyMs: null },
+    ])
+
+    expect(cells('untimed-leak')[5]).toBe('Censored')
+    expect(cells('untimed')[5]).toBe('HTTP 200')
+    expect(cells('instant')[5]).toBe('HTTP 2000 ms')
+    expect(cells('no-status')[5]).toBe('ok')
+    expect(container.textContent).not.toContain('Latency unknown')
+  })
+
+  test('says how many identical calls a row stands for, beside its request', async () => {
+    await renderLog([
+      { ...REQUEST, eventId: 'repeated', detail: { repeats: 3 } },
+      {
+        ...REQUEST,
+        eventId: 'repeated-on-connection',
+        ingestSeq: '5',
+        connection: { id: 'connection-1', name: 'AWS production' },
+        detail: { repeats: 1 },
+      },
+      { ...REQUEST, eventId: 'once', ingestSeq: '6', detail: { repeats: 0 } },
+      { ...REQUEST, eventId: 'odd', ingestSeq: '7', detail: { repeats: '4' } },
+      {
+        ...BYPASS,
+        eventId: 'repeated-leak',
+        detail: { mode: 'censor', harness: 'codex', window_seconds: 40, repeats: 2 },
+      },
+    ])
+
+    const request = 'GET ssmmessages.eu-central-1.amazonaws.com:443/v1/data-channel'
+    expect(cells('repeated')[3]).toBe(`${request}No connection · +3 more like this`)
+    expect(cells('repeated-on-connection')[3]).toBe(`${request}AWS production · +1 more like this`)
+    expect(cells('once')[3]).toBe(`${request}No connection`)
+    expect(cells('odd')[3]).toBe(`${request}No connection`)
+    expect(cells('repeated-leak')[3]).toBe(
+      "Not reading chatgpt.com for 40 seconds: the tool refused Phase's certificateCodex · +2 more like this"
+    )
+    // Small and plain, as the line it sits on.
+    const line = row('repeated').querySelectorAll('td')[3].lastElementChild!
+    expect(line.textContent).toBe('No connection · +3 more like this')
+    expect(line.className).toBe('text-2xs text-neutral-500')
   })
 
   test('expands to the words, with the placeholders as chips and no raw detail', async () => {
