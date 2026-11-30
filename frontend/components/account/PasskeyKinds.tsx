@@ -20,9 +20,6 @@ import {
   SiZoho,
 } from 'react-icons/si'
 
-// What a passkey is (the backend's `kind`): a passkey synced by a password
-// manager or platform keychain, a hardware security key, or a passkey bound
-// to one computer or phone.
 export type PasskeyKind = 'synced' | 'security_key' | 'device'
 
 type Icon = ComponentType<{ className?: string }>
@@ -50,11 +47,7 @@ export const PASSKEY_KINDS: Record<PasskeyKind, KindInfo> = {
 export const passkeyKindInfo = (kind: string): KindInfo =>
   PASSKEY_KINDS[kind as PasskeyKind] ?? { label: 'Passkey', icon: GoPasskeyFill }
 
-/**
- * A vendor mark from public/assets/passkeys, drawn in the text colour like
- * the Simple Icons marks (the PNG is a mask over currentColor). Taken from
- * the FIDO Metadata Service icons, for vendors Simple Icons doesn't cover.
- */
+// FIDO Metadata Service icon as a mask over currentColor, for vendors Simple Icons lacks.
 const vendorMark = (slug: string): Icon => {
   const url = `url(/assets/passkeys/${slug}.png)`
   const VendorMark = ({ className }: { className?: string }) => (
@@ -77,9 +70,7 @@ const vendorMark = (slug: string): Icon => {
   return VendorMark
 }
 
-// Brand marks for the authenticators the backend names from their AAGUID
-// (api/utils/passkey_authenticators.py), so only ever a provider we
-// recognised, never a name the client chose.
+// Keyed by names from api/utils/passkey_authenticators.py, never client input.
 const BRAND_ICONS: [RegExp, Icon][] = [
   [/^Bitwarden$/, SiBitwarden],
   [/^1Password$/, Si1Password],
@@ -102,7 +93,6 @@ const BRAND_ICONS: [RegExp, Icon][] = [
   [/^Ledger/, vendorMark('ledger')],
 ]
 
-/** The provider's mark when we know it, else the icon for the kind. */
 export const passkeyIcon = (kind: string, authenticatorName: string | null): Icon =>
   (authenticatorName && BRAND_ICONS.find(([pattern]) => pattern.test(authenticatorName))?.[1]) ||
   passkeyKindInfo(kind).icon

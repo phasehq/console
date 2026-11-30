@@ -35,8 +35,7 @@ export const FACTOR_METHODS: Record<
   },
 }
 
-/** Tabs for choosing which second factor to prove, in the app's dialog tab
- * style. The weight never changes, so switching doesn't nudge the tabs. */
+// Constant font weight, so switching doesn't nudge the tabs.
 export const FactorMethodTabs = ({
   methods,
   value,

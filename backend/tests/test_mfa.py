@@ -322,8 +322,7 @@ class MfaManagementMutationTest(unittest.TestCase):
         mock_has_mfa,
         mock_lock,
     ):
-        """Another tab re-enrolled (new seed) between the code check and the
-        activation: nothing is turned on."""
+        """A re-enrollment between code check and activation turns nothing on."""
         from graphql import GraphQLError
 
         from backend.graphene.mutations.mfa import ActivateMfaMutation
@@ -438,8 +437,7 @@ class MfaManagementMutationTest(unittest.TestCase):
             None, self._info(user=_make_user()), code="123456"
         )
         self.assertEqual(len(result.recovery_codes), 10)
-        # Under the factor lock: a last factor removed meanwhile can't be
-        # followed by fresh codes on an account without 2FA
+        # Locked, so codes can't follow a concurrent removal of the last factor
         mock_lock.assert_called_once()
 
     @patch("backend.graphene.mutations.mfa.UserRecoveryCode")
@@ -542,8 +540,7 @@ class MfaVerifyViewTest(unittest.TestCase):
     def test_invalid_code_records_failure(
         self, mock_get_user, mock_model, mock_verify, mock_record, mock_has_mfa
     ):
-        """The attempt is counted before the code is checked, so parallel
-        guesses can't get past the limit."""
+        """Counted before checking, so parallel guesses can't pass the limit."""
         user = _make_user()
         mock_get_user.return_value.objects.filter.return_value.first.return_value = user
         mock_model.objects.filter.return_value.first.return_value = MagicMock()

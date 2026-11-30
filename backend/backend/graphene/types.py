@@ -699,12 +699,10 @@ class AccountIdentitiesType(graphene.ObjectType):
 class PasskeyType(graphene.ObjectType):
     id = graphene.ID(required=True)
     name = graphene.String(required=True)
-    # base64url WebAuthn credential ID: lets the client tell the passkey
-    # provider which credentials are gone (Signal API).
+    # base64url; the client signals removed credentials to the provider.
     credential_id = graphene.String(required=True)
     created_at = graphene.DateTime()
     last_used_at = graphene.DateTime()
-    # Multi-device (synced) passkey, as opposed to a device-bound key.
     synced = graphene.Boolean(required=True)
     # synced | security_key | device
     kind = graphene.String(required=True)
@@ -715,7 +713,6 @@ class PasskeyType(graphene.ObjectType):
     prf_enabled = graphene.Boolean(required=True)
     # A uint32 on the wire: beyond GraphQL's Int.
     sign_count = graphene.Float(required=True)
-    # JWK fields of the public key (nothing secret is stored).
     public_key = graphene.JSONString()
 
     def resolve_synced(self, info):
@@ -755,14 +752,11 @@ class PasskeyCandidateType(graphene.ObjectType):
 
 
 class MfaStatusType(graphene.ObjectType):
-    # Any second factor is active.
     enabled = graphene.Boolean(required=True)
     totp_enabled = graphene.Boolean(required=True)
-    # When TOTP was activated.
     activated_at = graphene.DateTime()
     recovery_codes_remaining = graphene.Int(required=True)
     passkeys = graphene.List(graphene.NonNull(PasskeyType), required=True)
-    # The domain passkeys are bound to.
     passkey_rp_id = graphene.String(required=True)
 
 

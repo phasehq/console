@@ -8,32 +8,22 @@ import {
 } from '@simplewebauthn/browser'
 import { toast } from 'react-toastify'
 
-// Ceremony options come from the backend as JSON (GraphQL JSONString fields
-// arrive through Apollo as strings).
+// GraphQL JSONString fields arrive through Apollo as strings.
 const parseOptions = (options: unknown) =>
   typeof options === 'string' ? JSON.parse(options) : options
 
 export const passkeysSupported = () => browserSupportsWebAuthn()
 
-// Both resolve to the browser's response serialized for the backend, which
-// takes it as a JSON string.
+// The backend takes the browser's response as a JSON string.
 export const createPasskey = async (options: unknown): Promise<string> =>
   JSON.stringify(await startRegistration({ optionsJSON: parseOptions(options) }))
 
 export const getPasskeyAssertion = async (options: unknown): Promise<string> =>
   JSON.stringify(await startAuthentication({ optionsJSON: parseOptions(options) }))
 
-/** Abort the browser prompt or password-manager window in progress, if
- * any: its promise rejects with an AbortError. Some providers (Bitwarden)
- * never answer once their window is closed, so the UI must not wait on
- * them to let the user move on. */
 export const cancelPasskeyCeremony = () => WebAuthnAbortService.cancelCeremony()
 
-/**
- * Run a ceremony the UI can walk away from: resolves to null as soon as the
- * returned `cancel` is called, whether or not the provider honours the
- * abort (some never settle once their window is closed).
- */
+// Resolves to null on cancel: some providers (Bitwarden) never settle once closed.
 export const cancellable = <T>(ceremony: () => Promise<T>) => {
   let cancel = () => {}
   const result = new Promise<T | null>((resolve, reject) => {
@@ -46,13 +36,11 @@ export const cancellable = <T>(ceremony: () => Promise<T>) => {
   return { result, cancel: () => cancel() }
 }
 
-/** The RP ID a set of ceremony options is bound to. */
 export const rpIdOf = (options: unknown): string | null => {
   const parsed = parseOptions(options) as { rp?: { id?: string }; rpId?: string } | null
   return parsed?.rp?.id ?? parsed?.rpId ?? null
 }
 
-/** The credential ID in a serialized ceremony response. */
 export const credentialIdOf = (response: string): string | null => {
   try {
     return JSON.parse(response).id ?? null
@@ -61,38 +49,28 @@ export const credentialIdOf = (response: string): string | null => {
   }
 }
 
-/**
- * Best effort: tell the passkey provider (password manager, platform or
- * browser) that a credential isn't registered here, so it stops offering
- * it — after a registration that failed or was abandoned, or a removal.
- * Only for credentials the server definitely doesn't hold: the provider may
- * delete it. Never throws.
- */
+// The provider may delete the credential: only for ones the server doesn't hold.
 export const forgetPasskey = async (rpId: string | null, credentialId: string | null) => {
   if (!rpId || !credentialId) return
   try {
     await sendSignal({ signalName: 'unknownCredential', rpID: rpId, credentialID: credentialId })
   } catch {
-    // Browser or provider without the Signal API: nothing more to do.
+    // No Signal API support: nothing to do.
   }
 }
 
 export type PasskeyFailure = {
-  // The user dismissed the prompt or it timed out: not an error as such.
+  // Dismissed or timed out: not an error as such.
   cancelled: boolean
   message: string
 }
 
-// The spec's wording for a dismissed or timed-out prompt. Password-manager
-// extensions relay it across their own messaging, losing the error's name
-// (Bitwarden throws a plain Error), so match the text too.
+// Extensions (Bitwarden) relay this as a plain Error, so match the text too.
 const DISMISSED = /timed out or was not allowed/i
 
-// Browser messages carry no secrets and help with the unexpected cases.
 const withDetail = (message: string, error: Error) =>
   error.message && error.message.length < 200 ? `${message} (${error.message})` : message
 
-/** What to tell the user about a failed ceremony. */
 export const describePasskeyError = (error: unknown, fallback: string): PasskeyFailure => {
   if (!(error instanceof Error)) return { cancelled: false, message: fallback }
   const code = error instanceof WebAuthnError ? error.code : undefined
@@ -100,8 +78,7 @@ export const describePasskeyError = (error: unknown, fallback: string): PasskeyF
 
   if (!browserSupportsWebAuthn())
     return failure("This browser doesn't support passkeys. Use another method or browser.")
-  // Browsers deliberately report cancel, timeout and "no matching passkey on
-  // this device" alike; some report a dismissed prompt as an abort.
+  // Browsers report cancel, timeout and "no passkey here" alike, by design.
   if (
     error.name === 'NotAllowedError' ||
     error.name === 'AbortError' ||
@@ -147,7 +124,6 @@ export const describePasskeyError = (error: unknown, fallback: string): PasskeyF
   return failure(withDetail(fallback, error))
 }
 
-/** Toast a failed ceremony: gently when the user just dismissed the prompt. */
 export const notifyPasskeyFailure = (error: unknown, fallback: string) => {
   const failure = describePasskeyError(error, fallback)
   if (failure.cancelled) toast.info(failure.message, { autoClose: 6000 })

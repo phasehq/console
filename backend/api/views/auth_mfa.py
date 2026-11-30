@@ -1,7 +1,5 @@
-"""Second-factor login completion (TOTP, passkey or recovery code). These
-are the MFA endpoints that stay REST: they run pre-login (anonymous,
-mfa_pending_* session state) so they cannot ride the login-required GraphQL
-view. Enrollment/management live in backend/graphene/mutations/mfa.py."""
+"""Second-factor login completion. REST because it runs before login, which
+the login-required GraphQL view can't serve. Management: mutations/mfa.py."""
 
 import logging
 import time
@@ -104,8 +102,7 @@ def _locked_out_response():
 
 
 def _load_pending_user(request):
-    """The user whose sign-in awaits a second factor, as (user, None), or
-    (None, error response) when there is no live challenge."""
+    """(user, None) for a live pending sign-in, else (None, error response)."""
     session = request.session
 
     pending_user_id = session.get("mfa_pending_user_id")
@@ -141,8 +138,7 @@ def _load_pending_user(request):
 @permission_classes([AllowAny])
 @throttle_classes([MfaOptionsThrottle])
 def mfa_options(request):
-    """The second factors that can finish the pending sign-in, plus a fresh
-    passkey challenge when the user has passkeys. POST: it stores state."""
+    """Factors that can finish the pending sign-in, plus a passkey challenge."""
     if _csrf_reject_reason(request):
         return _csrf_failed_response()
 
@@ -150,17 +146,22 @@ def mfa_options(request):
     if error:
         return error
 
-    # Too many wrong codes lock codes (TOTP and recovery) only: passkeys
-    # can't be guessed, so a passkey user can still finish signing in.
+    # Lockouts apply to codes only: passkeys can't be guessed.
     codes_locked = mfa_locked_out(str(user.userId))
     passkey_options = authentication_options(user, PURPOSE_LOGIN)
     if codes_locked and not passkey_options:
         return _locked_out_response()
-    methods = (["totp"] if user_has_active_totp(user) and not codes_locked else []) + (
-        ["passkey"] if passkey_options else []
-    )
+    methods = []
+    if user_has_active_totp(user) and not codes_locked:
+        methods.append("totp")
+    if passkey_options:
+        methods.append("passkey")
     return JsonResponse(
-        {"methods": methods, "passkeyOptions": passkey_options, "codesLocked": codes_locked}
+        {
+            "methods": methods,
+            "passkeyOptions": passkey_options,
+            "codesLocked": codes_locked,
+        }
     )
 
 
@@ -190,8 +191,7 @@ def mfa_verify(request):
     verified = False
     passkey_error = None
     if code or (recovery_code and not passkey_credential):
-        # Codes spend an attempt before they're checked, so parallel
-        # guesses can't get past the limit.
+        # Counted before checking, so parallel guesses can't pass the limit.
         if mfa_locked_out(pending_user_id) or not mfa_attempt(pending_user_id):
             return _locked_out_response()
         if code:
@@ -204,9 +204,11 @@ def mfa_verify(request):
         else:
             verified = consume_recovery_code(user, recovery_code)
     elif passkey_credential:
-        # Can't be guessed: not counted, and open while codes are locked.
+        # Can't be guessed: not counted, and usable while codes are locked.
         try:
-            verified = verify_assertion(user, PURPOSE_LOGIN, passkey_credential) is not None
+            verified = (
+                verify_assertion(user, PURPOSE_LOGIN, passkey_credential) is not None
+            )
         except PasskeyError as e:
             passkey_error = e
 

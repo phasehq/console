@@ -1,6 +1,4 @@
-"""WebAuthn (passkey) second factor: ceremony options, single-use challenges
-and response verification. py_webauthn does the attestation/assertion
-cryptography; this module binds it to Phase users, config and the cache."""
+"""WebAuthn (passkey) second factor on top of py_webauthn."""
 
 import json
 import logging
@@ -52,8 +50,7 @@ MAX_CREDENTIAL_JSON_LENGTH = 64 * 1024
 # WebAuthn: credential IDs are at most 1023 bytes.
 MAX_CREDENTIAL_ID_BYTES = 1023
 
-# Challenges are namespaced by purpose, so one issued for a management proof
-# can't finish a sign-in (and adding a passkey can hold one of each).
+# Per purpose, so a management proof's challenge can't finish a sign-in.
 PURPOSE_REGISTER = "register"
 PURPOSE_MANAGE = "manage"
 PURPOSE_LOGIN = "login"
@@ -61,9 +58,6 @@ PURPOSE_LOGIN = "login"
 _KNOWN_TRANSPORTS = {t.value for t in AuthenticatorTransport}
 _SECURITY_KEY_TRANSPORTS = {"usb", "nfc", "ble", "smart-card"}
 
-# What a passkey is, for the UI: a multi-device passkey in a password
-# manager or platform keychain, a hardware security key, or a passkey bound
-# to one computer or phone (e.g. Windows Hello).
 KIND_SYNCED = "synced"
 KIND_SECURITY_KEY = "security_key"
 KIND_DEVICE = "device"
@@ -73,22 +67,9 @@ _KIND_LABELS = {
     KIND_DEVICE: "Device passkey",
 }
 
-_COSE_ALGORITHMS = {
-    -7: "ES256",
-    -35: "ES384",
-    -36: "ES512",
-    -8: "EdDSA",
-    -257: "RS256",
-    -258: "RS384",
-    -259: "RS512",
-    -37: "PS256",
-    -38: "PS384",
-    -39: "PS512",
-    -48: "ML-DSA-44",
-    -49: "ML-DSA-65",
-    -50: "ML-DSA-87",
-}
-_COSE_CURVES = {1: "P-256", 2: "P-384", 3: "P-521", 6: "Ed25519"}
+# The algorithms py_webauthn offers and accepts by default.
+_COSE_ALGORITHMS = {-8: "EdDSA", -7: "ES256", -257: "RS256"}
+_COSE_CURVES = {1: "P-256", 6: "Ed25519"}
 
 
 def passkey_kind(backup_eligible, transports):
@@ -103,14 +84,12 @@ def passkey_kind(backup_eligible, transports):
 
 
 def authenticator_name(aaguid):
-    """The provider or key model, when its AAGUID is known (browsers and
-    providers may send zeros)."""
+    """Provider or key model for a known AAGUID (browsers may send zeros)."""
     return AUTHENTICATOR_NAMES.get((aaguid or "").lower())
 
 
 def suggested_name(user, aaguid, kind):
-    """A default name for a new passkey: the provider or key model, else
-    what it is, numbered when the user already has one by that name."""
+    """Provider or key model, else the kind; numbered when already taken."""
     base = (authenticator_name(aaguid) or _KIND_LABELS[kind])[
         : PASSKEY_NAME_MAX_LENGTH - 4
     ]
@@ -147,15 +126,14 @@ def public_key_jwk(public_key):
 
 
 class PasskeyError(Exception):
-    """A ceremony failed. The message is safe to show; `code` says why, for
-    clients and logs."""
+    """A failed ceremony; `code` keys its user-facing message in _MESSAGES."""
 
     def __init__(self, message, code):
         super().__init__(message)
         self.code = code
 
 
-# Shown to the user, so: what happened and what to do, nothing internal.
+# User-facing: what happened and what to do, nothing internal.
 _MESSAGES = {
     "invalid_response": "The browser sent an invalid passkey response. Please try again.",
     "wrong_origin": "Passkeys aren't set up for this address. Open Phase Console at "
@@ -176,8 +154,7 @@ _MESSAGES = {
 
 
 def passkey_error_details(error):
-    """(code, message) for a PasskeyError, taken from the fixed table, so a
-    response never carries the exception's own text."""
+    """(code, message) from the fixed table, never the exception's text."""
     for code, message in _MESSAGES.items():
         if error.code == code:
             return code, message
@@ -209,9 +186,7 @@ def _verification_failure(user, ceremony, exc, code):
 
 
 def _parse_origin(value):
-    """An ALLOWED_ORIGINS entry as (origin, host) the way a browser writes an
-    origin: lowercase, no path or trailing dot, no default port, https when
-    the scheme is missing. None when it has no usable host."""
+    """(origin, host) as a browser writes it, or None without a usable host."""
     value = value.strip().rstrip("/")
     if "://" not in value:
         value = f"https://{value}"
@@ -235,17 +210,13 @@ def _allowed_origins():
 
 
 def get_rp_id():
-    """The domain passkeys are bound to: the Console's own host, from the
-    first ALLOWED_ORIGINS entry (the canonical Console URL, as for email
-    links). One domain on purpose; passkeys stop working if the Console
-    moves to another one, so there's no separate setting to drift."""
+    """First ALLOWED_ORIGINS host. Changing it invalidates every passkey."""
     origins = _allowed_origins()
     return origins[0][1] if origins else "localhost"
 
 
 def get_expected_origins():
-    """The allowed origins passkey responses may come from: those on the
-    RP ID's host (or below it)."""
+    """Allowed origins on the RP ID's host or its subdomains."""
     rp_id = get_rp_id()
     return list(
         dict.fromkeys(
@@ -257,8 +228,7 @@ def get_expected_origins():
 
 
 def user_handle(user):
-    """The WebAuthn user.id: stable per user (platform authenticators key
-    passkeys by RP + user.id) and free of PII."""
+    """Stable and PII-free: platforms key passkeys by RP ID + user.id."""
     return str(user.userId).encode()
 
 
@@ -269,9 +239,7 @@ def _challenge_key(purpose, user, challenge):
 
 
 def _store_challenge(purpose, user, challenge):
-    # Server-side (the signed-cookie session is replayable), and one key per
-    # challenge: several can be outstanding at once (two tabs, a form that
-    # re-rendered), each used at most once.
+    # One key per challenge: several can be outstanding (two tabs, re-renders).
     cache.set(_challenge_key(purpose, user, challenge), 1, timeout=CHALLENGE_TTL)
 
 
@@ -280,21 +248,17 @@ def _challenge_outstanding(purpose, user, challenge):
 
 
 def _claim_challenge(purpose, user, challenge):
-    """Use a challenge up. Single use: of two concurrent requests for one
-    challenge, only the one whose delete succeeds gets it."""
+    """Single use: of two concurrent claims, only the successful delete wins."""
     return bool(cache.delete(_challenge_key(purpose, user, challenge)))
 
 
 def claim_registration_challenge(user, challenge):
-    """Use up the challenge a registration was verified against. False when
-    it's gone: expired, or claimed by a concurrent request."""
+    """False when the challenge expired or a concurrent request claimed it."""
     return _claim_challenge(PURPOSE_REGISTER, user, challenge)
 
 
 def _signed_challenge(credential):
-    """The challenge the browser signed, read from clientDataJSON. Only a
-    lookup key: it must still match one we issued to this user, for this
-    purpose, and verification checks the signature over it."""
+    """The challenge in clientDataJSON: a lookup key, checked by verification."""
     response = credential.get("response")
     client_data = response.get("clientDataJSON") if isinstance(response, dict) else None
     if not isinstance(client_data, str):
@@ -302,14 +266,12 @@ def _signed_challenge(credential):
     try:
         return parse_client_data_json(base64url_to_bytes(client_data)).challenge
     except Exception:
-        # Malformed in any way (including JSON deep enough to recurse out).
+        # Any malformed input, including JSON nested past the recursion limit.
         return None
 
 
 def _load_credential(credential_json):
-    """The response as a dict, or None. Only a JSON string within the size
-    cap: an object (from a REST body) would skip the cap, and malformed or
-    deeply nested JSON must read as unparseable, never raise."""
+    """The response as a dict, or None. Strings only, so the size cap applies."""
     if (
         not isinstance(credential_json, str)
         or len(credential_json) > MAX_CREDENTIAL_JSON_LENGTH
@@ -335,8 +297,7 @@ def _descriptor(passkey):
 
 
 def registration_options(user):
-    """Creation options for a new passkey (JSON-ready dict). Stores the
-    challenge for verify_registration."""
+    """Creation options (JSON-ready). Stores the challenge."""
     existing = UserPasskey.objects.filter(user=user)
     options = generate_registration_options(
         rp_id=get_rp_id(),
@@ -345,13 +306,9 @@ def registration_options(user):
         user_name=user.email,
         user_display_name=getattr(user, "full_name", "") or user.email,
         timeout=CEREMONY_TIMEOUT_MS,
-        # Only so browsers pass the authenticator model (AAGUID) through for
-        # labels and icons: with "none", Chrome blanks a security key's. The
-        # statement itself is never relied on (see _as_none_attestation).
+        # Only so browsers pass the AAGUID through for labels; never verified.
         attestation=AttestationConveyancePreference.DIRECT,
-        # A second factor: primary sign-in already identified the user, so
-        # neither a discoverable credential nor user verification is needed
-        # and a security key is a single tap.
+        # A second factor: no discoverable credential or UV, so a key is one tap.
         authenticator_selection=AuthenticatorSelectionCriteria(
             resident_key=ResidentKeyRequirement.DISCOURAGED,
             user_verification=UserVerificationRequirement.DISCOURAGED,
@@ -360,19 +317,13 @@ def registration_options(user):
     )
     _store_challenge(PURPOSE_REGISTER, user, options.challenge)
     data = options_to_json_dict(options)
-    # Request PRF at creation: security keys only support it (hmac-secret)
-    # on credentials created with it, and it is what wrapping keys with a
-    # passkey needs later. credProps reports whether it is discoverable.
+    # Security keys only support PRF on credentials created with it.
     data["extensions"] = {"credProps": True, "prf": {}}
     return data
 
 
 def _as_none_attestation(credential):
-    """The registration response with its attestation statement swapped for
-    "none", so it verifies exactly as when no attestation was requested. The
-    statement isn't checked against vendor roots, so verifying it would only
-    add ways for a valid key to be refused; the authenticator data (AAGUID,
-    flags, public key) is kept as is."""
+    """Attestation reduced to "none": never trusted, so it can't refuse a key."""
     response = credential.get("response")
     if not isinstance(response, dict) or not isinstance(
         response.get("attestationObject"), str
@@ -389,7 +340,7 @@ def _as_none_attestation(credential):
     try:
         encoded = encode_cbor(stripped)
     except Exception:
-        # Malformed authenticator data: verification reports it.
+        # Malformed: verification reports it.
         return credential
     return {
         **credential,
@@ -398,12 +349,7 @@ def _as_none_attestation(credential):
 
 
 def verify_registration(user, credential_json):
-    """Verify a registration response against the user's outstanding
-    challenge, without using the challenge up. Returns (fields for a new
-    UserPasskey, the challenge); pass the challenge to
-    claim_registration_challenge before storing, so a check in between (a
-    rejected proof of another factor) leaves it for a retry. Raises
-    PasskeyError."""
+    """(UserPasskey fields, challenge). Claim the challenge before storing."""
     credential = _load_credential(credential_json)
     challenge = _signed_challenge(credential) if credential else None
     if challenge is None:
@@ -423,9 +369,11 @@ def verify_registration(user, credential_json):
     except Exception as e:
         # Fail closed on anything malformed, not only py_webauthn's errors.
         raise _verification_failure(user, "registration", e, "registration_failed")
-    # The spec's maximum; longer IDs would also overflow the unique index.
+    # The spec's maximum; longer IDs could also overflow the unique index.
     if len(verified.credential_id) > MAX_CREDENTIAL_ID_BYTES:
-        raise _failure(user, "registration", "registration_failed", "credential ID too long")
+        raise _failure(
+            user, "registration", "registration_failed", "credential ID too long"
+        )
 
     response = credential.get("response")
     transports = response.get("transports") if isinstance(response, dict) else None
@@ -438,7 +386,6 @@ def verify_registration(user, credential_json):
         "public_key": verified.credential_public_key,
         "sign_count": verified.sign_count,
         "aaguid": verified.aaguid,
-        # Known values only, once each, in the client's order.
         "transports": list(
             dict.fromkeys(
                 t for t in transports if isinstance(t, str) and t in _KNOWN_TRANSPORTS
@@ -453,8 +400,7 @@ def verify_registration(user, credential_json):
 
 
 def authentication_options(user, purpose):
-    """Request options over the user's passkeys (JSON-ready dict), or None
-    when they have none. Stores the challenge for verify_assertion."""
+    """Request options (JSON-ready), or None without passkeys. Stores the challenge."""
     passkeys = list(UserPasskey.objects.filter(user=user))
     if not passkeys:
         return None
@@ -469,9 +415,7 @@ def authentication_options(user, purpose):
 
 
 def verify_assertion(user, purpose, credential_json):
-    """Return the user's UserPasskey that signed the outstanding challenge;
-    raises PasskeyError otherwise. The challenge is consumed either way:
-    one attempt each."""
+    """The user's passkey that signed the challenge. One attempt per challenge."""
     credential = _load_credential(credential_json)
     challenge = _signed_challenge(credential) if credential else None
     if challenge is None:
@@ -492,10 +436,7 @@ def verify_assertion(user, purpose, credential_json):
             user, "assertion", "unknown_credential", "not registered to the user"
         )
 
-    # Counters only mean something for device-bound keys: synced passkeys
-    # report 0, or per-device values that can go backwards. Enforcing them
-    # there would lock people out; the single-use challenge still stops
-    # replays.
+    # Synced passkeys report 0 or per-device counters; challenges stop replays.
     enforce_counter = not passkey.backup_eligible
     try:
         verified = verify_authentication_response(
@@ -515,8 +456,7 @@ def verify_assertion(user, purpose, credential_json):
         # Fail closed on anything malformed, not only py_webauthn's errors.
         raise _verification_failure(user, "assertion", e, "verification_failed")
 
-    # A conditional update, so two assertions that both passed the counter
-    # check against the same stored value can't both succeed.
+    # Conditional, so two assertions checked against one count can't both pass.
     rows = UserPasskey.objects.filter(pk=passkey.pk)
     if enforce_counter and verified.new_sign_count > 0:
         rows = rows.filter(sign_count__lt=verified.new_sign_count)

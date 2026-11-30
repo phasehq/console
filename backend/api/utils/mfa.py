@@ -42,15 +42,12 @@ def user_has_passkeys(user):
 
 
 def user_has_mfa(user):
-    """Any active second factor. Recovery codes are shared by all factors:
-    issued with the first, deleted with the last."""
+    """Any active factor. Recovery codes come with the first, go with the last."""
     return user_has_active_totp(user) or user_has_passkeys(user)
 
 
 def lock_mfa_factors(user):
-    """Serialize one user's factor changes (call inside transaction.atomic)
-    so the first-factor check that issues recovery codes and the
-    last-factor check that deletes them can't race."""
+    """Serialize a user's factor changes. Call inside transaction.atomic."""
     list(
         CustomUser.objects.select_for_update()
         .filter(pk=user.pk)
@@ -171,8 +168,7 @@ class FailureCounter:
             cache.add(key, 1, timeout=self.ttl)
             return 1
         if count == 1:
-            # Expired between incr()'s existence check and the INCR, which
-            # recreated it without a TTL: a permanent lockout otherwise.
+            # INCR recreated an expired key without a TTL: a permanent lockout.
             cache.touch(key, self.ttl)
         return count
 
@@ -183,8 +179,7 @@ class FailureCounter:
             pass
 
     def attempt(self, ident):
-        """Count an attempt BEFORE checking it, so parallel requests can't
-        get past the limit; False once it's used up. Clear on success."""
+        """Count before checking, so parallel requests can't pass the limit."""
         return self._increment(self._key(ident)) <= self.limit
 
     def clear(self, ident):
@@ -210,7 +205,5 @@ def mfa_locked_out(user_id):
 
 
 def mfa_attempt(user_id):
-    """Spend one of the user's code attempts (TOTP or recovery code) before
-    checking it; False when none are left. Passkeys can't be guessed and
-    don't spend attempts."""
+    """Spend a code attempt before checking it; False when none are left."""
     return _mfa_counter.attempt(str(user_id))

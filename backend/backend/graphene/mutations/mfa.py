@@ -1,6 +1,6 @@
 import json
-import unicodedata
 import logging
+import unicodedata
 
 import graphene
 from django.db import IntegrityError, transaction
@@ -44,15 +44,11 @@ from backend.graphene.types import PasskeyCandidateType, PasskeyType
 
 logger = logging.getLogger(__name__)
 
-# 2FA management for the authenticated session. Login completion
-# (/auth/mfa/options/ and /auth/mfa/verify/) stays REST — it runs pre-login
-# with no authenticated session, which the private GraphQL view cannot serve.
+# Login completion stays REST (auth_mfa.py): it runs before there is a session.
 
-# The new credential itself was rejected, so the client must start the
-# ceremony over (a rejected proof can be retried with the same credential).
+# The new credential was rejected: the client must start the ceremony over.
 PASSKEY_REGISTRATION_FAILED = "PASSKEY_REGISTRATION_FAILED"
-# The credential is already a registered passkey: the client must not ask
-# the password manager to forget it.
+# A live passkey: the client must not ask the password manager to forget it.
 PASSKEY_ALREADY_REGISTERED = "PASSKEY_ALREADY_REGISTERED"
 
 # Control, format (bidi overrides, zero-width) and surrogate characters.
@@ -67,9 +63,7 @@ def _already_registered_error():
 
 
 def _already_registered(user, credential_json):
-    """Whether the response's credential is already one of the user's
-    passkeys, checked under the factor lock so a twin request that is
-    storing it has committed first."""
+    """Under the factor lock, so a twin request storing it has committed."""
     try:
         credential_id = json.loads(credential_json).get("id")
     except (TypeError, ValueError, AttributeError):
@@ -83,13 +77,11 @@ def _already_registered(user, credential_json):
         ).exists()
 
 
-def _verify_second_factor(user, code=None, recovery_code=None, passkey_credential=None):
-    """Changing 2FA requires proof of a CURRENT factor IN ADDITION to the
-    fresh session (session-theft hardening). One proof per request: a
-    passkey, else a TOTP code, else a recovery code (so a passkey or a code
-    never burns a recovery code). Codes spend an attempt before they're
-    checked, so parallel guesses can't get past the limit; passkeys can't be
-    guessed, so they spend none and work while codes are locked."""
+def _verify_second_factor(
+    user, code=None, recovery_code=None, passkey_credential=None
+):
+    """Proof of a current factor on top of the fresh session. Passkeys can't
+    be guessed, so only codes spend attempts (before they're checked)."""
     user_id = str(user.userId)
     if not user_has_mfa(user):
         raise GraphQLError("Two-factor authentication is not enabled.")
@@ -107,7 +99,9 @@ def _verify_second_factor(user, code=None, recovery_code=None, passkey_credentia
         user_totp = UserTOTP.objects.filter(
             user=user, activated_at__isnull=False
         ).first()
-        verified = user_totp is not None and verify_totp_code(user_totp, code) is not None
+        verified = (
+            user_totp is not None and verify_totp_code(user_totp, code) is not None
+        )
     else:
         verified = consume_recovery_code(user, recovery_code)
     if not verified:
@@ -171,7 +165,7 @@ class EnrollMfaMutation(graphene.Mutation):
         require_fresh_session_graphql(request)
 
         secret = generate_totp_secret()
-        # Under the factor lock, so it can't reset an activation in flight.
+        # Locked, so it can't reset an activation in flight.
         with transaction.atomic():
             lock_mfa_factors(user)
             if user_has_active_totp(user):
@@ -193,11 +187,11 @@ class EnrollMfaMutation(graphene.Mutation):
 class ActivateMfaMutation(graphene.Mutation):
     class Arguments:
         code = graphene.String(required=True)
-        # Proof of an existing factor, required when passkeys are registered.
+        # Proof of an existing factor, when passkeys are registered.
         recovery_code = graphene.String(required=False)
         passkey_credential = graphene.String(required=False)
 
-    # Only when TOTP is the first factor; otherwise the existing codes stay.
+    # Only when TOTP is the first factor.
     recovery_codes = graphene.List(graphene.String)
 
     @classmethod
@@ -215,16 +209,14 @@ class ActivateMfaMutation(graphene.Mutation):
         ).first()
         if user_totp is None:
             raise GraphQLError("No pending enrollment.")
-        # The seed the code is checked against: activation applies to it only.
         enrolled_seed = user_totp.encrypted_seed
 
-        # The new code first: a typo must not cost the proof (which may be a
-        # single-use recovery code).
+        # The new code first: a typo must not spend a single-use recovery code.
         if verify_totp_code(user_totp, code) is None:
             record_mfa_failure(str(user.userId))
-            # Coded apart from a rejected proof: the client sends the user
-            # back to the code step.
-            raise GraphQLError("Invalid code.", extensions={"code": "TOTP_CODE_INVALID"})
+            raise GraphQLError(
+                "Invalid code.", extensions={"code": "TOTP_CODE_INVALID"}
+            )
 
         if user_has_passkeys(user):
             _verify_second_factor(
@@ -235,8 +227,7 @@ class ActivateMfaMutation(graphene.Mutation):
         with transaction.atomic():
             lock_mfa_factors(user)
             is_first_factor = not user_has_mfa(user)
-            # A setup restarted meanwhile (another tab) has a new seed: don't
-            # turn on one this code was never checked against.
+            # Setup restarted elsewhere: this code was checked against an old seed.
             activated = UserTOTP.objects.filter(
                 pk=user_totp.pk, activated_at__isnull=True, encrypted_seed=enrolled_seed
             ).update(activated_at=timezone.now())
@@ -309,7 +300,7 @@ class RegenerateRecoveryCodesMutation(graphene.Mutation):
 
         with transaction.atomic():
             lock_mfa_factors(user)
-            # The last factor may have gone meanwhile: no codes without 2FA.
+            # The last factor may have been removed meanwhile.
             if not user_has_mfa(user):
                 raise GraphQLError("Two-factor authentication is not enabled.")
             recovery_codes = generate_recovery_codes(user)
@@ -318,8 +309,7 @@ class RegenerateRecoveryCodesMutation(graphene.Mutation):
 
 
 class BeginPasskeyRegistrationMutation(graphene.Mutation):
-    """Creation options for navigator.credentials.create(). Nothing is stored
-    until finishPasskeyRegistration verifies the browser's response."""
+    """Creation options for navigator.credentials.create()."""
 
     options = graphene.JSONString()
 
@@ -338,8 +328,7 @@ class BeginPasskeyRegistrationMutation(graphene.Mutation):
 
 
 class InspectPasskeyRegistrationMutation(graphene.Mutation):
-    """Verify a new passkey and describe it, without storing it or using its
-    challenge up, so the user can review it (and name it) before adding."""
+    """Verify and describe a new passkey for review; stores nothing."""
 
     class Arguments:
         credential = graphene.String(required=True)
@@ -359,7 +348,6 @@ class InspectPasskeyRegistrationMutation(graphene.Mutation):
             raise GraphQLError(
                 str(e), extensions={"code": PASSKEY_REGISTRATION_FAILED}
             )
-        # Refused at finish anyway: say so before the user names and proves it.
         if UserPasskey.objects.filter(credential_id=fields["credential_id"]).exists():
             raise _already_registered_error()
         kind = passkey_kind(fields["backup_eligible"], fields["transports"])
@@ -382,14 +370,13 @@ class FinishPasskeyRegistrationMutation(graphene.Mutation):
     class Arguments:
         name = graphene.String(required=True)
         credential = graphene.String(required=True)
-        # Proof of an existing factor, required once any factor is active.
+        # Proof of an existing factor, once any factor is active.
         code = graphene.String(required=False)
         recovery_code = graphene.String(required=False)
         passkey_credential = graphene.String(required=False)
 
     passkey = graphene.Field(PasskeyType)
-    # Only when the passkey is the first factor; otherwise the existing
-    # codes stay.
+    # Only when the passkey is the first factor.
     recovery_codes = graphene.List(graphene.String)
 
     @classmethod
@@ -415,24 +402,18 @@ class FinishPasskeyRegistrationMutation(graphene.Mutation):
             raise GraphQLError(
                 f"Passkey names can be at most {PASSKEY_NAME_MAX_LENGTH} characters."
             )
-        # Shown in the account page and security emails: no control or
-        # invisible formatting characters (a NUL would also fail the insert
-        # after the proof was spent), and no copy of another passkey's name.
+        # Shown in security emails; a NUL would also fail the insert after the proof.
         if any(unicodedata.category(c) in _HIDDEN_CATEGORIES for c in name):
             raise GraphQLError("Passkey names can't contain control characters.")
         taken = UserPasskey.objects.filter(user=user).values_list("name", flat=True)
         if name.casefold() in {n.casefold() for n in taken}:
             raise GraphQLError("You already have a passkey with this name.")
 
-        # The new credential first, without using its challenge up: a bad
-        # credential must not cost the proof (a recovery code is single-use),
-        # and a rejected proof leaves the credential good for a retry.
+        # Credential first, unclaimed: a bad one must not spend the proof.
         try:
             fields, challenge = verify_registration(user, credential)
         except PasskeyError as e:
-            # Its challenge is gone when a twin request (a double submit)
-            # stored it: report that, so the client never tells the password
-            # manager to forget a live passkey.
+            # A double submit's twin stored it: don't report it as failed.
             if e.code == "registration_expired" and _already_registered(
                 user, credential
             ):
@@ -447,8 +428,7 @@ class FinishPasskeyRegistrationMutation(graphene.Mutation):
         try:
             with transaction.atomic():
                 lock_mfa_factors(user)
-                # Claimed under the lock: a twin request waits here, then
-                # sees the passkey this one stored.
+                # Under the lock: a twin request then sees the stored passkey.
                 if not claim_registration_challenge(user, challenge):
                     if UserPasskey.objects.filter(
                         user=user, credential_id=fields["credential_id"]
@@ -491,8 +471,7 @@ class FinishPasskeyRegistrationMutation(graphene.Mutation):
 
 
 class BeginPasskeyVerificationMutation(graphene.Mutation):
-    """Request options for proving an existing passkey ahead of a 2FA change
-    (passed back as `passkeyCredential`)."""
+    """Request options for a passkey proof (sent back as passkeyCredential)."""
 
     options = graphene.JSONString()
 
@@ -510,8 +489,7 @@ class BeginPasskeyVerificationMutation(graphene.Mutation):
 
 
 class DeletePasskeyMutation(graphene.Mutation):
-    """Remove a passkey. Removing the last factor turns 2FA off and deletes
-    the recovery codes."""
+    """Removing the last factor turns 2FA off and deletes recovery codes."""
 
     class Arguments:
         passkey_id = graphene.ID(required=True)

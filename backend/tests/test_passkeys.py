@@ -1,12 +1,5 @@
-"""Tests for passkeys (WebAuthn) as a second factor: RP config, the
-registration/assertion ceremonies, the recovery codes passkeys share with
-TOTP, the GraphQL management mutations, and the pre-login options/verify
-endpoints.
-
-DB-free like test_mfa.py: an in-memory stand-in replaces the three MFA
-models, and a software authenticator produces real WebAuthn responses, so
-py_webauthn's verification runs for real.
-"""
+"""Passkeys as a second factor. DB-free like test_mfa.py: fake models, and a
+software authenticator whose responses py_webauthn verifies for real."""
 
 import hashlib
 import json
@@ -50,8 +43,7 @@ def _with_att_stmt(credential_json):
 
 
 def _with_unverifiable_statement(credential_json):
-    """A "packed" attestation whose statement can't verify (forged signature,
-    no certificate), as a quirky or unknown authenticator might send."""
+    """A "packed" attestation whose statement can't verify."""
     credential = json.loads(credential_json)
     response = credential["response"]
     attestation = parse_cbor(base64url_to_bytes(response["attestationObject"]))
@@ -211,9 +203,7 @@ def _new_models():
 
 
 class SoftAuthenticator:
-    """A FIDO2 authenticator in software: ES256 key, "none" attestation.
-    Device-bound keys count signatures; synced passkeys report 0 and set
-    the backup flags."""
+    """ES256, "none" attestation. Synced passkeys report counter 0 and set BE/BS."""
 
     def __init__(self, synced=False, aaguid=bytes(16)):
         self.key = ec.generate_private_key(ec.SECP256R1())
@@ -435,8 +425,7 @@ class RelyingPartyConfigTest(unittest.TestCase):
             self.assertEqual(get_expected_origins(), ["https://console.example.com"])
 
     def test_origins_are_read_the_way_browsers_send_them(self):
-        """Case, default ports, trailing slashes and dots, and a missing
-        scheme must not break passkeys; other hosts never count."""
+        """Case, default ports, trailing slashes/dots and missing schemes."""
         from api.utils.passkeys import get_expected_origins, get_rp_id
 
         origins = ",".join(
@@ -502,9 +491,7 @@ class RegistrationCeremonyTest(PasskeyTestCase):
         self.assertEqual(options["extensions"], {"credProps": True, "prf": {}})
 
     def test_attestation_statement_is_never_a_reason_to_refuse(self):
-        """Attestation is requested only to learn the model: a statement that
-        doesn't verify registers exactly as with no attestation, and the
-        authenticator's AAGUID is kept for its label."""
+        """A statement that doesn't verify still registers, keeping the AAGUID."""
         from api.utils.passkeys import registration_options, verify_registration
 
         yubikey = uuid.UUID("cb69481e-8ff7-4039-93ec-0a2729a154a8")
@@ -541,8 +528,7 @@ class RegistrationCeremonyTest(PasskeyTestCase):
         self.assertFalse(fields["prf_enabled"])
 
     def test_challenge_is_claimed_once(self):
-        """Verifying doesn't use the challenge up (a proof check may sit in
-        between); claiming does, exactly once."""
+        """Verifying leaves the challenge; claiming uses it up, once."""
         from api.utils.passkeys import (
             PasskeyError,
             claim_registration_challenge,
@@ -564,8 +550,7 @@ class RegistrationCeremonyTest(PasskeyTestCase):
         self.assertIn("expired", str(ctx.exception))
 
     def test_outstanding_challenges_each_work_once(self):
-        """Two tabs (or a re-rendered form) each get their own challenge;
-        a newer one doesn't invalidate the older."""
+        """A newer challenge (another tab) doesn't invalidate the older."""
         from api.utils.passkeys import (
             claim_registration_challenge,
             registration_options,
@@ -685,8 +670,7 @@ class AssertionCeremonyTest(PasskeyTestCase):
         self.assertRejected(assertion, "expired")
 
     def test_concurrent_challenges_both_verify(self):
-        """The race two tabs (or a double-mounted form) create: the browser
-        signs the older of two outstanding challenges."""
+        """The browser signs the older of two outstanding challenges."""
         authenticator = SoftAuthenticator()
         stored = self._stored(authenticator)
         older = self._challenge(authenticator)
@@ -695,8 +679,7 @@ class AssertionCeremonyTest(PasskeyTestCase):
         self.assertIs(self._verify(newer), stored)
 
     def test_replayed_synced_assertion_rejected(self):
-        """Synced passkeys report no counter, so only the single-use
-        challenge stops a replay."""
+        """Without counters, the single-use challenge stops a replay."""
         authenticator = SoftAuthenticator(synced=True)
         self._stored(authenticator)
         assertion = self._challenge(authenticator)
@@ -752,8 +735,7 @@ class AssertionCeremonyTest(PasskeyTestCase):
         self.assertIn("remove and re-add", str(error))
 
     def test_synced_passkey_counters_are_not_enforced(self):
-        """Per-device counters on a synced passkey (e.g. a shared password
-        manager vault) can go backwards; that must not lock anyone out."""
+        """Per-device counters on a synced passkey can go backwards."""
         authenticator = SoftAuthenticator(synced=True)
         stored = self._stored(authenticator)
         for counter in (7, 3):
@@ -761,8 +743,7 @@ class AssertionCeremonyTest(PasskeyTestCase):
             self.assertIs(self._verify(self._challenge(authenticator)), stored)
 
     def test_concurrent_counter_update_loses(self):
-        """Two assertions that both passed the counter check: only the first
-        conditional update wins."""
+        """Of two assertions that passed the counter check, only one wins."""
         authenticator = SoftAuthenticator()
         stored = self._stored(authenticator)
         assertion = self._challenge(authenticator)
@@ -945,8 +926,7 @@ class PasskeyRegistrationMutationTest(PasskeyTestCase):
             )
         self.assertEqual(self.models.passkey.count(), 1)
 
-        # The failed proof left the registration challenge in place: retry
-        # with a proof from the first passkey.
+        # The failed proof left the registration challenge for a retry.
         proof = self.manage_proof(first)
         result = FinishPasskeyRegistrationMutation.mutate(
             None, info, name="Phone", credential=credential, passkey_credential=proof
@@ -1194,8 +1174,7 @@ class TotpAlongsidePasskeysTest(PasskeyTestCase):
         self.assertNotEqual(set(result.recovery_codes), set(old_codes))
 
     def test_failed_passkey_proof_is_reported_but_not_counted(self):
-        """Passkeys can't be guessed: a failed one shows its own reason and
-        spends no code attempts (so it can't lock the user out)."""
+        """A failed passkey shows its own reason and spends no code attempts."""
         from api.utils.mfa import mfa_locked_out, MFA_FAIL_LIMIT
         from backend.graphene.mutations.mfa import RegenerateRecoveryCodesMutation
 
@@ -1210,8 +1189,7 @@ class TotpAlongsidePasskeysTest(PasskeyTestCase):
                     None, self.info(), passkey_credential=proof
                 )
             messages.append(str(ctx.exception))
-        # The passkey's own reason (a replay finds its challenge used up),
-        # not a generic "Invalid code."
+        # The passkey's own reason, not a generic "Invalid code."
         self.assertIn("request has expired", messages[0])
         self.assertFalse(mfa_locked_out(self.user.userId))
 
@@ -1259,7 +1237,7 @@ class PasskeyLoginTest(PasskeyTestCase):
         lookup = self.get_user_model.return_value.objects.filter.return_value
         lookup.first.return_value = self.user
 
-        # One session across requests, as the signed cookie would carry it.
+        # One session across requests, as the session cookie would carry it.
         request = RequestFactory().get("/")
         _add_session_to_request(request)
         self.session = request.session
@@ -1310,8 +1288,7 @@ class PasskeyLoginTest(PasskeyTestCase):
             record_mfa_failure(self.user.userId)
 
     def test_locked_codes_leave_the_passkey_open(self):
-        """Ten wrong codes (say, from someone with the password) lock codes
-        only: passkeys can't be guessed, so the owner still gets in."""
+        """Ten wrong codes lock codes only; the passkey still signs in."""
         self.enable_totp()
         authenticator = SoftAuthenticator()
         self.register(authenticator, code=self.totp_code())
@@ -1351,13 +1328,11 @@ class PasskeyLoginTest(PasskeyTestCase):
         self.assertFalse(mfa_locked_out(self.user.userId))
 
     def test_codes_are_counted_before_they_are_checked(self):
-        """Each code spends an attempt first, so requests racing past the
-        lockout check still can't exceed the limit."""
+        """Requests racing past the lockout check still can't exceed the limit."""
         from api.utils.mfa import MFA_FAIL_LIMIT
 
         self.enable_totp()
-        # As if every request raced past the lockout check (and the per-IP
-        # rate limit, which is separate)
+        # As if every request raced past the lockout check
         with patch("api.views.auth_mfa.mfa_locked_out", return_value=False), patch(
             "api.views.auth_mfa.MfaVerifyThrottle.allow_request", return_value=True
         ):
@@ -1460,7 +1435,7 @@ if __name__ == "__main__":
 
 
 # ---------------------------------------------------------------------------
-# Security review regressions
+# Edge cases: counters, error details, malformed input, double submits
 # ---------------------------------------------------------------------------
 
 
@@ -1471,8 +1446,7 @@ class FailureCounterTest(unittest.TestCase):
         return FailureCounter("t", limit=3, ttl=900)
 
     def test_a_key_recreated_by_incr_gets_its_ttl_back(self):
-        """Expiring between incr()'s existence check and the INCR recreates
-        the key without a TTL: a permanent lockout unless it's restored."""
+        """INCR recreating an expired key must restore its TTL."""
         cache_mock = MagicMock()
         cache_mock.add.return_value = False
         cache_mock.incr.return_value = 1
@@ -1537,8 +1511,7 @@ class SecurityReviewRegressionTest(PasskeyTestCase):
         self.assertEqual(ctx.exception.code, "invalid_response")
 
     def test_a_malformed_passkey_proof_never_checks_the_code_beside_it(self):
-        """The passkey is the proof when one is sent: a TOTP code riding
-        along is never checked, so it can't be guessed outside the limit."""
+        """A TOTP code sent beside a passkey is never checked."""
         from backend.graphene.mutations.mfa import _verify_second_factor
 
         self.enable_totp()
@@ -1580,8 +1553,7 @@ class SecurityReviewRegressionTest(PasskeyTestCase):
         self.assertIn("already have a passkey with this name", str(ctx.exception))
 
     def test_a_second_finish_of_the_same_passkey_reports_it_registered(self):
-        """A double submit: the loser must not read as "failed", or the
-        client would tell the password manager to forget a live passkey."""
+        """A double submit's loser must not read as "failed"."""
         from backend.graphene.mutations.mfa import (
             BeginPasskeyRegistrationMutation,
             FinishPasskeyRegistrationMutation,

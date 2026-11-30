@@ -19,7 +19,6 @@ import {
 
 export type FactorProofMethod = FactorMethod
 
-// Proof of a current second factor, in the shape the 2FA mutations take it.
 export type FactorProofPayload = {
   code?: string
   recoveryCode?: string
@@ -29,18 +28,12 @@ export type FactorProofPayload = {
 // Passkey challenges live 5 minutes server-side: renew an idle one first.
 const OPTIONS_REFRESH_MS = 4 * 60 * 1000
 
-/**
- * State for proving a current factor before a 2FA change. Passkey request
- * options are fetched as soon as the passkey method shows, so the submit
- * click opens the browser prompt directly — Safari only allows it from a
- * user gesture.
- */
+// Options are prefetched: Safari only opens the passkey prompt from a user gesture.
 export const useFactorProof = ({
   active,
   totp,
   passkey,
 }: {
-  // The dialog step asking for proof is showing.
   active: boolean
   totp: boolean
   passkey: boolean
@@ -49,11 +42,8 @@ export const useFactorProof = ({
   const [method, setMethodState] = useState<FactorProofMethod>(initialMethod)
   const [code, setCode] = useState('')
   const [options, setOptions] = useState<unknown>(null)
-  // The challenge is in use (prompt open, or its proof submitted and not yet
-  // settled by retry/reset): replacing it would invalidate that proof.
+  // Replacing a challenge in use would invalidate its proof.
   const busyRef = useRef(false)
-  // Cancels the open prompt (browser or password manager), settling it at
-  // once.
   const cancelPromptRef = useRef<(() => void) | null>(null)
   const [beginVerification] = useMutation(BeginPasskeyVerificationOp, {
     context: { suppressGlobalErrorToast: true },
@@ -85,8 +75,6 @@ export const useFactorProof = ({
     return () => clearTimeout(timer)
   }, [active, method, options])
 
-  // Abort an open prompt (some password managers never answer once their
-  // window is closed); its collect() then resolves to null quietly.
   const cancel = () => cancelPromptRef.current?.()
 
   const setMethod = (next: FactorProofMethod) => {
@@ -102,9 +90,7 @@ export const useFactorProof = ({
     setOptions(null)
   }, [initialMethod])
 
-  // After the server rejected a proof: codes are re-entered, and a passkey
-  // challenge is single-use, so fetch a fresh one. Not done on success — a
-  // new challenge racing the request in flight would replace its own.
+  // Not on success: a new challenge would race the request in flight.
   const retry = () => {
     busyRef.current = false
     setCode('')
@@ -118,8 +104,7 @@ export const useFactorProof = ({
         ? /^\d{6}$/.test(code)
         : code.trim() !== ''
 
-  // Resolve the proof at submit; null when the passkey prompt was dismissed
-  // or failed (already toasted).
+  // null when the passkey prompt was dismissed or failed (already toasted).
   const collect = async (): Promise<FactorProofPayload | null> => {
     if (method === 'totp') return { code }
     if (method === 'recovery') return { recoveryCode: code.trim() }
@@ -128,7 +113,6 @@ export const useFactorProof = ({
     cancelPromptRef.current = prompt.cancel
     try {
       const passkeyCredential = await prompt.result
-      // null: cancelled by a method switch or a closing dialog
       if (passkeyCredential === null) busyRef.current = false
       return passkeyCredential === null ? null : { passkeyCredential }
     } catch (e) {
@@ -169,7 +153,6 @@ export const FactorProofFields = ({ proof }: { proof: FactorProof }) => {
       <div className="flex min-h-[6.25rem] flex-col justify-center gap-2">
         <p className="text-xs text-neutral-500 text-center">{FACTOR_METHODS[proof.method].hint}</p>
         {proof.method === 'passkey' ? (
-          // Sized like the code input it stands in for.
           <div className="flex h-[3.75rem] w-full max-w-[16rem] mx-auto items-center justify-center rounded-lg bg-zinc-100 dark:bg-zinc-800 ring-1 ring-inset ring-neutral-500/40">
             {proof.ready ? (
               <GoPasskeyFill className="size-6 text-emerald-500" />

@@ -78,7 +78,7 @@ type Passkey = {
   backedUp: boolean
   prfEnabled: boolean
   signCount: number
-  // JWK fields, serialized (a JSONString).
+  // JSONString
   publicKey: string | null
 }
 
@@ -96,11 +96,10 @@ type DialogHandle = { openModal: () => void; closeModal: () => void }
 // Mirrors the backend limit (api/utils/passkeys.py).
 const PASSKEY_NAME_MAX_LENGTH = 64
 
-// The new credential itself was rejected: the ceremony has to start over.
+// The new credential was rejected: start the ceremony over.
 const PASSKEY_REGISTRATION_FAILED = 'PASSKEY_REGISTRATION_FAILED'
-// It's already someone's registered passkey: start over, but keep it.
+// A live passkey: start over, but never ask the provider to forget it.
 const PASSKEY_ALREADY_REGISTERED = 'PASSKEY_ALREADY_REGISTERED'
-// The new authenticator app's code was wrong (or expired).
 const TOTP_CODE_INVALID = 'TOTP_CODE_INVALID'
 
 const LAST_FACTOR_WARNING =
@@ -197,9 +196,7 @@ const RecoveryCodesPanel = ({
   )
 }
 
-// New recovery codes (a first factor's, or regenerated ones), behind a Done
-// that unlocks only after the user reveals, copies or downloads them — a
-// blind "Done" means lockout.
+// Done unlocks only after a reveal, copy or download: a blind "Done" means lockout.
 const SaveCodesStep = ({
   codes,
   email,
@@ -234,11 +231,10 @@ const TwoFactorSetupDialog = ({
   onComplete,
   reloadStatus,
 }: {
-  // TOTP is then an additional factor: activation needs proof of a passkey
-  // (or a recovery code), and the existing recovery codes stay.
+  // Activation then needs proof of a passkey or recovery code.
   hasPasskeys: boolean
   onComplete: () => void
-  // Fresh status from the server, or null when it can't be reached.
+  // null when the server can't be reached.
   reloadStatus: () => Promise<MfaStatus | null>
 }) => {
   const { user } = useUser()
@@ -251,10 +247,8 @@ const TwoFactorSetupDialog = ({
   })
   const dialogRef = useRef<DialogHandle>(null)
   const [open, setOpen] = useState(false)
-  // qr → confirm (the new app's code) → verify (proof of an existing
-  // factor, only when there is one) → codes (first factor only).
   const [step, setStep] = useState<'qr' | 'confirm' | 'verify' | 'codes' | 'codes-lost'>('qr')
-  // Set synchronously: a double click can't activate twice.
+  // A ref, so a double click can't activate twice.
   const submittingRef = useRef(false)
   const [secret, setSecret] = useState('')
   const [otpauthUri, setOtpauthUri] = useState('')
@@ -348,7 +342,6 @@ const TwoFactorSetupDialog = ({
             toast.success('Authenticator app added. Your existing recovery codes still work.')
             handleDone()
           } else {
-            // On, with recovery codes this browser never received.
             setStep('codes-lost')
           }
           return
@@ -358,7 +351,7 @@ const TwoFactorSetupDialog = ({
         return
       }
       if (graphQLErrorCode(e) === TOTP_CODE_INVALID) {
-        // Checked before the proof, which stays unspent: back to the code.
+        // Checked before the proof, which stays unspent.
         toast.error(
           step === 'verify'
             ? "The authenticator app code didn't work. It may have expired: enter the current one."
@@ -375,7 +368,6 @@ const TwoFactorSetupDialog = ({
   const handleCodeSubmit = async (event: { preventDefault: () => void }) => {
     event.preventDefault()
     if (submittingRef.current || pending || code.length !== 6) return
-    // With a factor already on the account, proving it is the next step.
     if (hasPasskeys) {
       setStep('verify')
       return
@@ -567,10 +559,6 @@ const TwoFactorSetupDialog = ({
   )
 }
 
-/**
- * A 2FA change confirmed with proof of a current factor: disabling TOTP,
- * removing a passkey, regenerating recovery codes.
- */
 const FactorProofDialog = ({
   title,
   buttonContent,
@@ -588,7 +576,6 @@ const FactorProofDialog = ({
   title: string
   buttonContent: ReactNode
   buttonIcon: ButtonProps['icon']
-  // Restorable state for the reauth round trip; `action` names the flow.
   reauth: Record<string, string>
   methods: { totp: boolean; passkey: boolean }
   description: ReactNode
@@ -597,16 +584,14 @@ const FactorProofDialog = ({
   submitVariant?: ButtonVariant
   submitIcon: ButtonProps['icon']
   email: string
-  // false on failure (already toasted), true when done, or new recovery
-  // codes to show once.
+  // false on failure (already toasted), true when done, or new codes to show.
   onConfirm: (proof: FactorProofPayload) => Promise<boolean | string[]>
 }) => {
   const dialogRef = useRef<DialogHandle>(null)
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(false)
   const [newCodes, setNewCodes] = useState<string[]>([])
-  // New codes are showing (the old ones no longer work): only Done closes.
-  // A ref, as canClose can capture a stale render.
+  // A ref: canClose can capture a stale render.
   const codesShownRef = useRef(false)
   const proof = useFactorProof({ active: open && newCodes.length === 0, ...methods })
 
@@ -693,12 +678,9 @@ const FactorProofDialog = ({
   )
 }
 
-// A credential the browser created that the server may not hold. `state`
-// says what we know: "created" — never stored (finish not sent, or
-// rejected before storing); "unconfirmed" — the finish response was lost.
+// "created": never stored. "unconfirmed": the finish response was lost.
 type CreatedPasskey = { id: string | null; rpId: string | null; state: 'created' | 'unconfirmed' }
 
-// A new passkey the server verified but hasn't stored, for the user to review.
 type PasskeyCandidate = {
   suggestedName: string
   kind: string
@@ -780,7 +762,7 @@ const AddPasskeyDialog = ({
   email: string
   supported: boolean
   onComplete: () => void
-  // Fresh status from the server, or null when it can't be reached.
+  // null when the server can't be reached.
   reloadStatus: () => Promise<MfaStatus | null>
 }) => {
   const [beginRegistration] = useMutation(BeginPasskeyRegistrationOp, {
@@ -794,36 +776,26 @@ const AddPasskeyDialog = ({
   })
   const dialogRef = useRef<DialogHandle>(null)
   const [open, setOpen] = useState(false)
-  // intro → (browser prompt) → review → confirm (proof, when 2FA is on) →
-  // codes (first factor only).
   const [step, setStep] = useState<
     'intro' | 'review' | 'confirm' | 'codes' | 'codes-lost' | 'unconfirmed'
   >('intro')
   const [name, setName] = useState('')
   const [candidate, setCandidate] = useState<PasskeyCandidate | null>(null)
   const [mine, setMine] = useState(false)
-  // Creation options, fetched up front so the click goes straight to the
-  // browser prompt (Safari requires a user gesture for it).
+  // Prefetched: Safari only opens the prompt from a user gesture.
   const [options, setOptions] = useState<unknown>(null)
   const [credential, setCredential] = useState<string | null>(null)
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
   const [pending, setPending] = useState(false)
   const doneRef = useRef(false)
-  // The finish request is in flight: its outcome decides whether the
-  // credential is kept, so the dialog stays open until it settles.
   const finishingRef = useRef(false)
-  // Set synchronously: a double click can't start a second finish before
-  // `pending` re-renders.
+  // A ref, so a double click can't start a second finish.
   const submittingRef = useRef(false)
-  // Cancels the open create prompt (browser or password manager): closing
-  // the dialog settles it at once rather than waiting on it.
   const cancelPromptRef = useRef<(() => void) | null>(null)
-  // Bumped on every open, so a prompt from an earlier opening can't act on
-  // this one.
+  // Bumped per open, so a prompt from an earlier opening can't act on this one.
   const openingRef = useRef(0)
   const closedRef = useRef(false)
   const createdRef = useRef<CreatedPasskey | null>(null)
-  // Whether this passkey is the account's first factor (codes come with it).
   const firstFactorRef = useRef(false)
   const proof = useFactorProof({
     active: open && step === 'confirm',
@@ -855,8 +827,7 @@ const AddPasskeyDialog = ({
     onComplete()
   }
 
-  // The browser made a credential the server never stored: ask the
-  // provider to drop it so it isn't offered at sign-in, and start over.
+  // Never stored: ask the provider to drop it so sign-in doesn't offer it.
   const discardCreated = () => {
     const created = createdRef.current
     createdRef.current = null
@@ -879,7 +850,6 @@ const AddPasskeyDialog = ({
       setRecoveryCodes(codes)
       setStep('codes')
     } else if (firstFactorRef.current) {
-      // Stored, but the codes issued with it never arrived.
       setStep('codes-lost')
     } else {
       toast.success('Passkey added.')
@@ -887,11 +857,8 @@ const AddPasskeyDialog = ({
     }
   }
 
-  // After a lost response: is the passkey on the account?
-  // After a lost response: is the passkey on the account? Not listed may
-  // just mean not committed yet, so it's never forgotten here: an unused
-  // passkey left in the provider is harmless (sign-in only offers stored
-  // ones), a forgotten stored one locks its owner out.
+  // Never forgets: "not listed" may mean not committed yet, and a forgotten stored
+  // passkey locks its owner out (an unused one left behind is harmless).
   const reconcile = async () => {
     const created = createdRef.current
     const opening = openingRef.current
@@ -916,7 +883,6 @@ const AddPasskeyDialog = ({
     } catch (e) {
       const code = graphQLErrorCode(e)
       if (!code && !(e as { graphQLErrors?: unknown[] })?.graphQLErrors?.length) {
-        // No answer: the passkey may or may not have been stored.
         await reconcile()
         return false
       }
@@ -928,15 +894,13 @@ const AddPasskeyDialog = ({
       } else if (code === PASSKEY_REGISTRATION_FAILED) {
         restart()
       }
-      // Otherwise (a rejected proof): nothing stored; retry with this one.
+      // A rejected proof: nothing stored; retry with this credential.
       return false
     } finally {
       finishingRef.current = false
     }
   }
 
-  // Have the server check the new passkey and describe it for review.
-  // Nothing is stored yet.
   const inspect = async (created: string, opening: number) => {
     try {
       const { data } = await inspectRegistration({ variables: { credential: created } })
@@ -972,7 +936,6 @@ const AddPasskeyDialog = ({
     try {
       created = await prompt.result
     } catch (e) {
-      // Nothing was created; the same options serve a retry.
       if (!closedRef.current && opening === openingRef.current)
         notifyPasskeyFailure(e, 'Could not create the passkey. Please try again.')
       setPending(false)
@@ -981,7 +944,7 @@ const AddPasskeyDialog = ({
       cancelPromptRef.current = null
     }
     if (created === null || closedRef.current || opening !== openingRef.current) {
-      // Closed mid-prompt. If the browser made one anyway, nobody wants it.
+      // Closed mid-prompt: drop anything the browser made anyway.
       if (created) forgetPasskey(rpIdOf(options), credentialIdOf(created))
       setPending(false)
       return
@@ -1003,7 +966,6 @@ const AddPasskeyDialog = ({
     }
     firstFactorRef.current = !status.enabled
     if (status.enabled) {
-      // Adding a factor to an account with 2FA needs proof of a current one.
       setStep('confirm')
       return
     }
@@ -1063,14 +1025,10 @@ const AddPasskeyDialog = ({
         closedRef.current = true
         cancelPromptRef.current?.()
         proof.cancel()
-        // Abandoned after the browser created it: drop the orphan.
         discardCreated()
         setOpen(false)
       }}
-      // Done (the passkey is stored) always closes. Otherwise not while
-      // the finish request is out, whose outcome decides whether the
-      // credential is kept, and not before the first factor's codes are
-      // saved. An open browser prompt is aborted.
+      // Not while finish is in flight (it decides the credential's fate) or codes show.
       canClose={() => doneRef.current || (!finishingRef.current && step !== 'codes')}
       size="md"
     >
@@ -1238,12 +1196,9 @@ const AddPasskeyDialog = ({
   )
 }
 
-// Everything stored about a passkey (nothing secret: the private key never
-// leaves the authenticator).
 const passkeyDetails = (passkey: Passkey, rpId: string) => {
   let publicKey: unknown = passkey.publicKey
   try {
-    // JSONString fields arrive serialized.
     if (typeof publicKey === 'string') publicKey = JSON.parse(publicKey)
   } catch {
     // Show it as it came.
@@ -1298,8 +1253,6 @@ const PasskeyDetailsDialog = ({ passkey, rpId }: { passkey: Passkey; rpId: strin
           Everything Phase Console stores about this passkey. None of it is secret: the private key
           never leaves your authenticator.
         </p>
-        {/* Copy sits in a header bar, clear of the scroll area and its
-            scrollbar. Same highlighting as the other JSON and script blocks. */}
         <div className="overflow-hidden rounded-lg border border-neutral-500/40">
           <div className="flex items-center justify-between gap-2 border-b border-neutral-500/40 bg-zinc-200 dark:bg-zinc-800 py-1.5 pl-3 pr-1.5">
             <span className="text-2xs font-medium uppercase tracking-widest text-neutral-500">
@@ -1413,7 +1366,6 @@ export default function TwoFactorSection() {
   const handleRemovePasskey = async (passkey: Passkey, proof: FactorProofPayload) => {
     try {
       await deletePasskey({ variables: { passkeyId: passkey.id, ...proof } })
-      // Gone server-side: stop password managers offering it.
       forgetPasskey(status?.passkeyRpId ?? null, passkey.credentialId)
       toast.success(
         isLastFactor ? 'Passkey removed. Two-factor authentication is off.' : 'Passkey removed.'
@@ -1535,7 +1487,6 @@ export default function TwoFactorSection() {
           {passkeys.map((passkey) => {
             const { label } = passkeyKindInfo(passkey.kind)
             const KindIcon = passkeyIcon(passkey.kind, passkey.authenticatorName)
-            // The provider or key model, unless the name already says it.
             const provider =
               passkey.authenticatorName && passkey.authenticatorName !== passkey.name
                 ? passkey.authenticatorName

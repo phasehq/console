@@ -29,8 +29,7 @@ type Method = FactorMethod
 
 type Payload = { code?: string; recoveryCode?: string; passkeyCredential?: string }
 
-// Passkey challenges live 5 minutes server-side: renew before then, so a
-// user who comes back to the page isn't met with an expired request.
+// Passkey challenges live 5 minutes server-side: renew before then.
 const OPTIONS_REFRESH_MS = 4 * 60 * 1000
 
 // Passkeys first: one tap, and phishing-resistant.
@@ -45,31 +44,24 @@ export default function MfaVerifyForm({
 }: {
   onSuccess: (data: MfaVerifySuccess) => void
 }) {
-  // The user's factors, from the options endpoint (null while loading).
-  // Recovery codes are always offered.
+  // null while loading. Recovery codes are always offered.
   const [methods, setMethods] = useState<Method[] | null>(null)
   const [passkeyOptions, setPasskeyOptions] = useState<unknown>(null)
   const [method, setMethod] = useState<Method>('totp')
   const [code, setCode] = useState('')
   const [recoveryCode, setRecoveryCode] = useState('')
   const [pending, setPending] = useState(false)
-  // The browser's passkey prompt (or a password manager's window) is open.
   const [prompting, setPrompting] = useState(false)
   const [lockedOut, setLockedOut] = useState(false)
-  // Too many wrong codes: codes are locked, the passkey still works.
   const [codesLocked, setCodesLocked] = useState(false)
-  // The options request failed: codes still work, passkeys need a retry.
   const [loadFailed, setLoadFailed] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const passkeyButtonRef = useRef<HTMLButtonElement>(null)
-  // A ceremony or verify request is in flight: don't replace its challenge.
+  // In flight: don't replace its challenge.
   const pendingRef = useRef(false)
   pendingRef.current = pending
-  // Cancels the open prompt, settling it at once.
   const cancelPromptRef = useRef<(() => void) | null>(null)
   const submittedRef = useRef(false)
-  // Only the latest options response counts — each one replaces the
-  // server's passkey challenge.
   const optionsRequestRef = useRef(0)
 
   const post = async (
@@ -98,12 +90,10 @@ export default function MfaVerifyForm({
     }
   }
 
-  // Responses that end the challenge. True when handled.
   const handleFatalError = (err: unknown) => {
     if (!axios.isAxiosError(err) || !err.response) return false
     if (err.response.status === 429 && err.response.data?.code === 'locked_out') {
-      // Locked out with no passkey to fall back on: the form is replaced
-      // by an alert — stay disabled. (A plain rate limit isn't fatal.)
+      // Locked out: the form is replaced by an alert — stay disabled.
       setLockedOut(true)
       return true
     }
@@ -111,9 +101,7 @@ export default function MfaVerifyForm({
       toast.error('Sign-in expired. Please log in again.', { autoClose: 8000 })
       // Preserve callbackUrl/email so the password flow keeps its deep
       // link; a no-op on /login/mfa (its return_to was server-side).
-      // Replace, not push: /login/mfa opened directly or reached with Back
-      // (nothing pending) mustn't stay in the history. Navigating away —
-      // stay disabled.
+      // Replace: a /login/mfa with nothing pending mustn't stay in history.
       window.location.replace('/login' + window.location.search)
       return true
     }
@@ -132,15 +120,13 @@ export default function MfaVerifyForm({
       setMethods(available)
       setCodesLocked(!!data.codesLocked)
       setLoadFailed(false)
-      // A retry after a failed load may show the fallback guess was wrong.
       setMethod((current) =>
         current === 'recovery' || available.includes(current) ? current : preferredMethod(available)
       )
       return available
     } catch (err) {
       if (requestId !== optionsRequestRef.current || handleFatalError(err)) return null
-      // Codes are checked without the options; offer them while passkeys
-      // wait for a retry.
+      // Codes don't need the options; passkeys wait for a retry.
       setPasskeyOptions(null)
       setLoadFailed(true)
       setMethods((current) => current ?? ['totp'])
@@ -156,10 +142,7 @@ export default function MfaVerifyForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Focus the passkey button once it's usable: Enter then starts the
-  // prompt, and it closes a password manager's menu left over from the
-  // password field (removing a focused input fires no blur, so Bitwarden's
-  // "Save to Bitwarden" menu otherwise stays on top of this button).
+  // Focus also closes Bitwarden's "Save" menu left over from the password field.
   useEffect(() => {
     if (method === 'passkey' && passkeyOptions) passkeyButtonRef.current?.focus()
   }, [method, passkeyOptions])
@@ -192,7 +175,6 @@ export default function MfaVerifyForm({
         methods?.includes('passkey') &&
         !loadFailed
       ) {
-        // Codes are locked, but the passkey can't be guessed: offer it.
         setCodesLocked(true)
         switchTo('passkey')
         setPending(false)
@@ -203,14 +185,12 @@ export default function MfaVerifyForm({
       if (status === 429) {
         toast.error('Too many requests. Wait a moment and try again.', { autoClose: 5000 })
       } else if (payload.passkeyCredential) {
-        // The server's reason (expired, not this account's passkey, ...)
-        // is written for the user.
+        // The server's reason is written for the user.
         const reason = axios.isAxiosError(err) ? err.response?.data?.error : null
         toast.error(reason || 'Passkey verification failed. Please try again.', {
           autoClose: 8000,
         })
-        // The challenge is single-use: fetch a fresh one for the retry, and
-        // keep the button busy until it lands.
+        // Single-use challenge: fetch a fresh one for the retry.
         setPasskeyOptions(null)
         loadOptions()
       } else if (axios.isAxiosError(err) && err.response) {
@@ -245,14 +225,13 @@ export default function MfaVerifyForm({
     try {
       passkeyCredential = await prompt.result
     } catch (e) {
-      // The challenge is unused, so the same options serve a retry.
+      // Nothing was signed, so the same options serve a retry.
       notifyPasskeyFailure(e, 'Passkey sign-in failed. Please try again.')
       passkeyCredential = null
     } finally {
       cancelPromptRef.current = null
       setPrompting(false)
     }
-    // null: failed (reported above) or the user switched method mid-prompt
     if (passkeyCredential === null) {
       setPending(false)
       return
@@ -275,8 +254,7 @@ export default function MfaVerifyForm({
   }
 
   const switchTo = (next: Method) => {
-    // Never trap the user in a prompt: some password managers don't answer
-    // once their window is closed.
+    // Some password managers never answer once their window is closed.
     cancelPromptRef.current?.()
     setMethod(next)
     setCode('')
@@ -297,9 +275,7 @@ export default function MfaVerifyForm({
       </div>
     )
 
-  // After a failed options load the factors are unknown: offer both codes,
-  // and passkeys only once a retry brings a challenge. Locked codes leave
-  // the passkey alone.
+  // After a failed load the factors are unknown: offer both codes.
   const offered = (m: Method) =>
     m === 'passkey'
       ? !loadFailed && methods.includes(m)
@@ -421,7 +397,6 @@ export default function MfaVerifyForm({
                 </span>
                 <span className="block text-xs text-neutral-500">{description}</span>
               </span>
-              {/* Same marks as the Checkbox component */}
               <span
                 className={clsx(
                   'flex size-4 shrink-0 items-center justify-center rounded-full ring-1 ring-inset',
@@ -437,7 +412,6 @@ export default function MfaVerifyForm({
         })}
       </div>
 
-      {/* One height for every method: choosing another moves nothing. */}
       <div className="flex min-h-[7rem] flex-col items-center justify-center gap-3">
         {actions[method]}
       </div>

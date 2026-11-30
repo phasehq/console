@@ -182,8 +182,7 @@ def send_identity_unlinked_email(request, user, provider_name, identity_email):
 
 
 def send_totp_status_email(request, user, enabled, other_factors=False):
-    """`other_factors`: passkeys protect sign-in besides the authenticator
-    app, so 2FA was already on (enabled) or stays on (disabled)."""
+    """`other_factors`: passkeys keep 2FA on regardless of this change."""
     if enabled:
         subject = (
             "Authenticator app added - Phase Console"
@@ -204,8 +203,7 @@ def send_totp_status_email(request, user, enabled, other_factors=False):
 
 
 def send_passkey_status_email(request, user, passkey_name, added, other_factors=False):
-    """`other_factors`: other 2FA methods exist besides this passkey, so 2FA
-    was already on (added) or stays on (removed)."""
+    """`other_factors`: other methods keep 2FA on regardless of this change."""
     context = {"passkey_name": passkey_name, "other_factors": other_factors}
     if added:
         return _send_security_alert(

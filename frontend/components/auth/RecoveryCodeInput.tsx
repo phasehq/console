@@ -1,9 +1,7 @@
 import { forwardRef } from 'react'
 
 // Single-use recovery code input (xxxxx-xxxxx). Used at sign-in
-// (MfaVerifyForm) and in account 2FA management (FactorProof). Styled like
-// TotpCodeInput, same 60px height (smaller type, leading-9), wider for 11
-// characters.
+// (MfaVerifyForm) and in account 2FA management (FactorProof).
 export const RecoveryCodeInput = forwardRef<
   HTMLInputElement,
   { value: string; onChange: (value: string) => void; autoFocus?: boolean }
