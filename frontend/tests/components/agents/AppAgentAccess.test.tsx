@@ -157,7 +157,7 @@ describe('the Agents tab of an app', () => {
     expect(container.querySelector('a[href="/acme/agents/agent-1"]')!.textContent).toBe(
       'deploy-bot'
     )
-    expect(container.querySelector('a[href="/acme/agents/agent-1?tab=workflows"]')).not.toBeNull()
+    expect(container.querySelector('a[href="/acme/agents/agent-1/workflows"]')).not.toBeNull()
     expect(container.textContent).not.toContain('read_write')
   })
 

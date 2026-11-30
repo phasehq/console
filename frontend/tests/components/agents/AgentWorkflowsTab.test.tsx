@@ -1,7 +1,13 @@
 import React, { act, Suspense } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { useMutation, useQuery } from '@apollo/client'
-import AgentDetailPage from '@/app/[team]/agents/[agent]/page'
+import AgentLayout from '@/app/[team]/agents/[agent]/layout'
+import AgentOverviewPage from '@/app/[team]/agents/[agent]/page'
+import AgentWorkflowsPage from '@/app/[team]/agents/[agent]/workflows/page'
+import AgentLogsPage from '@/app/[team]/agents/[agent]/logs/page'
+import AgentTokensPage from '@/app/[team]/agents/[agent]/tokens/page'
+import AgentMembersPage from '@/app/[team]/agents/[agent]/members/page'
+import AgentSettingsPage from '@/app/[team]/agents/[agent]/settings/page'
 import { GetAgentDetail } from '@/graphql/queries/agents/getAgentDetail.gql'
 import { GetAgentMemberships } from '@/graphql/queries/agents/getAgentMemberships.gql'
 
@@ -28,8 +34,11 @@ jest.mock('@apollo/client', () => ({
   useQuery: jest.fn(),
   useMutation: jest.fn(),
 }))
+const mockRouter = { push: jest.fn(), replace: jest.fn() }
+let mockPathname = '/acme/agents/agent-1'
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useRouter: () => mockRouter,
+  usePathname: () => mockPathname,
 }))
 jest.mock('next/link', () => ({
   __esModule: true,
@@ -203,14 +212,23 @@ describe('Agent page', () => {
     jest.clearAllMocks()
   })
 
-  const render = async (tab?: string) => {
+  // Each tab is a page of its own under the Agent's layout, opened by its path.
+  const PAGES: Record<string, () => React.ReactElement> = {
+    '': () => <AgentOverviewPage />,
+    workflows: () => <AgentWorkflowsPage />,
+    logs: () => <AgentLogsPage />,
+    tokens: () => <AgentTokensPage />,
+    members: () => <AgentMembersPage />,
+    settings: () => <AgentSettingsPage />,
+  }
+  const render = async (tab = '') => {
+    mockPathname = tab ? `/acme/agents/agent-1/${tab}` : '/acme/agents/agent-1'
     await act(async () => {
       root.render(
         <Suspense fallback={<div>Loading</div>}>
-          <AgentDetailPage
-            params={Promise.resolve({ team: 'acme', agent: 'agent-1' })}
-            searchParams={Promise.resolve(tab ? { tab } : {})}
-          />
+          <AgentLayout params={Promise.resolve({ team: 'acme', agent: 'agent-1' })}>
+            {PAGES[tab]()}
+          </AgentLayout>
         </Suspense>
       )
       await new Promise((resolve) => setTimeout(resolve, 0))
@@ -494,11 +512,33 @@ describe('Agent page', () => {
     expect(revoke.parentElement!.className).toContain('group-hover:opacity-100')
   })
 
+  test('links each tab to a page of its own, and opens the one the path names', async () => {
+    mockDetail([workflow('default-workflow', 'Default', '2026-09-01T00:00:00Z', [staging])])
+
+    await render('members')
+
+    expect(
+      within(container, '[role="tab"]').map((element) => element.getAttribute('href'))
+    ).toEqual([
+      '/acme/agents/agent-1',
+      '/acme/agents/agent-1/workflows',
+      '/acme/agents/agent-1/logs',
+      '/acme/agents/agent-1/tokens',
+      '/acme/agents/agent-1/members',
+      '/acme/agents/agent-1/settings',
+    ])
+    expect(tab('Members').getAttribute('aria-selected')).toBe('true')
+    expect(tab('Overview').getAttribute('aria-selected')).toBe('false')
+
+    // The Overview is the Agent's own address.
+    await render()
+    expect(tab('Overview').getAttribute('aria-selected')).toBe('true')
+  })
+
   test('shows no sessions: no tab, no count in the header and nothing asked of the server', async () => {
     mockDetail([workflow('default-workflow', 'Default', '2026-09-01T00:00:00Z', [staging])])
 
-    // A link to the tab that is gone opens the Overview.
-    await render('sessions')
+    await render()
 
     expect(
       within(container, '[role="tab"]').map((element) => element.textContent?.split(' ')[0])
@@ -573,7 +613,7 @@ describe('Agent page', () => {
     expect(disableRow.textContent).toContain('For emergencies')
     expect(disableRow.textContent).toContain('Its tokens are refused straight away')
     expect(disableRow.textContent).toContain('within 15 seconds')
-    expect(disableRow.textContent).toContain('Nothing is deleted')
+    expect(disableRow.textContent).not.toContain('Nothing is deleted')
     expect(disable.className).toContain('bg-amber-700')
     expect(disableRow.className.split(' ')).toEqual(
       expect.arrayContaining(['rounded-lg', 'p-3', 'ring-1', 'ring-inset', 'ring-neutral-500/20'])
@@ -667,8 +707,10 @@ describe('Agent page', () => {
     expect(container.textContent).toContain('platform-ops')
     expect(container.querySelector('input[aria-label="Agent name"]')).toBeNull()
 
-    // View all opens the matching tab.
+    // View all opens the matching tab's page.
     await act(async () => button(container, 'View all').click())
+    expect(mockRouter.push).toHaveBeenCalledWith('/acme/agents/agent-1/workflows')
+    await render('workflows')
     expect(tab('Workflows').getAttribute('aria-selected')).toBe('true')
     expect(section('Default')).not.toBeNull()
 

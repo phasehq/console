@@ -17,7 +17,7 @@ import { FiChevronsDown, FiRefreshCw } from 'react-icons/fi'
 import { toast } from 'react-toastify'
 import { organisationContext } from '@/contexts/organisationContext'
 import { userHasPermission } from '@/utils/access/permissions'
-import { agentsPath } from '@/utils/agents/routes'
+import { agentPath, agentsPath } from '@/utils/agents/routes'
 import {
   REQUEST_ACTION_TYPES,
   requestActionPermission,
@@ -414,7 +414,7 @@ export default function AgentRequestsPage(props: { params: Promise<{ team: strin
                           </Link>
                           <FaChevronRight className="size-2 shrink-0" aria-hidden="true" />
                           <Link
-                            href={`${agentsPath(params.team, request.agent.id)}?tab=workflows`}
+                            href={agentPath(params.team, request.agent.id, 'workflows')}
                             title={open ? undefined : request.workflow.name}
                             className={clsx('hover:text-emerald-500', !open && 'min-w-0 truncate')}
                           >

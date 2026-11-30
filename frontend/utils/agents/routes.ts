@@ -12,6 +12,15 @@ export function agentsPath(team: string, suffix = ''): string {
   return `/${team}/${AGENTS_ROUTE_SEGMENT}${normalizedSuffix ? `/${normalizedSuffix}` : ''}`
 }
 
+/** An Agent's own pages: the Overview at the Agent's address, each other tab a page under it. */
+export const AGENT_PAGE_SEGMENTS = ['workflows', 'logs', 'tokens', 'members', 'settings'] as const
+
+export type AgentPageSegment = '' | (typeof AGENT_PAGE_SEGMENTS)[number]
+
+export function agentPath(team: string, agentId: string, page: AgentPageSegment = ''): string {
+  return agentsPath(team, page ? `${agentId}/${page}` : agentId)
+}
+
 /** Requests are a top-level section, not an Agents tab. */
 export function requestsPath(team: string): string {
   return `/${team}/${REQUESTS_ROUTE_SEGMENT}`

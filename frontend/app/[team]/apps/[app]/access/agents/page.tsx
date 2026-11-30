@@ -12,7 +12,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import Spinner from '@/components/common/Spinner'
 import { GrantExpiryText } from '@/components/agents/AgentGrantExtras'
 import { AgentError } from '@/components/agents/AgentUI'
-import { agentsPath } from '@/utils/agents/routes'
+import { agentPath } from '@/utils/agents/routes'
 import {
   SSE_REQUIRED_LINE,
   describeAppAccess,
@@ -122,7 +122,7 @@ export default function AppAgents(props: { params: Promise<{ team: string; app: 
               {rows.map((row) => {
                 const words = describeAppAccess(readAppAccess(row.access))
                 const environments = row.environments.map((environment) => environment.name)
-                const agentHref = agentsPath(params.team, row.agent.id)
+                const agentHref = agentPath(params.team, row.agent.id)
                 return (
                   <tr key={row.id} className="align-top text-sm">
                     <td className="px-6 py-2">
@@ -137,7 +137,7 @@ export default function AppAgents(props: { params: Promise<{ team: string; app: 
                     </td>
                     <td className="px-6 py-2">
                       <Link
-                        href={`${agentHref}?tab=workflows`}
+                        href={agentPath(params.team, row.agent.id, 'workflows')}
                         title={row.workflow.name}
                         className="block max-w-[12rem] truncate hover:text-emerald-500"
                       >
