@@ -1,5 +1,0 @@
-query GetAgentConnectionIds($organisationId: ID!) {
-  agentConnections(organisationId: $organisationId) {
-    id
-  }
-}

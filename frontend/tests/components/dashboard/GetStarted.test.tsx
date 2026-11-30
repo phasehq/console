@@ -3,15 +3,12 @@ import { createRoot, type Root } from 'react-dom/client'
 import { useQuery } from '@apollo/client'
 import { GetDashboard } from '@/graphql/queries/getDashboard.gql'
 import { GetAgents } from '@/graphql/queries/agents/getAgents.gql'
-import { GetAgentConnectionIds } from '@/graphql/queries/agents/getAgentConnectionIds.gql'
 import { GetStarted } from '@/components/dashboard/GetStarted'
+import { PHASE_AI_TRY_PROMPT } from '@/components/dashboard/HarnessRunTabs'
 import type { OrganisationType } from '@/apollo/graphql'
 
 jest.mock('@/graphql/queries/getDashboard.gql', () => ({ GetDashboard: Symbol('GetDashboard') }))
 jest.mock('@/graphql/queries/agents/getAgents.gql', () => ({ GetAgents: Symbol('GetAgents') }))
-jest.mock('@/graphql/queries/agents/getAgentConnectionIds.gql', () => ({
-  GetAgentConnectionIds: Symbol('GetAgentConnectionIds'),
-}))
 jest.mock('@apollo/client', () => ({
   ...jest.requireActual('@apollo/client'),
   useQuery: jest.fn(),
@@ -26,6 +23,7 @@ const GUIDE_PERMISSIONS = {
   Members: ['read'],
   IntegrationCredentials: ['read'],
 }
+const WITH_AGENTS = { ...GUIDE_PERMISSIONS, Agents: ['read'] }
 
 const organisation = (permissions: Record<string, string[]>) =>
   ({
@@ -51,20 +49,32 @@ const dashboard = {
   syncs: [],
 }
 
-const mockQueries = ({
-  agents = [],
-  connections = [],
-}: {
-  agents?: { id: string; lastSeenAt: string | null }[]
-  connections?: { id: string }[]
-}) =>
+type TestAgent = {
+  id: string
+  name: string
+  status: string
+  lastSeenAt: string | null
+  createdAt: string
+  viewerWorkflowIds: string[]
+  workflows: { id: string; name: string; createdAt: string }[]
+}
+
+const agent = (overrides: Partial<TestAgent> = {}): TestAgent => ({
+  id: 'agent-1',
+  name: 'deploy-bot',
+  status: 'ACTIVE',
+  lastSeenAt: null,
+  createdAt: '2026-11-29T09:00:00Z',
+  viewerWorkflowIds: ['workflow-1'],
+  workflows: [{ id: 'workflow-1', name: 'Default', createdAt: '2026-11-29T09:00:00Z' }],
+  ...overrides,
+})
+
+const mockQueries = (agents: TestAgent[] = []) =>
   (useQuery as jest.Mock).mockImplementation((query: unknown, options?: { skip?: boolean }) => {
     if (options?.skip) return { data: undefined, loading: false }
     if (query === GetDashboard) return { data: dashboard, loading: false }
     if (query === GetAgents) return { data: { agents }, loading: false }
-    if (query === GetAgentConnectionIds) {
-      return { data: { agentConnections: connections }, loading: false }
-    }
     throw new Error('Unexpected query')
   })
 
@@ -97,86 +107,173 @@ describe('Getting started on Home', () => {
 
   const hiddenGuideRow = () => container.querySelector('section[aria-label="Getting started"]')
 
+  const button = (text: string) =>
+    Array.from(container.querySelectorAll('button')).find(
+      (candidate) => candidate.textContent?.trim() === text
+    )
+
   const link = (text: string) =>
     Array.from(container.querySelectorAll('a')).find((a) => a.textContent === text)
 
-  test('adds an Agent step after the CLI, ticks what is done and links the next thing to do', async () => {
-    mockQueries({ agents: [{ id: 'agent-1', lastSeenAt: null }] })
+  const openTab = async (name: string) => {
+    const tab = Array.from(container.querySelectorAll('[role="tab"]')).find(
+      (candidate) => candidate.textContent === name
+    ) as HTMLElement | undefined
+    expect(tab).toBeDefined()
+    await act(async () => {
+      tab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      tab?.click()
+    })
+  }
 
-    await render({ ...GUIDE_PERMISSIONS, Agents: ['read'], AgentConnections: ['read'] })
+  test('the CLI comes first, and it turns on Phase AI for the AI tool picked', async () => {
+    mockQueries([agent()])
+
+    await render(WITH_AGENTS)
 
     expect(stepTitles()).toEqual([
-      'Create an App',
       'Install and set up the CLI',
-      'Set up an AI Agent',
+      'Create an App',
       'Add an Organisation member',
       'Set up an integration',
     ])
-    expect(container.textContent).toContain('Done: Create an Agent')
-    expect(container.textContent).toContain('To do: Add a Connection for a service it uses')
-    expect(container.textContent).toContain('To do: Turn on Phase AI where the tool runs')
-    expect(container.textContent).toContain('phase auth --mode token')
-    expect(container.textContent).toContain('phase ai enable')
-    expect(link('Go to Connections')?.getAttribute('href')).toBe('/acme/agents/connections')
-    // The side column of resources is gone: the sidebar's Help menu has the links.
-    expect(container.textContent).not.toContain('Resources')
+    const text = container.textContent
+    expect(text).toContain('Done: Install the Phase CLI')
+    expect(text).toContain('Done: Authenticate')
+    // A personal login names the Workflow Phase AI runs for.
+    expect(text).toContain('phase ai enable --harness claude-code --workflow workflow-1')
+    expect(text).toContain('Runs as you, for the Default Workflow of deploy-bot.')
+    expect(text).toContain('Then open Claude Code (desktop or CLI) and say:')
+    expect(text).toContain(PHASE_AI_TRY_PROMPT)
+    // The tunnel, the proxy for one session, and Remote Control.
+    expect(text).toContain('phase up')
+    expect(text).toContain('phase ai run -- claude')
+    expect(text).toContain('phase ai run -- claude remote-control')
+    // What the AI step replaced, and the resources column, are gone.
+    expect(text).not.toContain('phase init')
+    expect(text).not.toContain('--mode token')
+    expect(text).not.toContain('Resources')
   })
 
-  test('once Phase AI has run for an Agent, the step is done and its commands are gone', async () => {
-    mockQueries({
-      agents: [{ id: 'agent-1', lastSeenAt: '2026-11-30T09:00:00Z' }],
-      connections: [{ id: 'connection-1' }],
+  test('each AI tool has its own tab, with only the ways that tool can run', async () => {
+    mockQueries([agent()])
+    await render(WITH_AGENTS)
+
+    await openTab('Codex')
+    expect(container.textContent).toContain('phase ai enable --harness codex --workflow workflow-1')
+    expect(container.textContent).toContain("run /hooks and trust Phase's hooks")
+    expect(container.textContent).toContain('codex remote-control stop')
+    expect(container.textContent).toContain('phase ai run -- codex remote-control --no-daemon')
+
+    await openTab('Cursor')
+    expect(container.textContent).toContain('phase ai enable --harness cursor')
+    expect(container.textContent).toContain('Then open a new Agent chat in Cursor and say:')
+    expect(container.textContent).toContain('phase up')
+    expect(container.textContent).not.toContain('phase ai run --')
+    expect(container.textContent).not.toContain('Remote Control')
+
+    await openTab('VS Code Copilot')
+    expect(container.textContent).toContain('phase ai enable --harness copilot')
+    expect(container.textContent).toContain('not the automatic proxy')
+  })
+
+  test('the Workflow named is from the active Agent used most recently that the member may run', async () => {
+    mockQueries([
+      agent({
+        id: 'agent-old',
+        name: 'old-bot',
+        lastSeenAt: '2026-11-01T09:00:00Z',
+        viewerWorkflowIds: ['workflow-old'],
+        workflows: [{ id: 'workflow-old', name: 'Default', createdAt: '2026-11-01T09:00:00Z' }],
+      }),
+      agent({
+        id: 'agent-new',
+        name: 'new-bot',
+        lastSeenAt: '2026-11-29T09:00:00Z',
+        viewerWorkflowIds: ['workflow-new'],
+        workflows: [
+          { id: 'workflow-later', name: 'Later', createdAt: '2026-11-29T10:00:00Z' },
+          { id: 'workflow-new', name: 'Default', createdAt: '2026-11-29T09:00:00Z' },
+        ],
+      }),
+      agent({
+        id: 'agent-off',
+        name: 'off-bot',
+        status: 'DISABLED',
+        lastSeenAt: '2026-11-30T09:00:00Z',
+        viewerWorkflowIds: ['workflow-off'],
+        workflows: [{ id: 'workflow-off', name: 'Default', createdAt: '2026-11-30T09:00:00Z' }],
+      }),
+      agent({
+        id: 'agent-closed',
+        name: 'closed-bot',
+        lastSeenAt: '2026-11-30T10:00:00Z',
+        viewerWorkflowIds: [],
+      }),
+    ])
+
+    await render(WITH_AGENTS)
+    // A finished CLI step starts closed.
+    await act(async () => {
+      Array.from(container.querySelectorAll('button'))
+        .find((candidate) => candidate.textContent?.includes('Install and set up the CLI'))
+        ?.click()
     })
 
-    await render({ ...GUIDE_PERMISSIONS, Agents: ['read'], AgentConnections: ['read'] })
-    const agentStep = Array.from(container.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Set up an AI Agent')
-    )
-    // A finished step starts closed.
-    expect(container.textContent).not.toContain('Turn on Phase AI where the tool runs')
-    await act(async () => agentStep?.click())
-
-    expect(container.textContent).toContain('Done: Create an Agent')
-    expect(container.textContent).toContain('Done: Add a Connection for a service it uses')
-    expect(container.textContent).toContain('Done: Turn on Phase AI where the tool runs')
-    expect(container.textContent).not.toContain('phase ai enable')
-    expect(link('Go to Agents')).toBeUndefined()
+    expect(container.textContent).toContain('--workflow workflow-new')
+    expect(container.textContent).toContain('Runs as you, for the Default Workflow of new-bot.')
   })
 
-  test('a member who cannot see Connections is not asked to add one', async () => {
-    mockQueries({})
+  test('with no Agent yet, the command names no Workflow and says where to make one', async () => {
+    mockQueries([])
 
-    await render({ ...GUIDE_PERMISSIONS, Agents: ['read'] })
+    await render(WITH_AGENTS)
 
-    expect(skipFor(GetAgentConnectionIds)).toBe(true)
-    expect(container.textContent).toContain('To do: Create an Agent')
-    expect(container.textContent).not.toContain('Add a Connection')
-    expect(link('Go to Agents')?.getAttribute('href')).toBe('/acme/agents/all')
+    expect(container.textContent).toContain('phase ai enable --harness claude-code')
+    expect(container.textContent).not.toContain('--workflow')
+    expect(link('Create an Agent')?.getAttribute('href')).toBe('/acme/agents/all')
   })
 
-  test('a member who cannot see Agents gets the guide without the Agent step', async () => {
-    mockQueries({})
+  test('a member who cannot see Agents gets the CLI step without the Agent parts', async () => {
+    mockQueries([])
 
     await render(GUIDE_PERMISSIONS)
+    // Signed in to the CLI is all this member's step asks, so it is done and starts closed.
+    expect(container.textContent).not.toContain('phase ai enable')
+    await act(async () => {
+      Array.from(container.querySelectorAll('button'))
+        .find((candidate) => candidate.textContent?.includes('Install and set up the CLI'))
+        ?.click()
+    })
 
     expect(skipFor(GetAgents)).toBe(true)
-    expect(skipFor(GetAgentConnectionIds)).toBe(true)
-    expect(stepTitles()).not.toContain('Set up an AI Agent')
-    expect(stepTitles()).toContain('Create an App')
+    expect(container.textContent).toContain('phase ai enable --harness claude-code')
+    expect(container.textContent).not.toContain('--workflow')
+    expect(link('Create an Agent')).toBeUndefined()
+  })
+
+  test('the CLI step is done once the CLI is signed in and Phase AI has run', async () => {
+    localStorage.setItem('hideGettingStartedGuide', 'true')
+    mockQueries([agent()])
+    await render(WITH_AGENTS)
+    // Signed in, but no Agent has been seen: only the App is done.
+    expect(hiddenGuideRow()?.textContent).toContain('1 of 4 steps done')
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    mockQueries([agent({ lastSeenAt: '2026-11-30T09:00:00Z' })])
+    await render(WITH_AGENTS)
+    expect(hiddenGuideRow()?.textContent).toContain('2 of 4 steps done')
   })
 
   test('Hide guide puts the guide away until Show guide, and this browser remembers it', async () => {
-    mockQueries({})
-    const button = (text: string) =>
-      Array.from(container.querySelectorAll('button')).find(
-        (candidate) => candidate.textContent?.trim() === text
-      )
+    mockQueries([])
 
     await render(GUIDE_PERMISSIONS)
     expect(hiddenGuideRow()).toBeNull()
     await act(async () => button('Hide guide')?.click())
 
-    // Folded into one line: the App and the CLI login are done, members and syncing are not.
+    // Folded into one line: the CLI login and the App are done, members and syncing are not.
     expect(stepTitles()).toEqual([])
     expect(hiddenGuideRow()?.textContent).toContain('Getting started')
     expect(hiddenGuideRow()?.textContent).toContain('2 of 4 steps done')
@@ -191,22 +288,10 @@ describe('Getting started on Home', () => {
 
     await act(async () => button('Show guide')?.click())
 
-    expect(stepTitles()).toContain('Create an App')
+    expect(stepTitles()).toContain('Install and set up the CLI')
     expect(hiddenGuideRow()).toBeNull()
     expect(button('Hide guide')).toBeDefined()
     expect(localStorage.getItem('hideGettingStartedGuide')).toBeNull()
-  })
-
-  test('the hidden guide counts the Agent step once it is fully set up', async () => {
-    localStorage.setItem('hideGettingStartedGuide', 'true')
-    mockQueries({
-      agents: [{ id: 'agent-1', lastSeenAt: '2026-11-30T09:00:00Z' }],
-      connections: [{ id: 'connection-1' }],
-    })
-
-    await render({ ...GUIDE_PERMISSIONS, Agents: ['read'], AgentConnections: ['read'] })
-
-    expect(hiddenGuideRow()?.textContent).toContain('3 of 5 steps done')
   })
 
   test('the hidden guide waits for its data before counting', async () => {

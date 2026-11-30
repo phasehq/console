@@ -11,7 +11,6 @@ import {
 } from 'react-icons/fa'
 import { GetDashboard } from '@/graphql/queries/getDashboard.gql'
 import { GetAgents } from '@/graphql/queries/agents/getAgents.gql'
-import { GetAgentConnectionIds } from '@/graphql/queries/agents/getAgentConnectionIds.gql'
 import { useQuery } from '@apollo/client'
 import { AppType, OrganisationType } from '@/apollo/graphql'
 import Link from 'next/link'
@@ -19,8 +18,10 @@ import { Button } from '../common/Button'
 import { CliInstallCommands } from './CliInstallCommands'
 import Spinner from '../common/Spinner'
 import { CliCommand } from './CliCommand'
+import { HarnessRunTabs } from './HarnessRunTabs'
 import { userHasPermission } from '@/utils/access/permissions'
 import { agentsPath } from '@/utils/agents/routes'
+import { isAgentActive } from '@/components/agents/AgentEnums'
 
 /** Not started, partly done (amber) or done (green). */
 const ProgressIcon = (props: { progress: string }) =>
@@ -123,6 +124,40 @@ const ChecklistItem = (props: { done: boolean; children: ReactNode }) => (
   </div>
 )
 
+type GuideAgent = {
+  name: string
+  status?: string | null
+  lastSeenAt?: string | null
+  createdAt?: string | null
+  viewerWorkflowIds?: string[] | null
+  workflows?: { id: string; name: string; createdAt?: string | null }[] | null
+}
+
+const timeOf = (value?: string | null) => (value ? new Date(value).getTime() : 0)
+
+/**
+ * The Workflow `phase ai enable` names for a personal login, which Phase AI needs one of: the
+ * oldest Workflow the viewer may run (an Agent is created with one) of the active Agent seen,
+ * or else made, most recently.
+ */
+const workflowForCli = (agents: GuideAgent[]) => {
+  const ordered = agents
+    .filter((agent) => isAgentActive(agent.status))
+    .sort(
+      (left, right) =>
+        timeOf(right.lastSeenAt) - timeOf(left.lastSeenAt) ||
+        timeOf(right.createdAt) - timeOf(left.createdAt)
+    )
+  for (const agent of ordered) {
+    const runnable = new Set(agent.viewerWorkflowIds ?? [])
+    const [workflow] = (agent.workflows ?? [])
+      .filter((candidate) => runnable.has(candidate.id))
+      .sort((left, right) => timeOf(left.createdAt) - timeOf(right.createdAt))
+    if (workflow) return { id: workflow.id, name: workflow.name, agentName: agent.name }
+  }
+  return null
+}
+
 export const GetStarted = (props: { organisation: OrganisationType }) => {
   const { organisation } = props
 
@@ -141,18 +176,11 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
     true
   )
   const userCanReadAgents = userHasPermission(organisation?.role?.permissions, 'Agents', 'read')
-  const userCanReadConnections = userHasPermission(
-    organisation?.role?.permissions,
-    'AgentConnections',
-    'read'
-  )
 
   const hasPermissionsForGuide =
     userCanReadApps && userCanReadMembers && userCanReadCredentials && userCanReadSyncs
-  // The Agent step is shown only to members who can see Agents; its Connection check
-  // only to those who can also see Connections.
-  const showAgentStep = hasPermissionsForGuide && userCanReadAgents
-  const showConnectionCheck = showAgentStep && userCanReadConnections
+  // Agents tell whether Phase AI has run, and which Workflow the CLI's commands name.
+  const canSeeAgents = hasPermissionsForGuide && userCanReadAgents
 
   const { data, loading: dashboardLoading } = useQuery(GetDashboard, {
     variables: { organisationId: organisation.id },
@@ -161,13 +189,9 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
   // The same query as the sidebar's Agents list, so it is usually already cached.
   const { data: agentsData, loading: agentsLoading } = useQuery(GetAgents, {
     variables: { organisationId: organisation.id },
-    skip: !showAgentStep,
+    skip: !canSeeAgents,
   })
-  const { data: connectionsData, loading: connectionsLoading } = useQuery(GetAgentConnectionIds, {
-    variables: { organisationId: organisation.id },
-    skip: !showConnectionCheck,
-  })
-  const loading = dashboardLoading || agentsLoading || connectionsLoading
+  const loading = dashboardLoading || agentsLoading
 
   const [showGuide, setShowGuide] = useState(true)
 
@@ -192,16 +216,14 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
 
   const cliSetup = data?.userTokens.length > 0
 
-  const agents: { lastSeenAt?: string | null }[] = agentsData?.agents ?? []
-  const agentCreated = agents.length > 0
-  const connectionAdded = (connectionsData?.agentConnections?.length ?? 0) > 0
+  const agents: GuideAgent[] = (agentsData?.agents ?? []).filter(Boolean)
   // An Agent is first seen when a Phase proxy running for it calls Phase.
-  const phaseAiOn = agents.some((agent) => Boolean(agent?.lastSeenAt))
-  const agentChecks = [agentCreated, ...(showConnectionCheck ? [connectionAdded] : []), phaseAiOn]
-  const agentChecksDone = agentChecks.filter(Boolean).length
-  const agentSetUp = agentChecksDone === agentChecks.length
-  const agentProgress = `${Math.round((agentChecksDone / agentChecks.length) * 100)}%`
-  const needsConnection = agentCreated && showConnectionCheck && !connectionAdded
+  const phaseAiOn = agents.some((agent) => Boolean(agent.lastSeenAt))
+  const cliWorkflow = workflowForCli(agents)
+  // The CLI step is done once the CLI is signed in and, where Agents can be seen, Phase AI has run.
+  const cliChecks = [cliSetup, ...(canSeeAgents ? [phaseAiOn] : [])]
+  const cliDone = cliChecks.every(Boolean)
+  const cliProgress = `${Math.round((cliChecks.filter(Boolean).length / cliChecks.length) * 100)}%`
 
   const memberInvited = data?.organisationInvites.length > 0
   const memberAdded = data?.organisationMembers.length > 1
@@ -221,8 +243,7 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
   const guideStarted: boolean =
     appCreated ||
     cliSetup ||
-    agentCreated ||
-    connectionAdded ||
+    agents.length > 0 ||
     phaseAiOn ||
     memberInvited ||
     memberAdded ||
@@ -231,15 +252,27 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
     syncCreated
 
   // One entry per step shown, true once that step is complete.
-  const stepsComplete = [
-    appCreated,
-    cliSetup,
-    ...(showAgentStep ? [agentSetUp] : []),
-    memberAdded,
-    syncCreated,
-  ]
+  const stepsComplete = [cliDone, appCreated, memberAdded, syncCreated]
   const stepsDone = stepsComplete.filter(Boolean).length
   const guideProgress = `${Math.round((stepsDone / stepsComplete.length) * 100)}%`
+
+  // A personal login runs Phase AI for one of an Agent's Workflows, so the command names one.
+  const workflowNote = cliWorkflow ? (
+    <p className="text-neutral-500">
+      Runs as you, for the {cliWorkflow.name} Workflow of {cliWorkflow.agentName}.
+    </p>
+  ) : canSeeAgents ? (
+    <p className="text-neutral-500">
+      Phase AI runs as you for one of an Agent&apos;s Workflows.{' '}
+      <Link
+        href={agentsPath(organisation.name, 'all')}
+        className="font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+      >
+        Create an Agent
+      </Link>{' '}
+      and its Workflow fills in here.
+    </p>
+  ) : null
 
   // Hidden until shown again: the choice is kept in this browser under the same key as before.
   const HideGuideButton = () => {
@@ -292,9 +325,9 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
         <div>
           <h1 className="text-black dark:text-white font-semibold text-base">Getting started</h1>
           <p className="text-neutral-500 text-xs">
-            Start using Phase by creating an App and setting up your local dev environment. Give
-            your AI tools an Agent so they can use your services without holding the keys, add your
-            team members to start collaborating, and set up syncing with third-party services.
+            Start by installing the Phase CLI and turning on Phase AI, so your AI tools can use your
+            services without holding the keys. Then create an App for your secrets, add your team
+            members to start collaborating, and set up syncing with third-party services.
           </p>
         </div>
         {/* Never squeezed: a squeezed button cuts its label off. */}
@@ -310,8 +343,56 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
       ) : (
         <div className="space-y-4">
           <TaskPanel
+            title="Install and set up the CLI"
+            defaultOpen={!cliDone}
+            progress={cliProgress}
+          >
+            <div className="space-y-4">
+              <div className="text-xs">
+                The Phase CLI brings Phase to your machine. With Phase AI turned on, your AI tools
+                reach your services through Phase, without holding the keys.
+              </div>
+
+              {/* Show as plain text step before completion */}
+              {!cliSetup && (
+                <>
+                  <div>
+                    <div className="my-4 text-xs">1. Install the Phase CLI</div>
+                    <CliInstallCommands />
+                  </div>
+                  <div className="space-y-3 text-xs">
+                    <div>2. Authenticate</div>
+                    <div>
+                      <CliCommand command="auth" />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Show as a completed step after completion */}
+              {cliSetup && (
+                <div className="my-4 space-y-2">
+                  <ChecklistItem done>Install the Phase CLI</ChecklistItem>
+                  <ChecklistItem done>Authenticate</ChecklistItem>
+                </div>
+              )}
+
+              <div className="space-y-3 text-xs">
+                <div>3. Turn on Phase AI for your AI tool</div>
+                <HarnessRunTabs workflowId={cliWorkflow?.id} workflowNote={workflowNote} />
+              </div>
+
+              <div className="flex gap-3">
+                <Link href="https://docs.phase.dev/cli/install" target="_blank">
+                  <Button variant="secondary">View Docs</Button>
+                </Link>
+              </div>
+            </div>
+          </TaskPanel>
+
+          <TaskPanel
             title="Create an App"
-            defaultOpen={!appCreated}
+            defaultOpen={!appCreated && guideStarted}
             progress={appCreated ? '100%' : '0%'}
           >
             <div className="space-y-4">
@@ -335,135 +416,6 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
               )}
             </div>
           </TaskPanel>
-
-          <TaskPanel
-            title="Install and set up the CLI"
-            defaultOpen={!cliSetup && guideStarted}
-            progress={cliSetup ? '100%' : '0%'}
-          >
-            <div className="space-y-4">
-              <div className="text-xs">
-                The Phase CLI is how you can integrate Phase with your local development
-                environment.
-              </div>
-
-              {/* Show as plain text step before completion */}
-              {!cliSetup && (
-                <>
-                  <div>
-                    <div className="my-4 text-xs">1. Install the Phase CLI</div>
-                    <CliInstallCommands />
-                  </div>
-                  <div className="space-y-3 text-xs">
-                    <div>2. Authenticate</div>
-                    <div>
-                      <CliCommand command="auth" />
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {/* Show as a completed step after completion */}
-              {cliSetup && (
-                <div className="my-4">
-                  <div className="space-y-3">
-                    <div className={clsx('flex items-center gap-2 text-xs', 'text-emerald-500')}>
-                      <FaCheckCircle />
-                      Install the Phase CLI
-                    </div>
-                  </div>
-                  <div className="space-y-3">
-                    <div className={clsx('flex items-center gap-2 text-xs', 'text-emerald-500')}>
-                      <FaCheckCircle />
-                      Authenticate
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-3 text-xs">
-                <div className="my-4">
-                  <div className="space-y-3">
-                    <div>3. Link your App</div>
-                    <div>
-                      <CliCommand command="init" />
-                    </div>
-                  </div>
-                </div>
-                <div className="my-4">
-                  <div className="space-y-3">
-                    <div>4. Start your application and inject secrets</div>
-                    <div>
-                      <CliCommand
-                        command="run <your_start_command>"
-                        comment="e.g., phase run yarn start"
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div className="flex gap-3">
-                  <Link href="https://docs.phase.dev/cli/install" target="_blank">
-                    <Button variant="secondary">View Docs</Button>
-                  </Link>
-                </div>
-              </div>
-            </div>
-          </TaskPanel>
-
-          {showAgentStep && (
-            <TaskPanel
-              title="Set up an AI Agent"
-              defaultOpen={!agentSetUp && guideStarted}
-              progress={agentProgress}
-            >
-              <div className="space-y-4">
-                <div className="text-xs">
-                  An Agent gives an AI tool such as Claude Code or Codex its own identity in Phase.
-                  Connect the services it uses, and Phase adds their credentials to its requests, so
-                  the tool does not need the keys.
-                </div>
-
-                <div className="space-y-2">
-                  <ChecklistItem done={agentCreated}>Create an Agent</ChecklistItem>
-                  {showConnectionCheck && (
-                    <ChecklistItem done={connectionAdded}>
-                      Add a Connection for a service it uses
-                    </ChecklistItem>
-                  )}
-                  <ChecklistItem done={phaseAiOn}>
-                    Turn on Phase AI where the tool runs
-                  </ChecklistItem>
-                </div>
-
-                {!phaseAiOn && (
-                  <div className="space-y-3 text-xs">
-                    <div>
-                      On the machine where the AI tool runs, sign in with the Agent&apos;s token,
-                      then turn on Phase AI:
-                    </div>
-                    <CliCommand command="auth --mode token" />
-                    <CliCommand command="ai enable" />
-                    <div className="text-neutral-500">
-                      The token is shown once, when you create the Agent. You can generate another
-                      on the Agent&apos;s page.
-                    </div>
-                  </div>
-                )}
-
-                {!agentSetUp && (
-                  <div className="flex gap-3">
-                    <Link
-                      href={agentsPath(organisation.name, needsConnection ? 'connections' : 'all')}
-                    >
-                      <Button variant="primary">
-                        {needsConnection ? 'Go to Connections' : 'Go to Agents'}
-                      </Button>
-                    </Link>
-                  </div>
-                )}
-              </div>
-            </TaskPanel>
-          )}
 
           <TaskPanel
             title="Add an Organisation member"
