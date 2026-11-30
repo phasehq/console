@@ -5,7 +5,6 @@ import clsx from 'clsx'
 import { FaTimes } from 'react-icons/fa'
 import { toast } from 'react-toastify'
 import { RevokeAgentTokenOp } from '@/graphql/mutations/agents/manageAgents.gql'
-import { Alert } from '@/components/common/Alert'
 import { ConfirmAgentAction } from '@/components/agents/AgentDialogs'
 import {
   AgentAccessDenied,
@@ -108,12 +107,6 @@ export default function AgentTokensPage() {
           </table>
         </div>
       )}
-      <Alert variant="info" icon size="sm">
-        <span className="text-xs">
-          Agent tokens are endpoint scoped. Token values are revealed once and never available from
-          this page.
-        </span>
-      </Alert>
     </div>
   )
 }
