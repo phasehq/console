@@ -1,6 +1,6 @@
 'use client'
 
-import { useContext, useEffect } from 'react'
+import { useContext, useEffect, useMemo } from 'react'
 import { useQuery } from '@apollo/client'
 import { organisationContext } from '@/contexts/organisationContext'
 import { userHasPermission } from '@/utils/access/permissions'
@@ -34,6 +34,44 @@ export function usePendingAgentRequestCount({ poll = false }: { poll?: boolean }
   })
   const count = data?.agentRequestQueue?.pendingCount
   return canRead && typeof count === 'number' && count > 0 ? count : 0
+}
+
+export type PendingAgentRequest = { id: string; title: string; kind: string; agentName: string }
+
+/**
+ * The newest pending requests that wait on this member, at most five: the count's own query
+ * holds them, so this reads the cache and makes no request of its own.
+ */
+export function usePendingAgentRequests(): PendingAgentRequest[] {
+  const { activeOrganisation: organisation } = useContext(organisationContext)
+  const canRead = useCanReadAgentRequests()
+  const { data } = useQuery(GetPendingAgentRequestCount, {
+    variables: { organisationId: organisation?.id },
+    skip: !organisation?.id || !canRead,
+    fetchPolicy: 'cache-only',
+  })
+  const requests = data?.agentRequestQueue?.requests
+  return useMemo(
+    () =>
+      canRead
+        ? (requests ?? [])
+            .filter(Boolean)
+            .map(
+              (request: {
+                id: string
+                title?: string | null
+                kind?: string | null
+                agent?: { name?: string | null } | null
+              }) => ({
+                id: request.id,
+                title: request.title ?? '',
+                kind: request.kind ?? '',
+                agentName: request.agent?.name ?? '',
+              })
+            )
+        : [],
+    [canRead, requests]
+  )
 }
 
 /** "(2) Apps · acme | Phase Console" while requests are pending. */

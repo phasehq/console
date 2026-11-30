@@ -5,6 +5,7 @@ query GetAgents($organisationId: ID!) {
     harnessType
     status
     lastSeenAt
+    createdAt
     tokenCount
     createdBy {
       id

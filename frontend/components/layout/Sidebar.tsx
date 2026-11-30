@@ -33,6 +33,7 @@ import { handleSignout } from '@/apollo/client'
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiOrganisationPlanChoices, AppType } from '@/apollo/graphql'
 import { GetApps } from '@/graphql/queries/getApps.gql'
+import { GetAgents } from '@/graphql/queries/agents/getAgents.gql'
 import { Menu, Popover, Transition } from '@headlessui/react'
 import { LogoWordMark } from '../common/LogoWordMark'
 import { Avatar } from '../common/Avatar'
@@ -52,15 +53,19 @@ import {
   SidebarBillingIssue,
   useBillingIssueNotice,
 } from '@/ee/billing/BillingIssueNotice'
-import { agentsPath, requestsPath } from '@/utils/agents/routes'
+import { agentRequestPath, agentsPath, requestsPath } from '@/utils/agents/routes'
 import {
   useCanReadAgentRequests,
   usePendingAgentRequestCount,
+  usePendingAgentRequests,
 } from '@/utils/agents/pendingRequests'
+import { agentRequestKindLabel } from '@/components/agents/AgentEnums'
 import { StageBadge } from '../common/StageBadge'
 
 type SidebarSubLinkT = {
   name: string
+  /** The tooltip, when it says more than the name */
+  hint?: string
   href: string
   active: boolean
   muted?: boolean
@@ -93,6 +98,23 @@ const AttentionDot = () => (
 )
 
 const MAX_SIDEBAR_APPS = 5
+const MAX_SIDEBAR_AGENTS = 5
+// The pending-request query holds this many: see getPendingAgentRequestCount.gql
+const MAX_SIDEBAR_REQUESTS = 5
+
+type SidebarAgent = {
+  id: string
+  name: string
+  lastSeenAt?: string | null
+  createdAt?: string | null
+}
+
+const timeOf = (value?: string | null) => (value ? Date.parse(value) || 0 : 0)
+
+// The most recently active Agents first; those never seen follow, newest first
+const byRecentActivity = (left: SidebarAgent, right: SidebarAgent) =>
+  timeOf(right.lastSeenAt) - timeOf(left.lastSeenAt) ||
+  timeOf(right.createdAt) - timeOf(left.createdAt)
 const OPEN_GROUPS_KEY = 'sidebar-groups'
 
 const ACTIVE_BG = 'bg-zinc-900/10 dark:bg-white/10'
@@ -159,7 +181,7 @@ const SidebarSubLinks = ({
         )}
         <Link
           href={sublink.href}
-          title={sublink.name}
+          title={sublink.hint ?? sublink.name}
           aria-current={sublink.active ? 'page' : undefined}
           className={clsx(
             'relative block truncate rounded-md px-2 py-0.5 text-xs font-medium transition ease',
@@ -955,8 +977,10 @@ const Sidebar = () => {
   const userCanReadApps = userHasPermission(permissions, 'Apps', 'read')
   const userCanReadLogStreams =
     userHasPermission(permissions, 'LogStreams', 'read') && userHasGlobalAccess(permissions)
+  const userCanReadAgents = userHasPermission(permissions, 'Agents', 'read')
   const canReadRequests = useCanReadAgentRequests()
   const pendingRequestCount = usePendingAgentRequestCount()
+  const pendingRequests = usePendingAgentRequests()
 
   const { data: appsData } = useQuery(GetApps, {
     variables: { organisationId: activeOrganisation?.id },
@@ -985,6 +1009,58 @@ const Sidebar = () => {
     return sublinks
   }, [appsData, team, section, page])
 
+  const { data: agentsData } = useQuery(GetAgents, {
+    variables: { organisationId: activeOrganisation?.id },
+    skip: !activeOrganisation || !userCanReadAgents,
+  })
+
+  // Like the apps: the few the member used last, the open one, then a link to the rest
+  const agentLinks = useMemo(() => {
+    const agents = ((agentsData?.agents as SidebarAgent[] | undefined) ?? [])
+      .filter(Boolean)
+      .sort(byRecentActivity)
+    const shown = agents.slice(0, MAX_SIDEBAR_AGENTS)
+    const openAgent = section === 'agents' ? agents.find((agent) => agent.id === page) : undefined
+    if (openAgent && !shown.includes(openAgent)) shown.push(openAgent)
+
+    const sublinks: SidebarSubLinkT[] = shown.map((agent) => ({
+      name: agent.name,
+      href: agentsPath(team, agent.id),
+      active: agent === openAgent,
+    }))
+    if (agents.length > shown.length)
+      sublinks.push({
+        name: `All agents (${agents.length})`,
+        href: agentsPath(team, 'all'),
+        active: false,
+        muted: true,
+      })
+    return sublinks
+  }, [agentsData, team, section, page])
+
+  // The newest pending requests, each opening straight on the Requests page
+  const requestLinks = useMemo(() => {
+    const sublinks: SidebarSubLinkT[] = pendingRequests
+      .slice(0, MAX_SIDEBAR_REQUESTS)
+      .map((request) => {
+        const name = request.title || agentRequestKindLabel(request.kind)
+        return {
+          name,
+          hint: request.agentName ? `${request.agentName}: ${name}` : name,
+          href: agentRequestPath(team, request.id),
+          active: false,
+        }
+      })
+    if (sublinks.length > 0 && pendingRequestCount > sublinks.length)
+      sublinks.push({
+        name: `All pending (${pendingRequestCount})`,
+        href: requestsPath(team),
+        active: false,
+        muted: true,
+      })
+    return sublinks
+  }, [pendingRequests, pendingRequestCount, team])
+
   const links: SidebarLinkT[] = [
     {
       name: 'Home',
@@ -1006,6 +1082,8 @@ const Sidebar = () => {
       href: agentsPath(team),
       icon: <FaRobot />,
       active: section === 'agents',
+      sublinks: agentLinks,
+      defaultOpen: true,
     },
     // Requests carry the pending count, and only show to members who can read them
     ...(canReadRequests
@@ -1015,6 +1093,8 @@ const Sidebar = () => {
             href: requestsPath(team),
             icon: <FaInbox />,
             active: section === 'requests',
+            sublinks: requestLinks,
+            defaultOpen: true,
             attention: pendingRequestCount
               ? {
                   count: pendingRequestCount,
