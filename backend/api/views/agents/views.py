@@ -72,6 +72,7 @@ from api.views.agents.base import (
 )
 from api.views.agents.runtime import (
     compose_context,
+    client_can_enforce,
     negotiate_client,
     prepare_workflow,
     resolve_runtime_capabilities,
@@ -468,16 +469,34 @@ def _request_reply(caller, agent_request, *, cooldown=False):
 class AgentRuntimeConfigView(AgentRuntimeAPIView):
     """``POST /v1/agents/runtime/config/``: what a proxy needs to run a
     Workflow, secrets included. A proxy calls it when it starts and whenever
-    it refreshes."""
+    it refreshes.
+
+    A proxy that is starting is refused when its client cannot enforce every
+    Connection of the Workflow, and told what it lacks. One that is already
+    running says ``refresh: true``: a Connection its client cannot enforce is
+    then left out and the rest keep working, so a Connection granted later
+    never stops a proxy that could run before it.
+    """
 
     renderer_classes = [ProviderRulesJSONRenderer]
 
     def post(self, request):
         caller = resolve_runtime_caller(request, run_required=True)
+        refresh = request.data.get("refresh", False)
+        if not isinstance(refresh, bool):
+            raise AgentRuntimeError("invalid_refresh", "refresh must be true or false.")
 
         def build(caller):
             prepared = prepare_workflow(caller.workflow)
-            negotiate_client(caller.client, prepared)
+            if refresh:
+                # The client itself is still checked; only what it cannot
+                # enforce is left out.
+                negotiate_client(caller.client, [])
+                prepared = [
+                    item for item in prepared if client_can_enforce(caller.client, item)
+                ]
+            else:
+                negotiate_client(caller.client, prepared)
             return resolve_workflow_config(caller, prepared)
 
         generation, config = _confirmed_config(caller, build)

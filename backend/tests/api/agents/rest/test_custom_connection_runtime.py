@@ -355,9 +355,9 @@ def test_features_must_be_a_list_of_strings(space):
 
 
 def test_a_client_that_cannot_enforce_a_connection_granted_since_is_not_sent_it(db):
-    """A refresh is the same call as a start, checked against the client it
-    names: a client that never said it could enforce a custom Connection is
-    refused its config once one is granted, and its context leaves it out."""
+    """A proxy that is running is not stopped by a Connection granted later
+    that its client cannot enforce: its refresh leaves that Connection out,
+    and so does its context. The same client starting again is refused."""
 
     space = workspace("late-grant")
     old = member_client(space)
@@ -368,12 +368,15 @@ def test_a_client_that_cannot_enforce_a_connection_granted_since_is_not_sent_it(
 
     grant(space, custom_connection(space))
 
+    assert _again(old, refresh=True).json()["connections"] == []
     refusal = _again(old, expect=400).json()["error"]
     assert refusal["code"] == "client_capability_mismatch"
     assert refusal["details"]["missingFeatures"] == ["injection_list", "when_absent"]
     for secret in SECRETS.values():
         assert secret not in str(refusal)
     assert _only(_again(new).json())["serviceType"] == "http"
+    assert _only(_again(new, refresh=True).json())["serviceType"] == "http"
+    assert _again(new, expect=400, refresh="yes").json()["error"]["code"] == "invalid_refresh"
     assert "Example API" not in _again(old, "context").json()["markdown"]
     assert "Example API" in _again(new, "context").json()["markdown"]
 
