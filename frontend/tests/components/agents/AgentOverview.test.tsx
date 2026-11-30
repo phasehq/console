@@ -116,6 +116,31 @@ describe('AgentOverview', () => {
     expect(rows(card('Members'))).toEqual(['ADAda Developer2 Workflows', 'LLin1 Workflow'])
   })
 
+  test('counts and lists owners and admins in Members, as the Members tab does', async () => {
+    await render({
+      globalAccessMembers: [
+        { id: 'owner-1', fullName: 'Nimish', email: 'owner@example.com', role: { name: 'Owner' } },
+      ],
+    })
+
+    expect(card('Members').querySelector('h3')!.textContent).toBe('Members3')
+    expect(rows(card('Members'))).toEqual([
+      'NNimishOwnerAll Workflows',
+      'ADAda Developer2 Workflows',
+      'LLin1 Workflow',
+    ])
+  })
+
+  test('counts an owner alone as one member, not as none', async () => {
+    ;(useQuery as jest.Mock).mockReturnValue({ data: { agentMemberships: [] } })
+    await render({
+      globalAccessMembers: [{ id: 'owner-1', fullName: 'Nimish', role: { name: 'Owner' } }],
+    })
+
+    expect(card('Members').querySelector('h3')!.textContent).toBe('Members1')
+    expect(card('Members').textContent).not.toContain('No members assigned')
+  })
+
   test('puts View all at the bottom of each card, opening its tab', async () => {
     await render()
 

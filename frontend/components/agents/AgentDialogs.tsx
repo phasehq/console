@@ -451,13 +451,14 @@ export function AgentNameField({
     }
   }
 
-  if (!canUpdate) return <h2 className="truncate text-base font-medium">{agent.name}</h2>
+  if (!canUpdate) return <span className="block truncate font-medium">{agent.name}</span>
 
+  // Edited in place in its Settings row: it reads as text until hovered or focused.
   return (
-    <h2 className="group relative w-full max-w-md">
+    <div className="group relative w-full max-w-md">
       <input
         aria-label="Agent name"
-        className="custom -ml-2 w-full rounded-lg bg-transparent px-2 py-0.5 text-base font-medium transition ease hover:bg-neutral-500/10 focus:bg-neutral-500/10 focus:outline-none"
+        className="custom -ml-2 w-full rounded-lg bg-transparent px-2 py-1 text-sm font-medium transition ease hover:bg-neutral-500/10 focus:bg-neutral-500/10 focus:outline-none"
         value={draft ?? agent.name}
         maxLength={64}
         onChange={(event) => setDraft(event.target.value)}
@@ -484,7 +485,7 @@ export function AgentNameField({
           className="pointer-events-none absolute inset-y-0 right-2 my-auto text-neutral-500 opacity-0 transition ease group-hover:opacity-100"
         />
       )}
-    </h2>
+    </div>
   )
 }
 

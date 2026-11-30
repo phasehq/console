@@ -8,14 +8,9 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   FaChevronLeft,
-  FaClock,
-  FaEdit,
   FaKey,
   FaLayerGroup,
-  FaPause,
-  FaPlay,
   FaPlug,
-  FaServer,
   FaTerminal,
   FaTimes,
   FaTrashAlt,
@@ -42,6 +37,7 @@ import CopyButton from '@/components/common/CopyButton'
 import { agentHarnessMeta, agentServiceMeta } from '@/components/agents/AgentBrandIcons'
 import { AgentEventLog } from '@/components/agents/AgentEventLog'
 import { AgentOverview } from '@/components/agents/AgentOverview'
+import { AgentSettings } from '@/components/agents/AgentSettings'
 import {
   EditGrantExpiryDialog,
   ExpiredConnections,
@@ -71,11 +67,8 @@ import {
   type AgentHostRulesMode,
 } from '@/components/agents/AgentConnectionHostRules'
 import {
-  AgentHarnessDialog,
-  AgentNameField,
   ConfirmAgentAction,
   CreateWorkflowDialog,
-  DeleteAgentDialog,
   EditWorkflowDialog,
   GrantWorkflowDialog,
   MintAgentTokenDialog,
@@ -294,7 +287,7 @@ export default function AgentDetailPage(props: {
   )
 
   useEffect(() => {
-    const tabIndex = ['overview', 'workflows', 'logs', 'tokens', 'members'].indexOf(
+    const tabIndex = ['overview', 'workflows', 'logs', 'tokens', 'members', 'settings'].indexOf(
       requestedTab?.toLowerCase() || ''
     )
     if (tabIndex >= 0) setSelectedTab(tabIndex)
@@ -330,7 +323,7 @@ export default function AgentDetailPage(props: {
   const harness = agentHarnessMeta(agent.harnessType)
   const HarnessIcon = harness.Icon
   const harnessTile = (
-    <span className="grid size-20 shrink-0 place-items-center rounded-2xl border border-neutral-500/20 bg-neutral-500/5 transition ease group-hover/tile:border-neutral-500/40">
+    <span className="grid size-20 shrink-0 place-items-center rounded-2xl border border-neutral-500/20 bg-neutral-500/5">
       <HarnessIcon
         role="img"
         aria-label={`${harness.label} harness`}
@@ -348,61 +341,6 @@ export default function AgentDetailPage(props: {
     />
   ) : null
 
-  const dangerZone =
-    canUpdate || canDelete ? (
-      <section aria-label="Danger Zone" className="space-y-2 border-t border-neutral-500/40 pt-4">
-        <div>
-          <div className="text-base font-medium">Danger Zone</div>
-          <div className="text-sm text-neutral-500">
-            These actions take effect immediately and may cut off work in progress.
-          </div>
-        </div>
-        {canUpdate && (
-          // Disabling is reversible, so it is amber, not red; enabling carries no warning at all.
-          <div
-            className={clsx(
-              'flex items-center justify-between gap-4 rounded-lg p-3 ring-1 ring-inset',
-              agentActive ? 'bg-amber-400/10 ring-amber-500/40' : 'ring-neutral-500/20'
-            )}
-          >
-            <div>
-              <div className="text-sm font-medium">
-                {agentActive ? 'Disable Agent' : 'Enable Agent'}
-              </div>
-              <div className="text-xs text-neutral-500">
-                {agentActive
-                  ? 'Its tokens stop working until it is enabled again.'
-                  : 'Let its tokens work again.'}
-              </div>
-            </div>
-            <Button
-              variant={agentActive ? 'warning' : 'primary'}
-              icon={agentActive ? FaPause : FaPlay}
-              isLoading={updating}
-              onClick={toggleStatus}
-            >
-              {agentActive ? 'Disable' : 'Enable'}
-            </Button>
-          </div>
-        )}
-        {canDelete && (
-          <div className="flex items-center justify-between gap-4 rounded-lg bg-red-400/10 p-3 ring-1 ring-inset ring-red-500/40">
-            <div>
-              <div className="text-sm font-medium text-red-400">Delete Agent</div>
-              <div className="text-xs text-neutral-500">
-                Permanently delete this Agent, its Workflows and its tokens.
-              </div>
-            </div>
-            <DeleteAgentDialog
-              agentId={agent.id}
-              agentName={agent.name}
-              onDeleted={() => router.replace(agentsPath(params.team, 'all'))}
-            />
-          </div>
-        )}
-      </section>
-    ) : null
-
   const tabs: Array<{ name: string; count?: number | string; pending?: number }> = [
     { name: 'Overview' },
     { name: 'Workflows', count: workflows.length, pending: pendingRequests.length },
@@ -413,6 +351,8 @@ export default function AgentDetailPage(props: {
       name: 'Members',
       count: canReadMembers ? agent.memberships.length + globalAccessMembers.length : '—',
     },
+    // Name, harness, encryption, status and deletion, as an App's Settings page has them.
+    { name: 'Settings' },
   ]
 
   return (
@@ -423,67 +363,22 @@ export default function AgentDetailPage(props: {
       >
         <FaChevronLeft /> Back to Agents
       </Link>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex min-w-0 flex-1 items-center gap-4">
-          {canUpdate ? (
-            <AgentHarnessDialog agent={agent}>
-              {(open) => (
-                <button
-                  type="button"
-                  onClick={open}
-                  title="Change harness"
-                  aria-label={`Change harness (${harness.label})`}
-                  className="group/tile relative shrink-0 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                >
-                  {harnessTile}
-                  <span className="absolute -bottom-1 -right-1 grid size-6 place-items-center rounded-full bg-white text-neutral-500 opacity-0 shadow ring-1 ring-neutral-500/20 transition ease group-hover/tile:opacity-100 group-focus-visible/tile:opacity-100 dark:bg-zinc-800">
-                    <FaEdit className="size-3" />
-                  </span>
-                </button>
-              )}
-            </AgentHarnessDialog>
-          ) : (
-            harnessTile
-          )}
-          <div className="min-w-0 flex-1 space-y-1">
-            <AgentNameField agent={agent} canUpdate={canUpdate} />
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Offsets the ghost button's padding so the ID lines up with the name. */}
-              <div className="-ml-3">
-                <CopyButton
-                  value={agent.id}
-                  buttonVariant="ghost"
-                  title="Copy Agent ID to clipboard"
-                >
-                  <span className="font-mono text-xs text-neutral-500">{agent.id}</span>
-                </CopyButton>
-              </div>
-              <AgentBadge tone={agentActive ? 'green' : 'red'}>
-                {humanizeAgentValue(agent.status)}
-              </AgentBadge>
-              <AgentBadge>{harness.label}</AgentBadge>
+      <div className="flex min-w-0 items-center gap-4">
+        {harnessTile}
+        <div className="min-w-0 flex-1 space-y-1">
+          <h2 className="truncate text-lg font-semibold">{agent.name}</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Offsets the ghost button's padding so the ID lines up with the name. */}
+            <div className="-ml-3">
+              <CopyButton value={agent.id} buttonVariant="ghost" title="Copy Agent ID to clipboard">
+                <span className="font-mono text-xs text-neutral-500">{agent.id}</span>
+              </CopyButton>
             </div>
+            <AgentBadge tone={agentActive ? 'green' : 'red'}>
+              {humanizeAgentValue(agent.status)}
+            </AgentBadge>
+            <AgentBadge>{harness.label}</AgentBadge>
           </div>
-        </div>
-        <div className="flex shrink-0 flex-col gap-1 text-xs text-neutral-500 sm:items-end sm:text-right">
-          <span className="flex items-center gap-2 text-sm">
-            <FaServer className="text-sky-500" />
-            <span className="font-medium text-zinc-900 dark:text-zinc-100">Server-side KMS</span>
-          </span>
-          <span>
-            Created <AgentTime value={agent.createdAt} fallback="at an unknown time" /> by{' '}
-            {agent.createdBy?.fullName || agent.createdBy?.email || 'Unknown'}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <FaClock aria-hidden="true" />
-            {agent.lastSeenAt ? (
-              <span>
-                Last seen <AgentTime value={agent.lastSeenAt} />
-              </span>
-            ) : (
-              'Never seen'
-            )}
-          </span>
         </div>
       </div>
 
@@ -541,10 +436,10 @@ export default function AgentDetailPage(props: {
               pendingRequests={pendingRequests}
               canReadTokens={canReadTokens}
               canReadMembers={canReadMembers}
+              globalAccessMembers={canReadMembers ? globalAccessMembers : []}
               now={now}
               onOpenTab={(name) => setSelectedTab(tabs.findIndex((tab) => tab.name === name))}
             />
-            {dangerZone}
           </Tab.Panel>
           <Tab.Panel className="space-y-4">
             {workflows.length === 0 ? (
@@ -941,6 +836,17 @@ export default function AgentDetailPage(props: {
               workflows={workflows.map(({ id, name }) => ({ id, name }))}
               canReadMembers={canReadMembers}
               canManageMembers={agent.canManageMembers}
+            />
+          </Tab.Panel>
+          <Tab.Panel>
+            <AgentSettings
+              agent={agent}
+              active={agentActive}
+              canUpdate={canUpdate}
+              canDelete={canDelete}
+              updating={updating}
+              onToggleStatus={toggleStatus}
+              onDeleted={() => router.replace(agentsPath(params.team, 'all'))}
             />
           </Tab.Panel>
         </Tab.Panels>

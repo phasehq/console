@@ -42,6 +42,15 @@ type OverviewMembership = {
   workflows: Array<{ id: string }>
 }
 
+/** An owner or admin, who reaches every Workflow through their role. */
+type OverviewGlobalMember = {
+  id: string
+  email?: string | null
+  fullName?: string | null
+  avatarUrl?: string | null
+  role?: { name?: string | null } | null
+}
+
 const LIST_LIMIT = 5
 const PENDING_LIMIT = 3
 
@@ -176,6 +185,7 @@ export function AgentOverview({
   pendingRequests,
   canReadTokens,
   canReadMembers,
+  globalAccessMembers = [],
   now,
   onOpenTab,
 }: {
@@ -187,6 +197,8 @@ export function AgentOverview({
   pendingRequests: MeshRequestChip[]
   canReadTokens: boolean
   canReadMembers: boolean
+  /** Owners and admins, as the Members tab counts them beside the assigned members. */
+  globalAccessMembers?: OverviewGlobalMember[]
   now: number
   onOpenTab: (tab: AgentOverviewTab) => void
 }) {
@@ -197,6 +209,42 @@ export function AgentOverview({
     fetchPolicy: 'cache-and-network',
   })
   const memberships: OverviewMembership[] = (membersData?.agentMemberships || []).filter(Boolean)
+  // The same people, in the same order, as the Members tab: owners and admins, then assignments.
+  const memberRows: ReactNode[] = [
+    ...globalAccessMembers.map((member) => (
+      <li key={`role-${member.id}`} className="flex items-center justify-between gap-3 py-2">
+        <span className="flex min-w-0 items-center gap-2">
+          <Avatar member={member as OrganisationMemberType} size="sm" showTitle={false} />
+          <span className="min-w-0">
+            <span className="block truncate text-xs font-medium">
+              {member.fullName || member.email}
+            </span>
+            {member.role?.name && (
+              <span className="block truncate text-2xs text-neutral-500">{member.role.name}</span>
+            )}
+          </span>
+        </span>
+        <span className="shrink-0 text-2xs text-neutral-500">All Workflows</span>
+      </li>
+    )),
+    ...memberships.map((membership) => (
+      <li key={membership.id} className="flex items-center justify-between gap-3 py-2">
+        <span className="flex min-w-0 items-center gap-2">
+          <Avatar
+            member={membership.member as OrganisationMemberType}
+            size="sm"
+            showTitle={false}
+          />
+          <span className="truncate text-xs font-medium">
+            {membership.member.fullName || membership.member.email}
+          </span>
+        </span>
+        <span className="shrink-0 text-2xs text-neutral-500">
+          {plural(membership.workflows.length, 'Workflow')}
+        </span>
+      </li>
+    )),
+  ]
   const pendingByWorkflow = new Map<string, number>()
   for (const request of pendingRequests) {
     if (request.workflowId) {
@@ -293,33 +341,17 @@ export function AgentOverview({
         <SummaryCard
           title="Members"
           icon={FaUsers}
-          count={canReadMembers ? memberships.length : undefined}
+          count={canReadMembers ? memberRows.length : undefined}
           onOpen={() => onOpenTab('Members')}
         >
           {!canReadMembers ? (
             <Muted>Members are restricted for your role.</Muted>
-          ) : memberships.length === 0 ? (
+          ) : memberRows.length === 0 ? (
             <Muted>No members assigned. Owners and admins have access.</Muted>
           ) : (
             <SummaryList
-              more={memberships.length - LIST_LIMIT}
-              items={memberships.slice(0, LIST_LIMIT).map((membership) => (
-                <li key={membership.id} className="flex items-center justify-between gap-3 py-2">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <Avatar
-                      member={membership.member as OrganisationMemberType}
-                      size="sm"
-                      showTitle={false}
-                    />
-                    <span className="truncate text-xs font-medium">
-                      {membership.member.fullName || membership.member.email}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-2xs text-neutral-500">
-                    {plural(membership.workflows.length, 'Workflow')}
-                  </span>
-                </li>
-              ))}
+              more={memberRows.length - LIST_LIMIT}
+              items={memberRows.slice(0, LIST_LIMIT)}
             />
           )}
         </SummaryCard>

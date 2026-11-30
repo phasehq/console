@@ -502,7 +502,7 @@ describe('Agent page', () => {
 
     expect(
       within(container, '[role="tab"]').map((element) => element.textContent?.split(' ')[0])
-    ).toEqual(['Overview', 'Workflows', 'Logs', 'Tokens', 'Members'])
+    ).toEqual(['Overview', 'Workflows', 'Logs', 'Tokens', 'Members', 'Settings'])
     expect(tab('Overview').getAttribute('aria-selected')).toBe('true')
     expect(container.textContent).not.toMatch(/session/i)
     const detail = (useQuery as jest.Mock).mock.calls.find(([query]) => query === GetAgentDetail)!
@@ -545,34 +545,47 @@ describe('Agent page', () => {
     expect(grant.className).toContain('px-4')
   })
 
-  test('keeps Disable and Delete in the danger zone, not the header', async () => {
+  test("keeps the settings in a Settings tab laid out like an App's", async () => {
     setPermissions({ Agents: ['read', 'update', 'delete'] })
     mockDetail([workflow('default-workflow', 'Default', '2026-09-01T00:00:00Z', [staging])])
 
-    await render()
+    await render('settings')
 
+    expect(tab('Settings').getAttribute('aria-selected')).toBe('true')
+    expect(
+      within(container, 'section[aria-label]').map((element) => element.getAttribute('aria-label'))
+    ).toEqual(['Agent', 'Encryption', 'Danger Zone'])
+    const agentSection = container.querySelector<HTMLElement>('section[aria-label="Agent"]')!
+    expect(agentSection.textContent).toContain('by Rohan')
+    expect(agentSection.textContent).toContain('Never seen')
+    expect(agentSection.textContent).toContain('agent-1')
+    expect(button(agentSection, 'Change').getAttribute('aria-label')).toBe('Change harness')
+    expect(container.querySelector('section[aria-label="Encryption"]')!.textContent).toContain(
+      'Server-side KMS'
+    )
+
+    // Both actions sit in the Danger Zone. Disabling is reversible and for emergencies: a plain
+    // row that says when to use it and what it does, and only its button is amber.
     const danger = container.querySelector<HTMLElement>('section[aria-label="Danger Zone"]')!
-    expect(danger.textContent).toContain(
-      'These actions take effect immediately and may cut off work in progress.'
-    )
-    expect(danger.textContent).toContain('Disable Agent')
-    expect(danger.textContent).toContain('Its tokens stop working until it is enabled again.')
-    expect(danger.textContent).toContain('stub-delete-agent')
-    expect(container.textContent?.match(/stub-delete-agent/g)).toHaveLength(1)
-    // Only deleting is irreversible, so only its row is red; disabling is amber, in the same shape.
-    const disableRow = button(danger, 'Disable').parentElement!
-    const deleteRow = button(danger, 'stub-delete-agent').parentElement!
-    expect(disableRow.className).not.toContain('red')
+    const disable = button(danger, 'Disable')
+    const disableRow = disable.closest<HTMLElement>('.rounded-lg')!
+    expect(disableRow.textContent).toContain('Disable Agent')
+    expect(disableRow.textContent).toContain('For emergencies')
+    expect(disableRow.textContent).toContain('Its tokens are refused straight away')
+    expect(disableRow.textContent).toContain('within 15 seconds')
+    expect(disableRow.textContent).toContain('Nothing is deleted')
+    expect(disable.className).toContain('bg-amber-700')
     expect(disableRow.className.split(' ')).toEqual(
-      expect.arrayContaining([
-        'rounded-lg',
-        'bg-amber-400/10',
-        'p-3',
-        'ring-1',
-        'ring-inset',
-        'ring-amber-500/40',
-      ])
+      expect.arrayContaining(['rounded-lg', 'p-3', 'ring-1', 'ring-inset', 'ring-neutral-500/20'])
     )
+    expect(disableRow.className).not.toMatch(/amber|red|bg-/)
+    // The button never shares a squeezed row with the text.
+    expect(disable.parentElement!.className).toContain('shrink-0')
+
+    // Only deleting is irreversible, so only its row is red.
+    expect(container.textContent?.match(/stub-delete-agent/g)).toHaveLength(1)
+    const deleteRow = button(danger, 'stub-delete-agent').closest<HTMLElement>('.rounded-lg')!
+    expect(deleteRow).not.toBe(disableRow)
     expect(deleteRow.className.split(' ')).toEqual(
       expect.arrayContaining([
         'rounded-lg',
@@ -583,15 +596,9 @@ describe('Agent page', () => {
         'ring-red-500/40',
       ])
     )
-    // Neither is a filled card.
-    expect(disableRow.className).not.toMatch(/bg-neutral|bg-zinc|shadow/)
-    // The stat cards are gone; the header carries the metadata instead.
-    expect(container.textContent).not.toContain('Connections granted')
-    expect(container.textContent).toContain('by Rohan')
-    expect(container.textContent).toContain('Never seen')
   })
 
-  test('offers Enable for a disabled Agent in a plain outlined row with no tint', async () => {
+  test('offers Enable for a disabled Agent in the same plain row of the Danger Zone', async () => {
     setPermissions({ Agents: ['read', 'update', 'delete'] })
     mockDetail(
       [workflow('default-workflow', 'Default', '2026-09-01T00:00:00Z', [staging])],
@@ -600,19 +607,33 @@ describe('Agent page', () => {
       'DISABLED'
     )
 
-    await render()
+    await render('settings')
 
     const danger = container.querySelector<HTMLElement>('section[aria-label="Danger Zone"]')!
-    expect(danger.textContent).toContain('Enable Agent')
-    expect(danger.textContent).toContain('Let its tokens work again.')
-    const enableRow = button(danger, 'Enable').parentElement!
+    const enable = button(danger, 'Enable')
+    const enableRow = enable.closest<HTMLElement>('.rounded-lg')!
+    expect(enableRow.textContent).toContain('Enable Agent')
+    expect(enableRow.textContent).toContain('Its tokens and Workflows work again')
+    expect(enable.className).not.toContain('amber')
     expect(enableRow.className.split(' ')).toEqual(
       expect.arrayContaining(['rounded-lg', 'p-3', 'ring-1', 'ring-inset', 'ring-neutral-500/20'])
     )
     expect(enableRow.className).not.toMatch(/amber|bg-/)
   })
 
-  test('opens on the Overview, the only tab with the danger zone', async () => {
+  test('shows read-only settings, with no Danger Zone, to members who cannot change the Agent', async () => {
+    setPermissions({ Agents: ['read'] })
+    mockDetail([workflow('default-workflow', 'Default', '2026-09-01T00:00:00Z', [staging])])
+
+    await render('settings')
+
+    expect(
+      within(container, 'section[aria-label]').map((element) => element.getAttribute('aria-label'))
+    ).toEqual(['Agent', 'Encryption'])
+    expect(button(container, 'Change')).toBeUndefined()
+  })
+
+  test('opens on the Overview, which carries neither settings nor the danger zone', async () => {
     setPermissions({ Agents: ['read', 'update', 'delete'] })
     mockDetail(
       [workflow('default-workflow', 'Default', '2026-09-01T00:00:00Z', [staging])],
@@ -634,16 +655,22 @@ describe('Agent page', () => {
     expect(tab('Overview').getAttribute('aria-selected')).toBe('true')
     // The log shows its own live state, so its tab has no count.
     expect(tab('Logs').textContent).toBe('Logs')
+    expect(tab('Settings').textContent).toBe('Settings')
     expect(container.querySelector('section[aria-label="Tokens"]')!.textContent).toContain(
       'ops-runner'
     )
-    expect(container.querySelector('section[aria-label="Danger Zone"]')).not.toBeNull()
+    expect(container.querySelector('section[aria-label="Danger Zone"]')).toBeNull()
+    // The header is the Agent's identity; the rest of its metadata is in Settings.
+    expect(container.textContent).not.toContain('Server-side KMS')
+    expect(container.textContent).not.toContain('by Rohan')
+    expect(container.textContent).not.toContain('Never seen')
+    expect(container.textContent).toContain('platform-ops')
+    expect(container.querySelector('input[aria-label="Agent name"]')).toBeNull()
 
-    // View all opens the matching tab, which has no danger zone.
+    // View all opens the matching tab.
     await act(async () => button(container, 'View all').click())
     expect(tab('Workflows').getAttribute('aria-selected')).toBe('true')
     expect(section('Default')).not.toBeNull()
-    expect(container.querySelector('section[aria-label="Danger Zone"]')).toBeNull()
 
     await render('tokens')
     expect(tab('Tokens').getAttribute('aria-selected')).toBe('true')

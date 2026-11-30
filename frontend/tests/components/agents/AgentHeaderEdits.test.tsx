@@ -155,7 +155,7 @@ describe('Agent header edits', () => {
     await renderName('release-assistant', false)
 
     expect(nameInput()).toBeNull()
-    expect(container.querySelector('h2')!.textContent).toBe('release-assistant')
+    expect(container.textContent).toBe('release-assistant')
   })
 
   test('the harness dialog opens on the current harness and saves a new one', async () => {
