@@ -1222,7 +1222,7 @@ const passkeyDetails = (passkey: Passkey, rpId: string) => {
 }
 
 const PasskeyDetailsDialog = ({ passkey, rpId }: { passkey: Passkey; rpId: string }) => {
-  const { theme } = useContext(ThemeContext)
+  const { resolvedTheme } = useContext(ThemeContext)
   const { label } = passkeyKindInfo(passkey.kind)
   const Icon = passkeyIcon(passkey.kind, passkey.authenticatorName)
   const details = JSON.stringify(passkeyDetails(passkey, rpId), null, 2)
@@ -1263,7 +1263,7 @@ const PasskeyDetailsDialog = ({ passkey, rpId }: { passkey: Passkey; rpId: strin
           <div className="ph-no-capture">
             <SyntaxHighlighter
               language="json"
-              style={theme === 'dark' ? vscDarkPlus : coldarkCold}
+              style={resolvedTheme === 'dark' ? vscDarkPlus : coldarkCold}
               wrapLongLines
               customStyle={{
                 margin: 0,
@@ -1275,7 +1275,7 @@ const PasskeyDetailsDialog = ({ passkey, rpId }: { passkey: Passkey; rpId: strin
                 fontSize: '0.75rem',
                 lineHeight: '1.5',
                 fontFamily: 'var(--font-jetbrains-mono)',
-                background: theme === 'dark' ? '#171717' : '#e4e4e7',
+                background: resolvedTheme === 'dark' ? '#171717' : '#e4e4e7',
               }}
               codeTagProps={{
                 style: {
