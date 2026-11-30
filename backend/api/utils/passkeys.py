@@ -93,9 +93,14 @@ def suggested_name(user, aaguid, kind):
     base = (authenticator_name(aaguid) or _KIND_LABELS[kind])[
         : PASSKEY_NAME_MAX_LENGTH - 4
     ]
-    taken = set(UserPasskey.objects.filter(user=user).values_list("name", flat=True))
+    taken = {
+        existing.casefold()
+        for existing in UserPasskey.objects.filter(user=user).values_list(
+            "name", flat=True
+        )
+    }
     name, n = base, 2
-    while name in taken:
+    while name.casefold() in taken:
         name, n = f"{base} {n}", n + 1
     return name
 

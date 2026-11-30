@@ -792,6 +792,9 @@ class PasskeyDescriptionTest(PasskeyTestCase):
         self.models.passkey.create(user=self.user, name="Bitwarden", credential_id="a", public_key=b"")
         self.assertEqual(suggested_name(self.user, aaguid, "synced"), "Bitwarden 2")
         self.assertEqual(suggested_name(self.user, None, "security_key"), "Hardware security key")
+        # Names are unique ignoring case, so the suggestion must be too.
+        self.models.passkey.create(user=self.user, name="bitwarden 2", credential_id="b", public_key=b"")
+        self.assertEqual(suggested_name(self.user, aaguid, "synced"), "Bitwarden 3")
 
     def test_public_key_as_jwk(self):
         from api.utils.passkeys import public_key_jwk, registration_options, verify_registration
