@@ -22,6 +22,32 @@ import { CliCommand } from './CliCommand'
 import { userHasPermission } from '@/utils/access/permissions'
 import { agentsPath } from '@/utils/agents/routes'
 
+/** Not started, partly done (amber) or done (green). */
+const ProgressIcon = (props: { progress: string }) =>
+  props.progress === '100%' ? (
+    <FaCheckCircle className="text-emerald-500" />
+  ) : props.progress === '0%' ? (
+    <FaRegCircle className="text-neutral-500" />
+  ) : (
+    <FaRegDotCircle className="text-amber-500" />
+  )
+
+/* Deliberately minimal paint — two solid rects, no radius/clip/shadow/
+   transform on the bar itself (the card root's overflow-hidden rounds it).
+   Fancier variants (scaleX fill, rounded inset ring) mis-rasterized in
+   Firefox as a partially thinner bar. */
+const ProgressBar = (props: { progress: string }) => (
+  <div className="h-0.5 w-full bg-neutral-300 dark:bg-neutral-600">
+    <div
+      className={clsx(
+        'h-full transition-all ease',
+        props.progress === '100%' ? 'bg-emerald-500' : 'bg-amber-500'
+      )}
+      style={{ width: props.progress }}
+    ></div>
+  </div>
+)
+
 const TaskPanel = (props: {
   title: string
   progress: string
@@ -29,10 +55,6 @@ const TaskPanel = (props: {
   children: ReactNode
 }) => {
   const { title, progress, defaultOpen, children } = props
-
-  const progressBarColor = progress === '100%' ? 'bg-emerald-500' : 'bg-amber-500'
-
-  const isComplete = progress === '100%'
 
   return (
     <Disclosure
@@ -55,13 +77,7 @@ const TaskPanel = (props: {
                 )}
               >
                 <div className="flex items-center gap-2">
-                  {isComplete ? (
-                    <FaCheckCircle className="text-emerald-500" />
-                  ) : progress === '0%' ? (
-                    <FaRegCircle className="text-neutral-500" />
-                  ) : (
-                    <FaRegDotCircle className="text-amber-500" />
-                  )}
+                  <ProgressIcon progress={progress} />
                   <h2 className="text-xs font-semibold text-black dark:text-white">{title}</h2>
                 </div>
                 <FaChevronRight
@@ -71,16 +87,7 @@ const TaskPanel = (props: {
                   )}
                 />
               </div>
-              {/* Deliberately minimal paint — two solid rects, no radius/clip/shadow/
-                  transform on the bar itself (the card root's overflow-hidden rounds it).
-                  Fancier variants (scaleX fill, rounded inset ring) mis-rasterized in
-                  Firefox as a partially thinner bar. */}
-              <div className="h-0.5 w-full bg-neutral-300 dark:bg-neutral-600">
-                <div
-                  className={clsx('h-full transition-all ease', progressBarColor)}
-                  style={{ width: progress }}
-                ></div>
-              </div>
+              <ProgressBar progress={progress} />
             </div>
           </Disclosure.Button>
 
@@ -223,6 +230,17 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
     sseEnabled ||
     syncCreated
 
+  // One entry per step shown, true once that step is complete.
+  const stepsComplete = [
+    appCreated,
+    cliSetup,
+    ...(showAgentStep ? [agentSetUp] : []),
+    memberAdded,
+    syncCreated,
+  ]
+  const stepsDone = stepsComplete.filter(Boolean).length
+  const guideProgress = `${Math.round((stepsDone / stepsComplete.length) * 100)}%`
+
   // Hidden until shown again: the choice is kept in this browser under the same key as before.
   const HideGuideButton = () => {
     const handleHideGuide = () => {
@@ -239,13 +257,33 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
 
   if (!hasPermissionsForGuide) return <></>
 
+  // A hidden guide folds into one line, like a closed step, with the progress of them all.
   if (!showGuide)
     return (
-      <div className="flex justify-end">
-        <Button onClick={handleShowGuide} variant="secondary">
-          <FaPlusCircle /> Show guide
-        </Button>
-      </div>
+      <section
+        aria-label="Getting started"
+        className="border border-neutral-500/40 rounded-md overflow-hidden w-full text-xs"
+      >
+        <div className="p-3 flex items-center justify-between gap-4 bg-zinc-300 dark:bg-zinc-900">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <ProgressIcon progress={loading ? '0%' : guideProgress} />
+            <h2 className="text-xs font-semibold text-black dark:text-white">Getting started</h2>
+            {!loading && (
+              <span className="text-neutral-500">
+                <span aria-hidden="true">· </span>
+                {stepsDone} of {stepsComplete.length} steps done
+              </span>
+            )}
+          </div>
+          {/* Never squeezed: a squeezed button cuts its label off. */}
+          <span className="shrink-0">
+            <Button onClick={handleShowGuide} variant="secondary">
+              <FaPlusCircle /> Show guide
+            </Button>
+          </span>
+        </div>
+        <ProgressBar progress={loading ? '0%' : guideProgress} />
+      </section>
     )
 
   return (

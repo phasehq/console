@@ -91,7 +91,11 @@ describe('Getting started on Home', () => {
   const render = async (permissions: Record<string, string[]>) =>
     act(async () => root.render(<GetStarted organisation={organisation(permissions)} />))
 
-  const stepTitles = () => Array.from(container.querySelectorAll('h2')).map((h) => h.textContent)
+  // The steps' own titles: each sits in the button that opens the step.
+  const stepTitles = () =>
+    Array.from(container.querySelectorAll('button h2')).map((h) => h.textContent)
+
+  const hiddenGuideRow = () => container.querySelector('section[aria-label="Getting started"]')
 
   const link = (text: string) =>
     Array.from(container.querySelectorAll('a')).find((a) => a.textContent === text)
@@ -169,9 +173,13 @@ describe('Getting started on Home', () => {
       )
 
     await render(GUIDE_PERMISSIONS)
+    expect(hiddenGuideRow()).toBeNull()
     await act(async () => button('Hide guide')?.click())
 
+    // Folded into one line: the App and the CLI login are done, members and syncing are not.
     expect(stepTitles()).toEqual([])
+    expect(hiddenGuideRow()?.textContent).toContain('Getting started')
+    expect(hiddenGuideRow()?.textContent).toContain('2 of 4 steps done')
     expect(localStorage.getItem('hideGettingStartedGuide')).toBe('true')
 
     // Still hidden on the next visit.
@@ -179,11 +187,35 @@ describe('Getting started on Home', () => {
     root = createRoot(container)
     await render(GUIDE_PERMISSIONS)
     expect(stepTitles()).toEqual([])
+    expect(hiddenGuideRow()?.textContent).toContain('2 of 4 steps done')
 
     await act(async () => button('Show guide')?.click())
 
     expect(stepTitles()).toContain('Create an App')
+    expect(hiddenGuideRow()).toBeNull()
     expect(button('Hide guide')).toBeDefined()
     expect(localStorage.getItem('hideGettingStartedGuide')).toBeNull()
+  })
+
+  test('the hidden guide counts the Agent step once it is fully set up', async () => {
+    localStorage.setItem('hideGettingStartedGuide', 'true')
+    mockQueries({
+      agents: [{ id: 'agent-1', lastSeenAt: '2026-11-30T09:00:00Z' }],
+      connections: [{ id: 'connection-1' }],
+    })
+
+    await render({ ...GUIDE_PERMISSIONS, Agents: ['read'], AgentConnections: ['read'] })
+
+    expect(hiddenGuideRow()?.textContent).toContain('3 of 5 steps done')
+  })
+
+  test('the hidden guide waits for its data before counting', async () => {
+    localStorage.setItem('hideGettingStartedGuide', 'true')
+    ;(useQuery as jest.Mock).mockReturnValue({ data: undefined, loading: true })
+
+    await render(GUIDE_PERMISSIONS)
+
+    expect(hiddenGuideRow()?.textContent).toContain('Getting started')
+    expect(hiddenGuideRow()?.textContent).not.toContain('steps done')
   })
 })
