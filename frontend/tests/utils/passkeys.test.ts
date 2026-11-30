@@ -62,13 +62,44 @@ afterEach(() => {
 describe('passkey ceremonies', () => {
   it('parses JSONString options and serializes the response for the backend', async () => {
     mocked.register.mockResolvedValue({ id: 'cred', response: { transports: ['usb'] } })
-    const result = await createPasskey('{"challenge":"abc","extensions":{"prf":{}}}')
+    const result = await createPasskey('{"challenge":"abc","extensions":{"credProps":true}}')
 
     expect(mocked.register).toHaveBeenCalledWith({
-      optionsJSON: { challenge: 'abc', extensions: { prf: {} } },
+      optionsJSON: { challenge: 'abc', extensions: { credProps: true } },
     })
     expect(JSON.parse(result)).toEqual({ id: 'cred', response: { transports: ['usb'] } })
     expect(credentialIdOf(result)).toBe('cred')
+  })
+
+  it('gives PRF a fresh random input to evaluate at creation', async () => {
+    mocked.register.mockResolvedValue({ id: 'cred' })
+    const options = '{"challenge":"abc","extensions":{"credProps":true,"prf":{}}}'
+    await createPasskey(options)
+    await createPasskey(options)
+
+    const [first, second] = mocked.register.mock.calls.map(
+      ([{ optionsJSON }]) => optionsJSON.extensions
+    )
+    expect(first.credProps).toBe(true)
+    expect(first.prf.eval.first).toBeInstanceOf(Uint8Array)
+    expect(first.prf.eval.first).toHaveLength(32)
+    expect(second.prf.eval.first).not.toEqual(first.prf.eval.first)
+  })
+
+  it('keeps a PRF input the server chose', async () => {
+    mocked.register.mockResolvedValue({ id: 'cred' })
+    const options = { challenge: 'abc', extensions: { prf: { eval: { first: 'chosen' } } } }
+    await createPasskey(options)
+    expect(mocked.register).toHaveBeenCalledWith({ optionsJSON: options })
+  })
+
+  it('never sends PRF output to the backend', async () => {
+    mocked.register.mockResolvedValue({
+      id: 'cred',
+      clientExtensionResults: { prf: { enabled: true, results: { first: new ArrayBuffer(32) } } },
+    })
+    const result = await createPasskey('{"challenge":"abc","extensions":{"prf":{}}}')
+    expect(JSON.parse(result).clientExtensionResults).toEqual({ prf: { enabled: true } })
   })
 
   it('passes already-parsed options through', async () => {

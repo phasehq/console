@@ -14,9 +14,27 @@ const parseOptions = (options: unknown) =>
 
 export const passkeysSupported = () => browserSupportsWebAuthn()
 
+// Firefox on Windows hands Windows an empty PRF input for `prf: {}`, which it rejects.
+const withPrfInput = <T extends { extensions?: { prf?: { eval?: unknown } } }>(options: T): T => {
+  const prf = options?.extensions?.prf
+  if (!prf || prf.eval) return options
+  return {
+    ...options,
+    extensions: {
+      ...options.extensions,
+      prf: { ...prf, eval: { first: crypto.getRandomValues(new Uint8Array(32)) } },
+    },
+  }
+}
+
 // The backend takes the browser's response as a JSON string.
-export const createPasskey = async (options: unknown): Promise<string> =>
-  JSON.stringify(await startRegistration({ optionsJSON: parseOptions(options) }))
+export const createPasskey = async (options: unknown): Promise<string> => {
+  const response = await startRegistration({ optionsJSON: withPrfInput(parseOptions(options)) })
+  // Output for a throwaway input: the backend never needs PRF output.
+  const prf = (response.clientExtensionResults as { prf?: { results?: unknown } } | undefined)?.prf
+  if (prf) delete prf.results
+  return JSON.stringify(response)
+}
 
 export const getPasskeyAssertion = async (options: unknown): Promise<string> =>
   JSON.stringify(await startAuthentication({ optionsJSON: parseOptions(options) }))
