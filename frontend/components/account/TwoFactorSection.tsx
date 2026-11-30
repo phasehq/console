@@ -563,6 +563,7 @@ const FactorProofDialog = ({
   title,
   buttonContent,
   buttonIcon,
+  buttonVariant = 'outline',
   reauth,
   methods,
   description,
@@ -576,6 +577,7 @@ const FactorProofDialog = ({
   title: string
   buttonContent: ReactNode
   buttonIcon: ButtonProps['icon']
+  buttonVariant?: ButtonVariant
   reauth: Record<string, string>
   methods: { totp: boolean; passkey: boolean }
   description: ReactNode
@@ -624,7 +626,7 @@ const FactorProofDialog = ({
     <GenericDialog
       ref={dialogRef}
       title={title}
-      buttonVariant="outline"
+      buttonVariant={buttonVariant}
       buttonContent={buttonContent}
       buttonProps={{ icon: buttonIcon, onClick: handleOpenClick }}
       onOpen={() => {
@@ -1523,6 +1525,7 @@ export default function TwoFactorSection() {
                     title="Remove passkey"
                     buttonContent="Remove"
                     buttonIcon={FaTrash}
+                    buttonVariant="danger"
                     reauth={{ action: 'passkey-remove', passkey: passkey.id }}
                     methods={methods}
                     description={
