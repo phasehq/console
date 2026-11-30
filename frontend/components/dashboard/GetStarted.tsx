@@ -5,7 +5,7 @@ import {
   FaCheckCircle,
   FaChevronRight,
   FaMinusCircle,
-  FaQuestionCircle,
+  FaPlusCircle,
   FaRegCircle,
   FaRegDotCircle,
 } from 'react-icons/fa'
@@ -223,15 +223,16 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
     sseEnabled ||
     syncCreated
 
-  const DismissButton = () => {
-    const handleDismiss = () => {
+  // Hidden until shown again: the choice is kept in this browser under the same key as before.
+  const HideGuideButton = () => {
+    const handleHideGuide = () => {
       localStorage.setItem('hideGettingStartedGuide', 'true')
       setShowGuide(false)
     }
 
     return (
-      <Button variant="secondary" onClick={handleDismiss}>
-        <FaMinusCircle /> Dismiss
+      <Button variant="secondary" onClick={handleHideGuide}>
+        <FaMinusCircle /> Hide guide
       </Button>
     )
   }
@@ -242,7 +243,7 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
     return (
       <div className="flex justify-end">
         <Button onClick={handleShowGuide} variant="secondary">
-          <FaQuestionCircle /> Help
+          <FaPlusCircle /> Show guide
         </Button>
       </div>
     )
@@ -260,7 +261,7 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
         </div>
         {/* Never squeezed: a squeezed button cuts its label off. */}
         <span className="shrink-0">
-          <DismissButton />
+          <HideGuideButton />
         </span>
       </div>
 

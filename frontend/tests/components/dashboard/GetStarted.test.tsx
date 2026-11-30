@@ -160,4 +160,30 @@ describe('Getting started on Home', () => {
     expect(stepTitles()).not.toContain('Set up an AI Agent')
     expect(stepTitles()).toContain('Create an App')
   })
+
+  test('Hide guide puts the guide away until Show guide, and this browser remembers it', async () => {
+    mockQueries({})
+    const button = (text: string) =>
+      Array.from(container.querySelectorAll('button')).find(
+        (candidate) => candidate.textContent?.trim() === text
+      )
+
+    await render(GUIDE_PERMISSIONS)
+    await act(async () => button('Hide guide')?.click())
+
+    expect(stepTitles()).toEqual([])
+    expect(localStorage.getItem('hideGettingStartedGuide')).toBe('true')
+
+    // Still hidden on the next visit.
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await render(GUIDE_PERMISSIONS)
+    expect(stepTitles()).toEqual([])
+
+    await act(async () => button('Show guide')?.click())
+
+    expect(stepTitles()).toContain('Create an App')
+    expect(button('Hide guide')).toBeDefined()
+    expect(localStorage.getItem('hideGettingStartedGuide')).toBeNull()
+  })
 })
