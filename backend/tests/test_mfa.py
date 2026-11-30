@@ -482,6 +482,7 @@ class SetMfaPendingTest(unittest.TestCase):
         request.session["mfa_pending_sso_org_id"] = "org-A"
         request.session["mfa_pending_sso_provider_id"] = "cfg-A"
         request.session["mfa_pending_return_to"] = "/acme"
+        request.session["mfa_pending_nonce"] = "old-sign-in"
 
         # A later instance-level (no org) challenge
         set_mfa_pending(request.session, _make_user(), "sso")
@@ -489,6 +490,7 @@ class SetMfaPendingTest(unittest.TestCase):
         self.assertNotIn("mfa_pending_sso_org_id", request.session)
         self.assertNotIn("mfa_pending_sso_provider_id", request.session)
         self.assertNotIn("mfa_pending_return_to", request.session)
+        self.assertNotIn("mfa_pending_nonce", request.session)
         self.assertEqual(request.session["mfa_pending_method"], "sso")
 
 

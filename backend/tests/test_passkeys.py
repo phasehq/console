@@ -1379,6 +1379,27 @@ class PasskeyLoginTest(PasskeyTestCase):
         self.assertFalse(mfa_locked_out(self.user.userId))
         self.assertEqual(self.login.call_count, 1)
 
+    def test_a_response_only_finishes_its_own_sign_in(self):
+        """One pending sign-in's passkey response can't finish another's."""
+        authenticator = SoftAuthenticator()
+        self.register(authenticator)
+        options = json.loads(self.options().content)["passkeyOptions"]
+        assertion = authenticator.get(options)
+
+        own_session = self.session
+        request = RequestFactory().get("/")
+        _add_session_to_request(request)
+        self.session = request.session
+        self.start_pending_sign_in()
+        self.options()
+        response = self.verify({"passkeyCredential": assertion})
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(json.loads(response.content)["code"], "passkey_expired")
+        self.login.assert_not_called()
+
+        self.session = own_session
+        self.assertEqual(self.verify({"passkeyCredential": assertion}).status_code, 200)
+
     def test_management_challenge_cannot_finish_a_login(self):
         authenticator = SoftAuthenticator()
         self.register(authenticator)

@@ -2,6 +2,7 @@
 the login-required GraphQL view can't serve. Management: mutations/mfa.py."""
 
 import logging
+import secrets
 import time
 
 from django.contrib.auth import get_user_model, login
@@ -50,6 +51,7 @@ MFA_PENDING_KEYS = [
     "mfa_pending_sso_org_id",
     "mfa_pending_sso_provider_id",
     "mfa_pending_return_to",
+    "mfa_pending_nonce",
 ]
 
 
@@ -85,6 +87,14 @@ def set_mfa_pending(session, user, method):
     session["mfa_pending_user_id"] = str(user.userId)
     session["mfa_pending_at"] = int(time.time())
     session["mfa_pending_method"] = method
+
+
+def _login_purpose(session):
+    """Per pending sign-in, so a passkey response can't finish another one."""
+    nonce = session.get("mfa_pending_nonce")
+    if not nonce:
+        nonce = session["mfa_pending_nonce"] = secrets.token_urlsafe(16)
+    return f"{PURPOSE_LOGIN}:{nonce}"
 
 
 def _csrf_failed_response():
@@ -148,7 +158,7 @@ def mfa_options(request):
 
     # Lockouts apply to codes only: passkeys can't be guessed.
     codes_locked = mfa_locked_out(str(user.userId))
-    passkey_options = authentication_options(user, PURPOSE_LOGIN)
+    passkey_options = authentication_options(user, _login_purpose(request.session))
     if codes_locked and not passkey_options:
         return _locked_out_response()
     methods = []
@@ -207,7 +217,8 @@ def mfa_verify(request):
         # Can't be guessed: not counted, and usable while codes are locked.
         try:
             verified = (
-                verify_assertion(user, PURPOSE_LOGIN, passkey_credential) is not None
+                verify_assertion(user, _login_purpose(session), passkey_credential)
+                is not None
             )
         except PasskeyError as e:
             passkey_error = e
