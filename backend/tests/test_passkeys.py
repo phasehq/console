@@ -1247,9 +1247,9 @@ class PasskeyLoginTest(PasskeyTestCase):
         self.start_pending_sign_in()
 
     def start_pending_sign_in(self):
-        self.session["mfa_pending_user_id"] = self.user.userId
-        self.session["mfa_pending_at"] = int(time.time())
-        self.session["mfa_pending_method"] = "password"
+        from api.views.auth_mfa import set_mfa_pending
+
+        set_mfa_pending(self.session, self.user, "password")
 
     def _request(self, path, body=None):
         request = APIRequestFactory().post(path, data=body or {}, format="json")
@@ -1398,6 +1398,22 @@ class PasskeyLoginTest(PasskeyTestCase):
         self.login.assert_not_called()
 
         self.session = own_session
+        self.assertEqual(self.verify({"passkeyCredential": assertion}).status_code, 200)
+
+    def test_options_never_rewrite_the_sign_in_nonce(self):
+        """Concurrent options requests would race to write it."""
+        self.register(SoftAuthenticator())
+        nonce = self.session["mfa_pending_nonce"]
+        self.options()
+        self.options()
+        self.assertEqual(self.session["mfa_pending_nonce"], nonce)
+
+    def test_a_sign_in_started_before_the_nonce_still_works(self):
+        authenticator = SoftAuthenticator()
+        self.register(authenticator)
+        del self.session["mfa_pending_nonce"]
+        options = json.loads(self.options().content)["passkeyOptions"]
+        assertion = authenticator.get(options)
         self.assertEqual(self.verify({"passkeyCredential": assertion}).status_code, 200)
 
     def test_management_challenge_cannot_finish_a_login(self):

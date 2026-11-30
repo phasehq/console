@@ -87,12 +87,15 @@ def set_mfa_pending(session, user, method):
     session["mfa_pending_user_id"] = str(user.userId)
     session["mfa_pending_at"] = int(time.time())
     session["mfa_pending_method"] = method
+    # Set here, once: concurrent options requests would each write their own.
+    session["mfa_pending_nonce"] = secrets.token_urlsafe(16)
 
 
 def _login_purpose(session):
     """Per pending sign-in, so a passkey response can't finish another one."""
     nonce = session.get("mfa_pending_nonce")
     if not nonce:
+        # A sign-in started before this was deployed.
         nonce = session["mfa_pending_nonce"] = secrets.token_urlsafe(16)
     return f"{PURPOSE_LOGIN}:{nonce}"
 

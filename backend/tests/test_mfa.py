@@ -490,7 +490,7 @@ class SetMfaPendingTest(unittest.TestCase):
         self.assertNotIn("mfa_pending_sso_org_id", request.session)
         self.assertNotIn("mfa_pending_sso_provider_id", request.session)
         self.assertNotIn("mfa_pending_return_to", request.session)
-        self.assertNotIn("mfa_pending_nonce", request.session)
+        self.assertNotEqual(request.session["mfa_pending_nonce"], "old-sign-in")
         self.assertEqual(request.session["mfa_pending_method"], "sso")
 
 
