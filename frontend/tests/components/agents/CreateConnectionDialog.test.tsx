@@ -18,7 +18,7 @@ jest.mock('@/graphql/mutations/agents/manageAgentAssets.gql', () => ({
 jest.mock('@/components/agents/AgentPresetPicker', () => ({
   AgentPresetPicker: ({ onChoose }: { onChoose: (preset: null) => void }) => (
     <button type="button" onClick={() => onChoose(null)}>
-      Start from scratch
+      Custom HTTP Connection
     </button>
   ),
 }))
@@ -463,7 +463,7 @@ describe('Agent Connection credentials', () => {
     expect(container.querySelector('[data-testid="custom-connection-form"]')).toBeNull()
     await act(async () =>
       Array.from(container.querySelectorAll('button'))
-        .find((item) => item.textContent === 'Start from scratch')!
+        .find((item) => item.textContent === 'Custom HTTP Connection')!
         .click()
     )
     const custom = container.querySelector<HTMLElement>('[data-testid="custom-connection-form"]')!

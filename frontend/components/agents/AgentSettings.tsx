@@ -176,14 +176,6 @@ export function AgentSettings({
                       Phase proxies already running for it stop handing out credentials within 15
                       seconds.
                     </li>
-                    <li>
-                      Nothing is deleted: its tokens, Workflows, Connections and members stay as
-                      they are until you enable it again.
-                    </li>
-                    <li>
-                      Values a command has already read are not taken back: rotate any you think
-                      were exposed.
-                    </li>
                   </ul>
                 </div>
               ) : (

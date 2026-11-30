@@ -113,7 +113,7 @@ export const presetForm = (preset: ConnectionPreset, name: string): CustomConnec
   return needsHost ? { ...form, hosts: [newHostRow()] } : form
 }
 
-/** A form with nothing filled in, for "Start from scratch". */
+/** A form with nothing filled in, for a "Custom HTTP Connection" set up by hand. */
 export const scratchForm = (name: string): CustomConnectionForm => emptyCustomConnectionForm(name)
 
 /** Whether the host inputs are fixed by the preset. */

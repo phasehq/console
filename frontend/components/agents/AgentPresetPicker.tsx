@@ -25,7 +25,7 @@ export function AgentPresetPicker({
   onChoose,
 }: {
   organisationId: string
-  /** A preset, or null to start from scratch. */
+  /** A preset, or null for a Custom HTTP Connection set up by hand. */
   onChoose: (preset: ConnectionPreset | null) => void
 }) {
   const id = useId()
@@ -123,7 +123,7 @@ export function AgentPresetPicker({
         {/* Its own row on phones, and never squeezed: the label is never cut off. */}
         <span className="shrink-0">
           <Button type="button" variant="secondary" icon={FaPlus} onClick={() => onChoose(null)}>
-            Start from scratch
+            Custom HTTP Connection
           </Button>
         </span>
       </section>

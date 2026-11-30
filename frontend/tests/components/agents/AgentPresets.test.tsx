@@ -127,7 +127,7 @@ describe('provider presets in Create Connection', () => {
         (heading) => heading.textContent
       )
       expect(groups).toEqual(['MCP', 'Payments', 'Source control'])
-      expect(buttonNamed(container, 'Start from scratch')).toBeDefined()
+      expect(buttonNamed(container, 'Custom HTTP Connection')).toBeDefined()
     })
 
     test('shows each provider with its mark, and sets the by-hand route apart below them', async () => {
@@ -145,7 +145,7 @@ describe('provider presets in Create Connection', () => {
         lastProviders.compareDocumentPosition(byHand) & Node.DOCUMENT_POSITION_FOLLOWING
       ).toBeTruthy()
       // The button never shares a squeezed row with the text: its wrapper does not shrink.
-      const scratch = buttonNamed(byHand, 'Start from scratch')!
+      const scratch = buttonNamed(byHand, 'Custom HTTP Connection')!
       expect(scratch.parentElement!.className).toContain('shrink-0')
     })
 
@@ -172,7 +172,7 @@ describe('provider presets in Create Connection', () => {
           .click()
       )
       expect(onChoose.mock.calls[0][0]).toMatchObject({ id: 'stripe', hostsEditable: false })
-      await act(async () => buttonNamed(container, 'Start from scratch')!.click())
+      await act(async () => buttonNamed(container, 'Custom HTTP Connection')!.click())
       expect(onChoose.mock.calls[1][0]).toBeNull()
     })
 
@@ -184,7 +184,7 @@ describe('provider presets in Create Connection', () => {
       })
       await render()
       expect(container.textContent).toContain('You can still set up the Connection by hand below')
-      expect(buttonNamed(container, 'Start from scratch')).toBeDefined()
+      expect(buttonNamed(container, 'Custom HTTP Connection')).toBeDefined()
     })
   })
 
