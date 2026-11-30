@@ -12,7 +12,6 @@ import { AppSecret } from '../types'
 import { organisationContext } from '@/contexts/organisationContext'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, memo } from 'react'
 import { Button } from '@/components/common/Button'
-import { TypeSelector } from '@/components/environments/secrets/TypeSelector'
 import { TagsDialog } from '@/components/environments/secrets/TagsDialog'
 import { CommentDialog } from '@/components/environments/secrets/CommentDialog'
 import { areTagsAreSame } from '@/utils/tags'
@@ -68,7 +67,8 @@ interface AppSecretRowProps {
   canDeleteSecrets: boolean
   canCreateLockbox: boolean
   updateKey: (id: string, key: string) => void
-  updateType: (id: string, type: ApiSecretTypeChoices) => void
+  /** One env's value type: values of one key can differ in type */
+  updateValueType: (id: string, envId: string, type: ApiSecretTypeChoices) => void
   updateTags: (id: string, tags: SecretTagType[]) => void
   updateComment: (id: string, comment: string) => void
   updateValue: (id: string, envId: string, value: string) => void
@@ -98,7 +98,7 @@ const AppSecretRowComponent = ({
   canDeleteSecrets,
   canCreateLockbox,
   updateKey,
-  updateType,
+  updateValueType,
   updateTags,
   updateComment,
   updateValue,
@@ -110,7 +110,7 @@ const AppSecretRowComponent = ({
 }: AppSecretRowProps) => {
   const { activeOrganisation: organisation } = useContext(organisationContext)
   const groupSetUp = useContext(GroupSetUpContext)
-  // The key menu (type, tags and comment dialogs) mounts on first hover/focus, like the value menus
+  // The key menu (tags and comment dialogs) mounts on first hover/focus, like the value menus
   const [keyTrayMounted, setKeyTrayMounted] = useState(false)
 
   const clientByEnv = useMemo(
@@ -130,19 +130,11 @@ const AppSecretRowComponent = ({
   const secretIsNew = !serverAppSecret
   const isRotating = checkedEntries.some((entry) => Boolean(entry.secret!.rotatingSecretId))
 
-  // Type, tags and comment are edited for every checked env at once, shown from the first one
+  // Tags and comment are edited for every checked env at once, shown from the first one. Each
+  // value has its own type, set from its menu
   const leadSecret = checkedEntries[0]?.secret
-  const secretType = leadSecret?.type ?? ApiSecretTypeChoices.Secret
   const secretTags = leadSecret?.tags ?? []
   const secretComment = leadSecret?.comment ?? ''
-
-  // Saved sealed values can't change type; the selector locks once every checked value is sealed
-  const checkedServerSecrets = checkedColumns
-    .map((column) => serverByEnv.get(column.env.id)?.secret)
-    .filter(Boolean)
-  const isSealedAndSaved =
-    checkedServerSecrets.length > 0 &&
-    checkedServerSecrets.every((secret) => secret!.type === ApiSecretTypeChoices.Sealed)
 
   const stagedForDelete =
     checkedEntries.length > 0 &&
@@ -338,14 +330,6 @@ const AppSecretRowComponent = ({
                 'pointer-events-none translate-y-full opacity-0 transition ease group-focus-within/key:pointer-events-auto group-focus-within/key:translate-y-0 group-focus-within/key:opacity-100 group-hover/key:pointer-events-auto group-hover/key:translate-y-0 group-hover/key:opacity-100'
               )}
             >
-              {!stagedForDelete && userCanUpdateSecrets && (
-                <TypeSelector
-                  currentType={secretType}
-                  onChange={(type) => updateType(clientAppSecret.id, type)}
-                  disabled={isSealedAndSaved}
-                  condensed
-                />
-              )}
               {organisation && (
                 <TagsDialog
                   orgId={organisation.id}
@@ -454,6 +438,7 @@ const AppSecretRowComponent = ({
               serverEntry={serverEntry}
               rowKey={clientAppSecret.key}
               keyIsStagedForDelete={stagedForDelete}
+              updateType={updateValueType}
               sameAsProd={repeatsProd(clientEntry) ? (prodEntry!.env as EnvironmentType) : null}
               inRotatingGroup={isRotating}
               envRevealed={revealedEnvIds.has(env.id)}
@@ -521,7 +506,7 @@ const areAppSecretRowsEqual = (prev: AppSecretRowProps, next: AppSecretRowProps)
   // Content-keyed by the grid, so a reference compare is enough
   prev.columns === next.columns &&
   prev.updateKey === next.updateKey &&
-  prev.updateType === next.updateType &&
+  prev.updateValueType === next.updateValueType &&
   prev.updateTags === next.updateTags &&
   prev.updateComment === next.updateComment &&
   prev.updateValue === next.updateValue &&
@@ -533,7 +518,7 @@ const areAppSecretRowsEqual = (prev: AppSecretRowProps, next: AppSecretRowProps)
   prev.clientAppSecret.id === next.clientAppSecret.id &&
   prev.clientAppSecret.key === next.clientAppSecret.key &&
   rowEntriesEqual(prev.clientAppSecret.envs, next.clientAppSecret.envs) &&
-  // The server copy drives isSealedAndSaved, new/modified tints and the rename hint
+  // The server copy drives the values' sealed lock, new/modified tints and the rename hint
   (prev.serverAppSecret?.key ?? null) === (next.serverAppSecret?.key ?? null) &&
   rowEntriesEqual(prev.serverAppSecret?.envs, next.serverAppSecret?.envs)
 

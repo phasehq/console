@@ -51,6 +51,7 @@ describe('EnvValueCell', () => {
   let container: HTMLDivElement
   let root: Root
   const logReads = jest.fn()
+  const updateType = jest.fn()
 
   /** The cell with `client` on screen and `server` as its saved copy */
   const cell = (
@@ -73,6 +74,7 @@ describe('EnvValueCell', () => {
       canDeleteSecrets
       canCreateLockbox
       updateValue={() => {}}
+      updateType={updateType}
       addValue={() => {}}
       deleteValue={() => {}}
       logReads={logReads}
@@ -85,6 +87,7 @@ describe('EnvValueCell', () => {
 
   beforeEach(() => {
     logReads.mockClear()
+    updateType.mockClear()
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -101,6 +104,45 @@ describe('EnvValueCell', () => {
     expect(mockAutocompleteOptions).toHaveBeenLastCalledWith(
       expect.objectContaining({ currentSecretKey: 'TOKEN', envId: 'staging', path: '/Payments' })
     )
+  })
+
+  describe("the value's type", () => {
+    const typeButton = (label: string) =>
+      container.querySelector<HTMLButtonElement>(`button[title="Change secret type to ${label}"]`)
+    // The menu mounts once the cell is pointed at
+    const openMenu = () =>
+      act(async () => {
+        container
+          .querySelector('.group\\/cell')!
+          .dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+
+    it('is set for this env alone, from its menu', async () => {
+      await render(saved('s3cret'), saved('s3cret'))
+      await openMenu()
+      await act(async () => typeButton('Config')!.click())
+      expect(updateType).toHaveBeenCalledWith('row-1', 'staging', ApiSecretTypeChoices.Config)
+    })
+
+    it('can be changed on a sealed value until it is deployed', async () => {
+      const sealed = saved('s3cret', ApiSecretTypeChoices.Sealed)
+      await render(sealed, saved('s3cret'))
+      await openMenu()
+      expect(typeButton('Secret')).not.toBeNull()
+
+      // Once saved, sealed it stays
+      await render(sealed, sealed)
+      expect(typeButton('Secret')).toBeNull()
+      expect(typeButton('Config')).toBeNull()
+    })
+
+    it('has no toggle without permission to edit the value', async () => {
+      await render(saved('s3cret'), saved('s3cret'), { canUpdateSecrets: false })
+      await openMenu()
+      // The menu is open, without the toggle
+      expect(container.querySelector('button[title="Reveal value"]')).not.toBeNull()
+      expect(typeButton('Config')).toBeNull()
+    })
   })
 
   describe('when a value saved elsewhere arrives', () => {

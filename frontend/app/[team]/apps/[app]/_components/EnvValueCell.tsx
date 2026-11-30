@@ -21,6 +21,7 @@ import { MaskedTextarea } from '@/components/common/MaskedTextarea'
 import { HistoryDialog } from '@/components/environments/secrets/HistoryDialog'
 import { OverrideDialog } from '@/components/environments/secrets/OverrideDialog'
 import { ShareSecretDialog } from '@/components/environments/secrets/ShareSecretDialog'
+import { TypeSelector } from '@/components/environments/secrets/TypeSelector'
 import { ReferenceAutocompleteDropdown } from '@/components/secrets/ReferenceAutocompleteDropdown'
 import { SecretReferenceHighlight } from '@/components/secrets/SecretReferenceHighlight'
 import { useSecretReferenceAutocomplete } from '@/hooks/useSecretReferenceAutocomplete'
@@ -86,6 +87,8 @@ export type EnvValueCellProps = {
   canDeleteSecrets: boolean
   canCreateLockbox: boolean
   updateValue: (rowId: string, envId: string, value: string) => void
+  /** This value's type: a key's values can differ in type from one env to the next */
+  updateType: (rowId: string, envId: string, type: ApiSecretTypeChoices) => void
   addValue: (rowId: string, env: EnvironmentType) => void
   deleteValue: (rowId: string, env: EnvironmentType) => void
   /** Logs reveals of saved values (one mutation shared by the grid) */
@@ -112,6 +115,7 @@ const EnvValueCellBase = ({
   canDeleteSecrets,
   canCreateLockbox,
   updateValue,
+  updateType,
   addValue,
   deleteValue,
   logReads,
@@ -440,6 +444,15 @@ const EnvValueCellBase = ({
             'pointer-events-none translate-y-full opacity-0 transition ease group-focus-within/cell:pointer-events-auto group-focus-within/cell:translate-y-0 group-focus-within/cell:opacity-100 group-hover/cell:pointer-events-auto group-hover/cell:translate-y-0 group-hover/cell:opacity-100'
           )}
         >
+          {/* Saved sealed values keep their type: they show "Sealed" instead */}
+          {!stagedForDelete && userCanUpdate && !isSealedAndSaved && (
+            <TypeSelector
+              currentType={secret.type ?? ApiSecretTypeChoices.Secret}
+              onChange={(type) => updateType(rowId, env.id, type)}
+              condensed
+            />
+          )}
+
           {isMultiLine && (
             <Button
               variant="menu"
@@ -559,6 +572,7 @@ const areEnvValueCellsEqual = (prev: EnvValueCellProps, next: EnvValueCellProps)
   prev.canDeleteSecrets === next.canDeleteSecrets &&
   prev.canCreateLockbox === next.canCreateLockbox &&
   prev.updateValue === next.updateValue &&
+  prev.updateType === next.updateType &&
   prev.addValue === next.addValue &&
   prev.deleteValue === next.deleteValue &&
   prev.logReads === next.logReads &&

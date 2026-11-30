@@ -152,6 +152,7 @@ import {
   searchedFolders,
   selectionExport,
   selectionTraits,
+  sharedValueType,
   restoreAppSecretEntries,
   revertAppSecretEntries,
   rotationSourceByEnv,
@@ -798,6 +799,29 @@ export const AppSecrets = ({
     [updateCheckedEntries]
   )
 
+  const handleUpdateValueType = useCallback(
+    (id: string, envId: string, type: ApiSecretTypeChoices) => {
+      // A saved sealed value can never change type
+      const saved = entryFor(serverByIdRef.current.get(id), envId)?.secret
+      if (saved?.type === ApiSecretTypeChoices.Sealed) return
+      setClientAppSecrets((prev) =>
+        prev.map((row) =>
+          row.id !== id
+            ? row
+            : {
+                ...row,
+                envs: row.envs.map((entry) =>
+                  entry.env.id === envId && entry.secret
+                    ? { ...entry, secret: { ...entry.secret, type } }
+                    : entry
+                ),
+              }
+        )
+      )
+    },
+    []
+  )
+
   const handleUpdateSecretTags = useCallback(
     (id: string, tags: SecretTagType[]) => updateCheckedEntries(id, (secret) => ({ ...secret, tags })),
     [updateCheckedEntries]
@@ -831,12 +855,12 @@ export const AppSecrets = ({
       setClientAppSecrets((prev) =>
         prev.map((row) => {
           if (row.id !== id) return row
-          // Inherit the key-level type, tags and comment from the row's other values
+          // Tags and comment are the key's, from its values in the shown envs
           const source =
             row.envs.find((entry) => entry.secret && editableEnvIdsRef.current.has(entry.env.id!))
               ?.secret ?? row.envs.find((entry) => entry.secret)?.secret
           const secret = newEnvSecret(environment, row.key, row.path ?? secretPath, {
-            type: source?.type ?? ApiSecretTypeChoices.Secret,
+            type: sharedValueType(row),
             tags: source?.tags ?? [],
             comment: source?.comment ?? '',
           })
@@ -2465,7 +2489,7 @@ export const AppSecrets = ({
             canDeleteSecrets={userCanDeleteSecrets}
             canCreateLockbox={userCanCreateLockbox}
             updateKey={handleUpdateSecretKey}
-            updateType={handleUpdateSecretType}
+            updateValueType={handleUpdateValueType}
             updateTags={handleUpdateSecretTags}
             updateComment={handleUpdateSecretComment}
             updateValue={handleUpdateSecretValue}

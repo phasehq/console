@@ -24,6 +24,7 @@ import {
   searchedFolders,
   selectionExport,
   selectionTraits,
+  sharedValueType,
   snapshotHasDeploy,
   staleAppSecretEntries,
 } from '@/utils/appSecrets'
@@ -466,6 +467,28 @@ describe('selectionTraits', () => {
   it('counts only the selected rows and the given envs', () => {
     expect(selectionTraits(rows, new Set(['app-A']), new Set(['dev'])).tagState('ops')).toBe('all')
     expect(selectionTraits(rows, new Set(['app-C']), shown).tagState('pii')).toBe('none')
+  })
+})
+
+describe('sharedValueType', () => {
+  const sealed = (id: string) => secret(id, 'K', '', { type: ApiSecretTypeChoices.Sealed })
+
+  it('gives a new value the type every other value of the key has', () => {
+    expect(sharedValueType(row('K', { dev: sealed('1'), staging: sealed('2') }))).toBe(
+      ApiSecretTypeChoices.Sealed
+    )
+    expect(
+      sharedValueType(
+        row('K', { prod: secret('3', 'K', 'x', { type: ApiSecretTypeChoices.Config }) })
+      )
+    ).toBe(ApiSecretTypeChoices.Config)
+  })
+
+  it('is a secret when the values differ, or there are none', () => {
+    expect(sharedValueType(row('K', { dev: sealed('1'), staging: secret('2', 'K', 'x') }))).toBe(
+      ApiSecretTypeChoices.Secret
+    )
+    expect(sharedValueType(row('K', {}))).toBe(ApiSecretTypeChoices.Secret)
   })
 })
 

@@ -511,6 +511,19 @@ export const selectionTraits = (
   }
 }
 
+/**
+ * The type a key's new value starts as: the one its values share in every env, hidden ones too.
+ * A secret when they differ, or it has none.
+ */
+export const sharedValueType = (row: AppSecret): ApiSecretTypeChoices => {
+  const types = new Set(
+    row.envs.flatMap((entry) =>
+      entry.secret ? [entry.secret.type ?? ApiSecretTypeChoices.Secret] : []
+    )
+  )
+  return types.size === 1 ? [...types][0] : ApiSecretTypeChoices.Secret
+}
+
 /** What a deploy sent, kept until a snapshot shows it */
 export type DeployedChanges = {
   createdIds: string[]
