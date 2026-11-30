@@ -109,6 +109,11 @@ const noEffectLine = (draft: PolicyDraft, rule: AdvancedRuleDraft): string => {
 
 const MANAGED_NAME: Record<string, string> = { secret_guard: 'Secret guard' }
 
+/** A policy Phase applies, by its name. */
+export const managedPolicyName = (entry: ManagedPolicy) =>
+  MANAGED_NAME[entry.id] ??
+  entry.id.replace(/_/g, ' ').replace(/^./, (letter) => letter.toUpperCase())
+
 const ALWAYS_ON = 'Always on and cannot be turned off.'
 
 // Said only when the server lists that rule for this Connection: not every provider has one.
@@ -130,27 +135,22 @@ export function ManagedPolicies({ entries }: { entries: unknown }) {
         Managed by Phase
       </h4>
       <ul className="space-y-1.5">
-        {managed.map((entry) => {
-          const label = {
-            name:
-              MANAGED_NAME[entry.id] ??
-              entry.id.replace(/_/g, ' ').replace(/^./, (letter) => letter.toUpperCase()),
-            line: managedLine(entry),
-          }
-          return (
-            <li
-              key={entry.id}
-              data-managed-policy={entry.id}
-              className="flex items-start gap-3 rounded-lg border border-neutral-500/20 bg-neutral-500/5 px-3 py-2"
-            >
-              <FaLock aria-hidden="true" className="mt-0.5 size-3 shrink-0 text-neutral-500" />
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-medium">{label.name}</p>
-                <p className="text-xs font-normal text-neutral-500">{label.line}</p>
-              </div>
-            </li>
-          )
-        })}
+        {managed.map((entry) => (
+          <li
+            key={entry.id}
+            data-managed-policy={entry.id}
+            className="flex items-start gap-2.5 rounded-lg border border-neutral-500/20 bg-neutral-500/5 px-3 py-2"
+          >
+            {/* As tall as the title's line, so the lock sits level with the title. */}
+            <span className="flex h-6 shrink-0 items-center">
+              <FaLock aria-hidden="true" className="size-3 text-neutral-500" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium">{managedPolicyName(entry)}</p>
+              <p className="text-xs font-normal text-neutral-500">{managedLine(entry)}</p>
+            </div>
+          </li>
+        ))}
       </ul>
     </section>
   )
@@ -469,8 +469,57 @@ export function EditConnectionPolicyDialog({ connection }: { connection: PolicyC
 }
 
 /**
- * What a Connection's details show for access: what Phase always applies,
- * then the member's own rules. Connections that take no rules show neither.
+ * A Connection's policies in a few words, for its row: its own rules, then the ones Phase
+ * applies. A Connection that takes no rules has none to show.
+ */
+export function ConnectionPoliciesSummary({
+  connection,
+}: {
+  connection: PolicyConnection & { takesPolicy?: boolean; managedPolicies?: unknown }
+}) {
+  if (!connection.takesPolicy)
+    return (
+      <span className="text-xs text-neutral-500" title="This Connection takes no access rules">
+        None
+      </span>
+    )
+  const restricts = policyRestricts(connection.policy)
+  // The Console enforces an app Connection's rules itself: Phase manages none there.
+  const managed = isAppConnection(connection.serviceType)
+    ? []
+    : readManagedPolicies(connection.managedPolicies)
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
+      <span
+        title={
+          restricts
+            ? 'Access rules restrict what Workflows can do with this Connection'
+            : 'Access rules let Workflows make every call through this Connection'
+        }
+        className={clsx(
+          'font-medium',
+          restricts ? 'text-amber-700 dark:text-amber-400' : 'text-zinc-700 dark:text-zinc-300'
+        )}
+      >
+        {policySummary(connection.policy)}
+      </span>
+      {managed.map((entry) => (
+        <span
+          key={entry.id}
+          title="Managed by Phase: always on"
+          className="inline-flex items-center gap-1 whitespace-nowrap text-neutral-500"
+        >
+          <FaLock aria-hidden="true" className="size-2.5 shrink-0" />
+          {managedPolicyName(entry)}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/**
+ * What a Connection's details show for access: the member's own rules, which they can edit,
+ * then what Phase always applies. Connections that take no rules show neither.
  */
 export function ConnectionPolicyBlocks({
   connection,
@@ -484,16 +533,16 @@ export function ConnectionPolicyBlocks({
   const app = isAppConnection(connection.serviceType)
   return (
     <div className="space-y-4">
-      {!app && <ManagedPolicies entries={connection.managedPolicies} />}
-      <section aria-label="Access rules" className="space-y-1.5">
+      <section aria-label="Editable policies" className="space-y-1.5">
         <div className="flex items-center justify-between gap-3">
           <h4 className="text-2xs font-semibold uppercase tracking-wider text-neutral-500">
-            Access rules
+            Editable policies
           </h4>
           {canEdit && <EditConnectionPolicyDialog connection={connection} />}
         </div>
         <PolicyReadOnly policy={connection.policy} variant={app ? 'app' : 'http'} />
       </section>
+      {!app && <ManagedPolicies entries={connection.managedPolicies} />}
     </div>
   )
 }

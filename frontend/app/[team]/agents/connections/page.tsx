@@ -14,7 +14,6 @@ import {
   FaCheckCircle,
   FaChevronRight,
   FaExclamationTriangle,
-  FaKey,
   FaSearch,
   FaTimesCircle,
   FaTrashAlt,
@@ -33,7 +32,11 @@ import {
 import { Alert } from '@/components/common/Alert'
 import { Button } from '@/components/common/Button'
 import { ConfirmAgentAction } from '@/components/agents/AgentDialogs'
-import { ConnectionPolicyBlocks, PolicySummary } from '@/components/agents/AgentAccessPolicy'
+import {
+  ConnectionPoliciesSummary,
+  ConnectionPolicyBlocks,
+} from '@/components/agents/AgentAccessPolicy'
+import { AgentHostList } from '@/components/agents/AgentHostList'
 import {
   AgentAccessDenied,
   AgentBadge,
@@ -56,14 +59,12 @@ import {
   type AgentHostRulesMode,
 } from '@/components/agents/AgentConnectionHostRules'
 import { AgentServiceTile, agentServiceMeta } from '@/components/agents/AgentBrandIcons'
-import {
-  CustomConnectionSummary,
-  EditCustomConnectionDialog,
-} from '@/components/agents/CustomConnectionDialogs'
+import { EditCustomConnectionDialog } from '@/components/agents/CustomConnectionDialogs'
 import { EditAppConnectionDialog } from '@/components/agents/AppConnectionDialogs'
-import { isAppConnection, policySummary } from '@/utils/agents/appAccess'
+import { isAppConnection } from '@/utils/agents/appAccess'
 import {
   describeHttpHost,
+  describeHttpInjection,
   httpPresetLabel,
   isCustomConnection,
   parseHttpDefinition,
@@ -154,9 +155,15 @@ export default function AgentConnectionsPage() {
       else next.add(id)
       return next
     })
-  const hostRulesModeFor = (serviceType: string): AgentHostRulesMode | undefined =>
+  const serviceFor = (serviceType: string) =>
     services.find((service: any) => service.serviceType.toLowerCase() === serviceType.toLowerCase())
-      ?.hostRulesMode
+  const hostRulesModeFor = (serviceType: string): AgentHostRulesMode | undefined =>
+    serviceFor(serviceType)?.hostRulesMode
+  // The hosts a service reaches when its Connection names none of its own.
+  const builtInHostsFor = (serviceType: string): string[] =>
+    ((serviceFor(serviceType)?.hosts as unknown[] | undefined) ?? [])
+      .map((rule) => presentAgentHostRule(rule)?.endpoint)
+      .filter((endpoint): endpoint is string => !!endpoint)
 
   const createConnection =
     canCreate && organisation?.id ? (
@@ -241,7 +248,7 @@ export default function AgentConnectionsPage() {
                     <th className="w-6 py-3"></th>
                     <th className={`px-4 py-3 ${HEAD}`}>Connection</th>
                     <th className={`px-4 py-3 ${HEAD}`}>Service</th>
-                    <th className={`px-4 py-3 ${HEAD}`}>Host, credential or app</th>
+                    <th className={`px-4 py-3 ${HEAD}`}>Policies</th>
                     <th className="px-4 py-3">
                       <span className="sr-only">Actions</span>
                     </th>
@@ -338,66 +345,21 @@ export default function AgentConnectionsPage() {
                                 {humanizeAgentValue(connection.state || 'pending_credentials')}
                               </AgentBadge>
                             )}
+                            {!custom && !appSecrets && !credential && (
+                              <AgentBadge tone="amber">Credentials needed</AgentBadge>
+                            )}
+                            {appGone && <AgentBadge tone="amber">App deleted</AgentBadge>}
                             {reviewPending && <AgentBadge tone="amber">Needs review</AgentBadge>}
-                            {appSecrets
-                              ? !appGone && (
-                                  <span className="whitespace-nowrap text-2xs font-medium text-neutral-500">
-                                    {policySummary(connection.policy)}
-                                  </span>
-                                )
-                              : connection.takesPolicy && (
-                                  <PolicySummary policy={connection.policy} />
-                                )}
                           </div>
                         </td>
                         <td className="whitespace-nowrap px-4 py-2 text-neutral-500">
                           {agentServiceMeta(connection.serviceType).label}
                         </td>
                         <td className="px-4 py-2">
-                          {appSecrets ? (
-                            appGone ? (
-                              <span className="text-amber-700 dark:text-amber-400">
-                                App deleted
-                              </span>
-                            ) : appRestricted ? (
-                              <WithheldApp className="max-w-[16rem]" />
-                            ) : (
-                              <span className="flex min-w-0 items-center gap-1.5">
-                                <span className="max-w-[16rem] truncate font-medium">
-                                  {connection.app.name}
-                                </span>
-                                <span className="max-w-[10rem] truncate whitespace-nowrap text-2xs text-neutral-500">
-                                  {environmentCount === 1 && environmentNames.length === 1
-                                    ? environmentNames[0]
-                                    : `${environmentCount} environments`}
-                                </span>
-                              </span>
-                            )
-                          ) : custom ? (
-                            hosts.length ? (
-                              <span className="flex min-w-0 items-center gap-1.5">
-                                <code className="max-w-[16rem] truncate text-xs font-medium">
-                                  {hosts[0]}
-                                </code>
-                                {hosts.length > 1 && (
-                                  <span className="whitespace-nowrap text-2xs text-neutral-500">
-                                    +{hosts.length - 1} more
-                                  </span>
-                                )}
-                              </span>
-                            ) : (
-                              <span className="text-neutral-500">Unreadable definition</span>
-                            )
-                          ) : credential ? (
-                            <span className="flex min-w-0 items-center gap-1.5 font-medium">
-                              <FaKey aria-hidden="true" className="shrink-0 text-neutral-500" />
-                              <span className="max-w-[16rem] truncate">{credential.name}</span>
-                            </span>
+                          {appGone ? (
+                            <span className="text-xs text-neutral-500">None</span>
                           ) : (
-                            <span className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
-                              <FaKey aria-hidden="true" className="shrink-0" />
-                              Credentials needed
-                            </span>
+                            <ConnectionPoliciesSummary connection={connection} />
                           )}
                         </td>
                         {/* Stops row toggles, including clicks in the portalled dialogs. */}
@@ -482,9 +444,6 @@ export default function AgentConnectionsPage() {
                               id={detailsId}
                               className="w-full space-y-4 bg-neutral-100 p-4 shadow-xl dark:bg-neutral-800"
                             >
-                              {custom && definition && (
-                                <CustomConnectionSummary definition={definition} />
-                              )}
                               {appGone && (
                                 <Alert variant="warning" icon size="sm">
                                   <span className="text-xs">
@@ -493,7 +452,7 @@ export default function AgentConnectionsPage() {
                                   </span>
                                 </Alert>
                               )}
-                              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                              <div className="grid grid-cols-1 gap-x-6 gap-y-3 md:grid-cols-3">
                                 {appSecrets ? (
                                   <>
                                     <DetailField label="App">
@@ -524,25 +483,47 @@ export default function AgentConnectionsPage() {
                                   </>
                                 ) : custom ? (
                                   <>
+                                    <DetailField label="Hosts">
+                                      {hosts.length ? (
+                                        <AgentHostList hosts={hosts} />
+                                      ) : (
+                                        <span className="font-normal text-neutral-500">
+                                          Unreadable definition
+                                        </span>
+                                      )}
+                                    </DetailField>
+                                    <DetailField label="Secret goes in">
+                                      {(definition?.injections ?? []).map((injection, index) => (
+                                        <code key={index} className="block break-all">
+                                          {describeHttpInjection(injection, definition!)}
+                                        </code>
+                                      ))}
+                                      {definition?.allowPlainHttp && (
+                                        <span className="block font-normal text-amber-700 dark:text-amber-400">
+                                          Plain HTTP allowed
+                                        </span>
+                                      )}
+                                    </DetailField>
                                     <DetailField label="Secret">
                                       Sealed secret · {httpPresetLabel(definition?.preset)}
-                                    </DetailField>
-                                    <DetailField label="Value updated">
-                                      <AgentTime
-                                        value={connection.valueUpdatedAt}
-                                        fallback="never"
-                                      />
-                                      {(connection.valueUpdatedBy?.fullName ||
-                                        connection.valueUpdatedBy?.email) &&
-                                        ` by ${
-                                          connection.valueUpdatedBy.fullName ||
-                                          connection.valueUpdatedBy.email
-                                        }`}
+                                      <span className="block text-2xs font-normal text-neutral-500">
+                                        Value updated{' '}
+                                        <AgentTime
+                                          value={connection.valueUpdatedAt}
+                                          fallback="never"
+                                        />
+                                        {(connection.valueUpdatedBy?.fullName ||
+                                          connection.valueUpdatedBy?.email) &&
+                                          ` by ${
+                                            connection.valueUpdatedBy.fullName ||
+                                            connection.valueUpdatedBy.email
+                                          }`}
+                                      </span>
                                     </DetailField>
                                   </>
                                 ) : (
                                   <>
-                                    <DetailField label="Integration credentials">
+                                    <DetailField label="Credentials">
                                       {!credential ? (
                                         <span className="text-amber-700 dark:text-amber-400">
                                           Credentials needed
@@ -568,47 +549,46 @@ export default function AgentConnectionsPage() {
                                         </span>
                                       )}
                                     </DetailField>
-                                    <DetailField label="Endpoint">
-                                      {(showHostOverride || showEndpointDetails) && hosts.length ? (
-                                        <>
-                                          {hosts.map((endpoint) => (
-                                            <code key={endpoint} className="block break-all">
-                                              {endpoint}
-                                            </code>
-                                          ))}
-                                          <span
-                                            className={clsx(
-                                              'mt-0.5 flex items-center gap-1 text-2xs font-normal',
-                                              !showHostOverride
-                                                ? 'text-neutral-500'
-                                                : hostOverrideApproved
-                                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                                  : 'text-amber-700 dark:text-amber-400'
-                                            )}
-                                            title={
-                                              showHostOverride
-                                                ? `Version ${version}`
-                                                : 'Derived from the selected integration credentials.'
-                                            }
-                                          >
-                                            {showHostOverride && hostOverrideApproved && (
-                                              <FaCheckCircle
-                                                aria-hidden="true"
-                                                className="shrink-0"
-                                              />
-                                            )}
-                                            {showHostOverride
-                                              ? hostOverrideApproved
-                                                ? 'Approved override'
-                                                : 'Custom host override'
-                                              : 'Configured endpoint'}
-                                          </span>
-                                        </>
-                                      ) : (
-                                        <span className="font-normal text-neutral-500">
-                                          {hosts.length ? 'Configured endpoint' : 'Built-in hosts'}
-                                        </span>
-                                      )}
+                                    <DetailField label="Hosts">
+                                      {(() => {
+                                        // Its own hosts when it names some, else the service's.
+                                        const shown = hosts.length
+                                          ? hosts
+                                          : builtInHostsFor(connection.serviceType)
+                                        return shown.length ? (
+                                          <AgentHostList hosts={shown} />
+                                        ) : (
+                                          <span className="font-normal text-neutral-500">None</span>
+                                        )
+                                      })()}
+                                      <span
+                                        className={clsx(
+                                          'mt-0.5 flex items-center gap-1 text-2xs font-normal',
+                                          !showHostOverride
+                                            ? 'text-neutral-500'
+                                            : hostOverrideApproved
+                                              ? 'text-emerald-700 dark:text-emerald-400'
+                                              : 'text-amber-700 dark:text-amber-400'
+                                        )}
+                                        title={
+                                          showHostOverride
+                                            ? `Version ${version}`
+                                            : hosts.length
+                                              ? 'Derived from the selected integration credentials.'
+                                              : `The hosts Phase knows for ${agentServiceMeta(connection.serviceType).label}.`
+                                        }
+                                      >
+                                        {showHostOverride && hostOverrideApproved && (
+                                          <FaCheckCircle aria-hidden="true" className="shrink-0" />
+                                        )}
+                                        {showHostOverride
+                                          ? hostOverrideApproved
+                                            ? 'Approved override'
+                                            : 'Custom host override'
+                                          : hosts.length || showEndpointDetails
+                                            ? 'Configured endpoint'
+                                            : 'Built in'}
+                                      </span>
                                     </DetailField>
                                   </>
                                 )}
@@ -616,12 +596,6 @@ export default function AgentConnectionsPage() {
                                   <AgentTime value={connection.updatedAt} />
                                 </DetailField>
                               </div>
-                              {!appGone && (
-                                <ConnectionPolicyBlocks
-                                  connection={connection}
-                                  canEdit={canUpdate && !appRestricted}
-                                />
-                              )}
                               {reviewPending && (
                                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-500/10 px-3 py-1.5">
                                   <p className="flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
@@ -665,6 +639,12 @@ export default function AgentConnectionsPage() {
                                     </Button>
                                   )}
                                 </div>
+                              )}
+                              {!appGone && (
+                                <ConnectionPolicyBlocks
+                                  connection={connection}
+                                  canEdit={canUpdate && !appRestricted}
+                                />
                               )}
                             </div>
                           </td>

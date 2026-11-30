@@ -170,6 +170,7 @@ describe('Agent Connections', () => {
             serviceType: 'aws',
             displayName: 'AWS',
             provider: 'aws',
+            hosts: [{ match: 'suffix', value: '.amazonaws.com' }],
             hostRulesMode: 'optional_override',
           },
           {
@@ -226,25 +227,27 @@ describe('Agent Connections', () => {
   }
   const names = () => rows().map((body) => body.querySelector('h3')!.textContent)
 
-  test('lists each Connection as one compact row: name, service and a one-line summary', () => {
+  test('lists each Connection as one compact row: name, service and its policies', () => {
     expect(Array.from(container.querySelectorAll('thead th')).map((th) => th.textContent)).toEqual([
       '',
       'Connection',
       'Service',
-      'Host, credential or app',
+      'Policies',
       'Actions',
     ])
     expect(rows()).toHaveLength(9)
     // Collapsed by default: one line each.
     expect(rows().every((body) => body.querySelectorAll('tr').length === 1)).toBe(true)
 
-    const [, identity, service, summary] = cells('built-in')
+    const [, identity, service, policies] = cells('built-in')
     expect(identity.querySelector('[role="img"][aria-label="AWS"]')).not.toBeNull()
     expect(identity.textContent).toBe('built-in')
     expect(service.textContent).toBe('AWS')
-    expect(summary.textContent).toBe('built-in keys')
-    // Secondary details stay out of the row until it is opened.
-    expect(row('built-in').textContent).not.toContain('Built-in hosts')
+    // Its own rules in a few words, then what Phase applies to it.
+    expect(policies.textContent).toBe('Reads and writes allowedSecret guard')
+    // Credentials and hosts stay out of the row until it is opened.
+    expect(row('built-in').textContent).not.toContain('built-in keys')
+    expect(row('built-in').textContent).not.toContain('amazonaws.com')
     expect(row('built-in').querySelector('a')).toBeNull()
   })
 
@@ -257,14 +260,14 @@ describe('Agent Connections', () => {
   test('hosts taken from the credential are not offered for review', async () => {
     expect(cells('repos')[1].textContent).toBe('repos')
     await expand('repos')
-    expect(details('repos').textContent).toContain('Endpointapi.github.com:443Configured endpoint')
+    expect(details('repos').textContent).toContain('Hostsapi.github.com:443Configured endpoint')
     expect(details('repos').textContent).not.toContain('Needs independent review')
   })
 
   test('says once why a Connection is pending, and badges other inactive states', () => {
-    const [, identity, , summary] = cells('pending')
-    expect(summary.textContent).toBe('Credentials needed')
-    expect(identity.textContent).toBe('pending')
+    const [, identity, , policies] = cells('pending')
+    expect(identity.textContent).toBe('pendingCredentials needed')
+    expect(policies.textContent).toBe('Reads and writes allowedSecret guard')
     expect(cells('paused')[1].textContent).toBe('pausedDisabled')
   })
 
@@ -292,8 +295,9 @@ describe('Agent Connections', () => {
     expect(link.getAttribute('href')).toBe(
       '/acme/integrations?provider=aws&credential=built-in-keys'
     )
-    expect(panel.textContent).toContain('Integration credentialsbuilt-in keys · AWS')
-    expect(panel.textContent).toContain('EndpointBuilt-in hosts')
+    expect(panel.textContent).toContain('Credentialsbuilt-in keys · AWS')
+    // A Connection that names no hosts reaches the service's own, listed.
+    expect(panel.textContent).toContain('Hosts*.amazonaws.comBuilt in')
     expect(panel.textContent).toMatch(/Updated.*ago/)
     // Other rows stay closed.
     expect(row('analytics').querySelectorAll('tr')).toHaveLength(1)
@@ -313,19 +317,20 @@ describe('Agent Connections', () => {
     expect(toggle('analytics').getAttribute('aria-expanded')).toBe('false')
   })
 
-  test('shows override hosts with their review state, and summarises Postgres endpoints', async () => {
+  test('lists every host with where it comes from: an override and its review, or a configured endpoint', async () => {
     await expand('approved')
     await expand('theirs')
     await expand('analytics')
 
     expect(details('approved').textContent).toContain(
-      'Endpointapproved.storage.internalApproved override'
+      'Hostsapproved.storage.internalApproved override'
     )
     expect(details('theirs').textContent).toContain(
-      'Endpointtheirs.storage.internalCustom host override'
+      'Hoststheirs.storage.internalCustom host override'
     )
-    // Postgres hosts come from the credentials, so the list does not repeat them.
-    expect(details('analytics').textContent).toContain('EndpointConfigured endpoint')
+    expect(details('analytics').textContent).toContain(
+      'Hostsanalytics.internal:5432Configured endpoint'
+    )
   })
 
   test('badges a pending override review on its row and puts the review in the details', async () => {
@@ -365,24 +370,33 @@ describe('Agent Connections', () => {
   })
 
   describe('access rules', () => {
-    const blocks = (name: string) => details(name).querySelector('[aria-label="Access rules"]')
+    const blocks = (name: string) => details(name).querySelector('[aria-label="Editable policies"]')
     const managed = (name: string) => details(name).querySelector('[aria-label="Managed by Phase"]')
 
-    test('the collapsed row says what is restricted, and only when something is', () => {
-      expect(cells('guarded')[1].textContent).toBe(
-        'guardedReads, creates and updates allowed, deletes blocked · 1 path rule'
+    test('the Policies column says what the rules allow, in amber only when they restrict', () => {
+      const guarded = cells('guarded')[3]
+      expect(guarded.textContent).toBe(
+        'Reads, creates and updates allowed, deletes blocked · 1 path ruleSecret guard'
       )
-      expect(cells('built-in')[1].textContent).toBe('built-in')
+      expect(guarded.querySelector('.text-amber-700')).not.toBeNull()
+      const open = cells('built-in')[3]
+      expect(open.textContent).toBe('Reads and writes allowedSecret guard')
+      expect(open.querySelector('.text-amber-700')).toBeNull()
       // PostgreSQL takes no rules.
-      expect(cells('analytics')[1].textContent).toBe('analytics')
+      expect(cells('analytics')[3].textContent).toBe('None')
+      // The name column carries only the name and its status.
+      expect(cells('guarded')[1].textContent).toBe('guarded')
     })
 
-    test('the details start with Managed by Phase, then the Connection own rules with Edit', async () => {
+    test('the details list the editable policies first, with Edit, then those Phase manages', async () => {
       await expand('guarded')
       const headings = Array.from(details('guarded').querySelectorAll('h4')).map(
         (heading) => heading.textContent
       )
-      expect(headings).toEqual(['Managed by Phase', 'Access rules'])
+      expect(headings).toEqual(['Editable policies', 'Managed by Phase'])
+      // The lock sits in a box one line of the title tall, so it is level with the title.
+      const lock = managed('guarded')!.querySelector('svg')!.parentElement!
+      expect(lock.className.split(' ')).toEqual(expect.arrayContaining(['h-6', 'items-center']))
       expect(managed('guarded')!.textContent).toContain('Secret guard')
       expect(managed('guarded')!.textContent).toContain('cannot be turned off')
       const rules = details('guarded').querySelector('[aria-label="Access rules in force"]')!
@@ -493,17 +507,17 @@ describe('custom HTTP Connections in the list', () => {
   const expand = async (name: string) =>
     act(async () => body(name).querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
 
-  test('shows its first host on one line instead of missing credentials or a host review', async () => {
+  test('shows its policies on one line, with no missing credentials or host review', async () => {
     await render([custom('example-api')])
 
     expect(body('example-api').querySelectorAll('tr')).toHaveLength(1)
-    const [, identity, service, summary] = Array.from(
+    const [, identity, service, policies] = Array.from(
       body('example-api').querySelector('tr')!.children
     )
     expect(identity.querySelector('[role="img"][aria-label="Custom HTTP"]')).not.toBeNull()
     expect(identity.textContent).toBe('example-api')
     expect(service.textContent).toBe('Custom HTTP')
-    expect(summary.textContent).toBe('api.example.com/v1/*+1 more')
+    expect(policies.textContent).toBe('Reads and writes allowedSecret guard')
     expect(container.textContent).not.toContain('Credentials needed')
     // Its hosts are part of its definition, not an override waiting on a second member.
     expect(container.textContent).not.toContain('Needs review')
@@ -517,11 +531,12 @@ describe('custom HTTP Connections in the list', () => {
 
     await expand('example-api')
     const detail = body('example-api').querySelectorAll('tr')[1]
-    expect(detail.querySelector('[data-summary]')!.textContent).toBe(
-      'api.example.com, .example.net'
-    )
+    expect(
+      Array.from(detail.querySelectorAll('[aria-label="Hosts"] li')).map((host) => host.textContent)
+    ).toEqual(['api.example.com/v1/*', '*.example.net'])
+    expect(detail.textContent).toContain('Secret goes inAuthorization: Bearer <token>')
     expect(detail.textContent).toContain('SecretSealed secret · Bearer token')
-    expect(detail.textContent).toContain('Value updated2 days ago by Alice Example')
+    expect(detail.textContent).toContain('Value updated 2 days ago by Alice Example')
     expect(detail.textContent).not.toContain('Server-readable')
     expect(detail.textContent).not.toContain('Phase can open this value')
     expect(detail.textContent).not.toContain('Key version')

@@ -535,11 +535,16 @@ describe('the access blocks in the details of a Connection', () => {
       )
     )
 
-  test('Managed by Phase comes first: a locked Secret guard row that cannot be changed', async () => {
+  test('the editable policies come first, then a locked Secret guard row that cannot be changed', async () => {
     await render()
-    const headings = Array.from(container.querySelectorAll('h4')).map((h) => h.textContent)
-    // The editor's own headings follow, inside the Edit dialog.
-    expect(headings.slice(0, 2)).toEqual(['Managed by Phase', 'Access rules'])
+    const editable = container.querySelector('[aria-label="Editable policies"]')!
+    const managed = container.querySelector('[aria-label="Managed by Phase"]')!
+    expect(editable.querySelector('h4')!.textContent).toBe('Editable policies')
+    expect(managed.querySelector('h4')!.textContent).toBe('Managed by Phase')
+    // The member's own rules come first; Phase's own follow them.
+    expect(
+      editable.compareDocumentPosition(managed) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
     const guard = container.querySelector('[data-managed-policy="secret_guard"]')!
     expect(guard.textContent).toContain('Secret guard')
     expect(guard.textContent).toContain('mint new credentials or assume another identity')

@@ -173,21 +173,25 @@ describe('app Connections on the Connections page', () => {
   const expand = async (name: string) =>
     act(async () => row(name).querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
 
-  test('the collapsed row names the service, the app and the rules in a few words', async () => {
+  test('the collapsed row names the service and the rules in a few words', async () => {
     await render([appConnection()])
     const cells = Array.from(row('orders secrets').querySelector('tr')!.children)
 
-    expect(cells[1].textContent).toContain('Reads allowed, writes ask')
+    expect(cells[1].textContent).toBe('orders secrets')
     expect(cells[2].textContent).toBe('App secrets')
-    expect(cells[3].textContent).toBe('orders2 environments')
+    // Phase manages no rules of an app Connection: the Console enforces its own.
+    expect(cells[3].textContent).toBe('Reads allowed, writes ask')
+    // The app and its environments are in the details.
+    expect(row('orders secrets').textContent).not.toContain('2 environments')
     expect(buttonNamed(row('orders secrets'), 'Edit')).toBeDefined()
     expect(row('orders secrets').textContent).not.toContain('phase_app')
   })
 
-  test('one environment is named on the row', async () => {
+  test('one environment is named in the details', async () => {
     await render([appConnection({ environments: [{ id: 'e', name: 'Production' }] })])
-    expect(row('orders secrets').querySelector('tr')!.children[3].textContent).toBe(
-      'ordersProduction'
+    await expand('orders secrets')
+    expect(row('orders secrets').querySelectorAll('tr')[1].textContent).toContain(
+      'EnvironmentsProduction'
     )
   })
 
@@ -213,10 +217,11 @@ describe('app Connections on the Connections page', () => {
     expect(details.textContent).not.toContain('Integration credentials')
   })
 
-  test('the layout holds fifteen environments: the row counts them, the details list them', async () => {
+  test('the layout holds fifteen environments: the details list them', async () => {
     await render([appConnection({ environments: fifteen })])
-    expect(row('orders secrets').querySelector('tr')!.children[3].textContent).toContain(
-      '15 environments'
+    // The row's Policies cell holds the rules alone, however many environments there are.
+    expect(row('orders secrets').querySelector('tr')!.children[3].textContent).toBe(
+      'Reads allowed, writes ask'
     )
     await expand('orders secrets')
     expect(row('orders secrets').textContent).toContain('Environment number 15')
@@ -226,7 +231,9 @@ describe('app Connections on the Connections page', () => {
     await render([appConnection({ app: null })])
     const body = row('orders secrets')
 
-    expect(body.querySelector('tr')!.children[3].textContent).toBe('App deleted')
+    // Said beside its name; it has no rules in force to show.
+    expect(body.querySelector('tr')!.children[1].textContent).toBe('orders secretsApp deleted')
+    expect(body.querySelector('tr')!.children[3].textContent).toBe('None')
     expect(buttonNamed(body, 'Edit')).toBeUndefined()
     expect(buttonNamed(body, 'Delete')).toBeDefined()
     expect(body.textContent).not.toContain('Reads allowed')
@@ -234,7 +241,7 @@ describe('app Connections on the Connections page', () => {
     expect(row('orders secrets').textContent).toContain(
       'The app this Connection covered was deleted'
     )
-    expect(row('orders secrets').querySelector('[aria-label="Access rules"]')).toBeNull()
+    expect(row('orders secrets').querySelector('[aria-label="Editable policies"]')).toBeNull()
   })
 
   test('a Connection to an app the viewer cannot access stays listed without its names', async () => {
@@ -249,14 +256,15 @@ describe('app Connections on the Connections page', () => {
     ])
     const body = row('App secrets')
 
-    expect(body.querySelector('tr')!.children[3].textContent).toBe("An app you can't access")
-    expect(body.querySelector('[data-withheld] svg')).not.toBeNull()
+    // The row names no app; the details say the viewer cannot access it.
+    expect(body.querySelector('tr')!.textContent).not.toContain("An app you can't access")
     expect(body.textContent).not.toContain('App deleted')
     expect(buttonNamed(body, 'Edit')).toBeUndefined()
     expect(buttonNamed(body, 'Delete')).toBeDefined()
     await expand('App secrets')
     const details = row('App secrets').querySelectorAll('tr')[1]
     expect(details.querySelector('a[href^="/acme/apps/"]')).toBeNull()
+    expect(details.querySelector('[data-withheld] svg')).not.toBeNull()
     expect(details.textContent).toContain("An app you can't access")
     expect(details.textContent).toContain("2 environments you can't access")
     expect(details.textContent).not.toContain('was deleted')
@@ -275,7 +283,6 @@ describe('app Connections on the Connections page', () => {
     ])
     const body = row('orders secrets')
 
-    expect(body.querySelector('tr')!.children[3].textContent).toBe('orders3 environments')
     // Saving its environments would drop the hidden ones, so it cannot be edited here.
     expect(buttonNamed(body, 'Edit')).toBeUndefined()
     await expand('orders secrets')
