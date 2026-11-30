@@ -130,6 +130,25 @@ describe('provider presets in Create Connection', () => {
       expect(buttonNamed(container, 'Start from scratch')).toBeDefined()
     })
 
+    test('shows each provider with its mark, and sets the by-hand route apart below them', async () => {
+      await render()
+      // Every provider card opens with its logo.
+      const cards = Array.from(container.querySelectorAll<HTMLButtonElement>('li button'))
+      expect(cards.length).toBeGreaterThan(0)
+      for (const card of cards) expect(card.firstElementChild!.querySelector('svg')).not.toBeNull()
+
+      // The by-hand route comes after every provider, in a section of its own.
+      const byHand = container.querySelector<HTMLElement>('section[aria-label="Set up by hand"]')!
+      expect(byHand.textContent).toContain('Not listed here?')
+      const lastProviders = Array.from(container.querySelectorAll('section h4')).pop()!
+      expect(
+        lastProviders.compareDocumentPosition(byHand) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      // The button never shares a squeezed row with the text: its wrapper does not shrink.
+      const scratch = buttonNamed(byHand, 'Start from scratch')!
+      expect(scratch.parentElement!.className).toContain('shrink-0')
+    })
+
     test('searches by name, description and category', async () => {
       await render()
       const search = container.querySelector<HTMLInputElement>(
@@ -164,7 +183,7 @@ describe('provider presets in Create Connection', () => {
         error: new Error('x'),
       })
       await render()
-      expect(container.textContent).toContain('You can still start from scratch')
+      expect(container.textContent).toContain('You can still set up the Connection by hand below')
       expect(buttonNamed(container, 'Start from scratch')).toBeDefined()
     })
   })

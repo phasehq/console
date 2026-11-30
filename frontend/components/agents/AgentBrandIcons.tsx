@@ -1,16 +1,22 @@
 // Cursor, OpenCode and Claude marks are copied from the phase.dev site; react-icons lacks them.
 
 import type { IconBaseProps, IconType } from 'react-icons'
-import { FaGlobe, FaKey, FaRobot } from 'react-icons/fa'
+import { FaGlobe, FaKey, FaRobot, FaServer } from 'react-icons/fa'
 import {
   SiAmazonwebservices,
+  SiAnthropic,
   SiCloudflare,
+  SiDatadog,
   SiGithub,
   SiGitlab,
+  SiLinear,
   SiOpenai,
   SiPostgresql,
   SiRailway,
   SiRender,
+  SiSentry,
+  SiSlack,
+  SiStripe,
   SiSupabase,
   SiVercel,
 } from 'react-icons/si'
@@ -136,6 +142,30 @@ export const AGENT_SERVICE_META: AgentBrandMeta[] = [
   // An app's secrets, served by Phase itself.
   { value: 'phase_app', label: 'App secrets', Icon: PhaseAppMark, iconClass: MONOCHROME_MARK },
 ]
+
+/**
+ * Marks for the providers a custom Connection can start from, by preset id (the backend's
+ * api/utils/agent_config/presets/v1). Brands whose colour is too dark to read in dark mode
+ * follow the text colour; an MCP server has no brand of its own.
+ */
+export const AGENT_PRESET_META: AgentBrandMeta[] = [
+  { value: 'anthropic', label: 'Anthropic', Icon: SiAnthropic, iconClass: MONOCHROME_MARK },
+  { value: 'openai', label: 'OpenAI', Icon: SiOpenai, iconClass: MONOCHROME_MARK },
+  { value: 'slack', label: 'Slack', Icon: SiSlack, iconClass: MONOCHROME_MARK },
+  { value: 'mcp-server', label: 'MCP server', Icon: FaServer, iconClass: GENERIC_MARK },
+  { value: 'datadog', label: 'Datadog', Icon: SiDatadog, iconClass: 'text-[#632CA6]' },
+  { value: 'sentry', label: 'Sentry', Icon: SiSentry, iconClass: MONOCHROME_MARK },
+  { value: 'stripe', label: 'Stripe', Icon: SiStripe, iconClass: 'text-[#635BFF]' },
+  { value: 'linear', label: 'Linear', Icon: SiLinear, iconClass: 'text-[#5E6AD2]' },
+]
+
+export const agentPresetMeta = (presetId: string): AgentBrandMeta =>
+  AGENT_PRESET_META.find((meta) => meta.value === presetId.toLowerCase()) || {
+    value: presetId.toLowerCase(),
+    label: presetId,
+    Icon: FaGlobe,
+    iconClass: GENERIC_MARK,
+  }
 
 /** Semantic icons for credential/secret methods shown in method pickers. */
 export const AGENT_CREDENTIAL_METHOD_ICONS: Record<string, IconType> = {
