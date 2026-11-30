@@ -1,4 +1,4 @@
-import CopyButton from 'components/common/CopyButton'
+import CopyButton from '@/components/common/CopyButton'
 
 export const CliCommand = (props: { 
   command: string; 

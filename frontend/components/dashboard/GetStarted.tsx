@@ -2,27 +2,25 @@ import { Disclosure, Transition } from '@headlessui/react'
 import clsx from 'clsx'
 import { ReactNode, useEffect, useState } from 'react'
 import {
-  FaArrowRight,
   FaCheckCircle,
   FaChevronRight,
   FaMinusCircle,
-  FaPlug,
   FaQuestionCircle,
   FaRegCircle,
   FaRegDotCircle,
-  FaSlack,
 } from 'react-icons/fa'
-import { PiMonitorDuotone, PiMagicWandFill, PiTerminalWindow } from 'react-icons/pi'
 import { GetDashboard } from '@/graphql/queries/getDashboard.gql'
+import { GetAgents } from '@/graphql/queries/agents/getAgents.gql'
+import { GetAgentConnectionIds } from '@/graphql/queries/agents/getAgentConnectionIds.gql'
 import { useQuery } from '@apollo/client'
 import { AppType, OrganisationType } from '@/apollo/graphql'
 import Link from 'next/link'
 import { Button } from '../common/Button'
 import { CliInstallCommands } from './CliInstallCommands'
 import Spinner from '../common/Spinner'
-import { Card } from '../common/Card'
 import { CliCommand } from './CliCommand'
 import { userHasPermission } from '@/utils/access/permissions'
+import { agentsPath } from '@/utils/agents/routes'
 
 const TaskPanel = (props: {
   title: string
@@ -104,6 +102,20 @@ const TaskPanel = (props: {
   )
 }
 
+/** One thing a step asks for, ticked once it is done. */
+const ChecklistItem = (props: { done: boolean; children: ReactNode }) => (
+  <div
+    className={clsx(
+      'flex items-center gap-2 text-xs',
+      props.done ? 'text-emerald-500' : 'text-neutral-500'
+    )}
+  >
+    {props.done ? <FaCheckCircle aria-hidden="true" /> : <FaRegCircle aria-hidden="true" />}
+    <span className="sr-only">{props.done ? 'Done: ' : 'To do: '}</span>
+    {props.children}
+  </div>
+)
+
 export const GetStarted = (props: { organisation: OrganisationType }) => {
   const { organisation } = props
 
@@ -121,14 +133,34 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
     'read',
     true
   )
+  const userCanReadAgents = userHasPermission(organisation?.role?.permissions, 'Agents', 'read')
+  const userCanReadConnections = userHasPermission(
+    organisation?.role?.permissions,
+    'AgentConnections',
+    'read'
+  )
 
   const hasPermissionsForGuide =
     userCanReadApps && userCanReadMembers && userCanReadCredentials && userCanReadSyncs
+  // The Agent step is shown only to members who can see Agents; its Connection check
+  // only to those who can also see Connections.
+  const showAgentStep = hasPermissionsForGuide && userCanReadAgents
+  const showConnectionCheck = showAgentStep && userCanReadConnections
 
-  const { data, loading } = useQuery(GetDashboard, {
+  const { data, loading: dashboardLoading } = useQuery(GetDashboard, {
     variables: { organisationId: organisation.id },
     skip: !hasPermissionsForGuide,
   })
+  // The same query as the sidebar's Agents list, so it is usually already cached.
+  const { data: agentsData, loading: agentsLoading } = useQuery(GetAgents, {
+    variables: { organisationId: organisation.id },
+    skip: !showAgentStep,
+  })
+  const { data: connectionsData, loading: connectionsLoading } = useQuery(GetAgentConnectionIds, {
+    variables: { organisationId: organisation.id },
+    skip: !showConnectionCheck,
+  })
+  const loading = dashboardLoading || agentsLoading || connectionsLoading
 
   const [showGuide, setShowGuide] = useState(true)
 
@@ -153,6 +185,17 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
 
   const cliSetup = data?.userTokens.length > 0
 
+  const agents: { lastSeenAt?: string | null }[] = agentsData?.agents ?? []
+  const agentCreated = agents.length > 0
+  const connectionAdded = (connectionsData?.agentConnections?.length ?? 0) > 0
+  // An Agent is first seen when a Phase proxy running for it calls Phase.
+  const phaseAiOn = agents.some((agent) => Boolean(agent?.lastSeenAt))
+  const agentChecks = [agentCreated, ...(showConnectionCheck ? [connectionAdded] : []), phaseAiOn]
+  const agentChecksDone = agentChecks.filter(Boolean).length
+  const agentSetUp = agentChecksDone === agentChecks.length
+  const agentProgress = `${Math.round((agentChecksDone / agentChecks.length) * 100)}%`
+  const needsConnection = agentCreated && showConnectionCheck && !connectionAdded
+
   const memberInvited = data?.organisationInvites.length > 0
   const memberAdded = data?.organisationMembers.length > 1
   const membersProgress = memberAdded ? '100%' : memberInvited ? '50%' : '0%'
@@ -171,6 +214,9 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
   const guideStarted: boolean =
     appCreated ||
     cliSetup ||
+    agentCreated ||
+    connectionAdded ||
+    phaseAiOn ||
     memberInvited ||
     memberAdded ||
     syncAuthAdded ||
@@ -190,41 +236,6 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
     )
   }
 
-  const resources = [
-    {
-      href: 'https://docs.phase.dev/quickstart',
-      title: 'Quickstart',
-      description: 'A step-by-step guide on getting up and running with Phase in minutes',
-      logo: <PiMagicWandFill className="shrink-0" />,
-    },
-    {
-      href: 'https://docs.phase.dev/console',
-      title: 'Console Docs',
-      description: 'Complete documentation for the Phase Console',
-      logo: <PiMonitorDuotone className="shrink-0" />,
-    },
-    {
-      href: 'https://docs.phase.dev/cli/commands',
-      title: 'CLI Docs',
-      description: 'Complete documentation for the Phase CLI',
-      logo: <PiTerminalWindow className="shrink-0" />,
-    },
-    {
-      href: 'https://docs.phase.dev/integrations',
-      title: 'Framework Integrations',
-      description:
-        'Learn how to inject secrets into frameworks such as Node.js, Django, Rails, and Laravel.',
-      logo: <FaPlug className="shrink-0" />,
-    },
-    {
-      href: 'https://slack.phase.dev',
-      title: 'Join Slack',
-      description: 'Need help? Ping us on Slack',
-      logo: <FaSlack className="shrink-0" />,
-      linkText: 'Join',
-    },
-  ]
-
   if (!hasPermissionsForGuide) return <></>
 
   if (!showGuide)
@@ -237,290 +248,256 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
     )
 
   return (
-    <>
-      <div className="flex justify-end">
-        <DismissButton />
+    <div className="space-y-4">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-black dark:text-white font-semibold text-base">Getting started</h1>
+          <p className="text-neutral-500 text-xs">
+            Start using Phase by creating an App and setting up your local dev environment. Give
+            your AI tools an Agent so they can use your services without holding the keys, add your
+            team members to start collaborating, and set up syncing with third-party services.
+          </p>
+        </div>
+        {/* Never squeezed: a squeezed button cuts its label off. */}
+        <span className="shrink-0">
+          <DismissButton />
+        </span>
       </div>
-      <div className="flex flex-col lg:flex-row gap-4">
-        <div className="space-y-4 w-full lg:w-2/3">
-          <div className="flex items-start justify-between">
-            <div>
-              <h1 className="text-black dark:text-white font-semibold text-base">Getting started</h1>
-              <p className="text-neutral-500 text-xs">
-                Start using Phase by creating an App and setting up your local dev environment. Add
-                your team members to start collaborating and set up syncing with third-party
-                services.
-              </p>
-            </div>
-          </div>
 
-          {loading ? (
-            <div className="p-20 flex items-center justify-center">
-              <Spinner size="lg" />
-            </div>
-          ) : (
+      {loading ? (
+        <div className="p-20 flex items-center justify-center">
+          <Spinner size="lg" />
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <TaskPanel
+            title="Create an App"
+            defaultOpen={!appCreated}
+            progress={appCreated ? '100%' : '0%'}
+          >
             <div className="space-y-4">
-              <TaskPanel
-                title="Create an App"
-                defaultOpen={!appCreated}
-                progress={appCreated ? '100%' : '0%'}
-              >
-                <div className="space-y-4">
-                  <div className="text-xs">
-                    Apps are where you can store, manage and sync secrets across{' '}
-                    <code className="bg-neutral-500/40 rounded-full py-0.5 px-2">Development</code>{' '}
-                    <code className="bg-neutral-500/40 rounded-full py-0.5 px-2">Staging</code> and{' '}
-                    <code className="bg-neutral-500/40 rounded-full py-0.5 px-2">Production</code>{' '}
-                    environments.
-                  </div>
-                  <div
-                    className={clsx(
-                      'flex items-center gap-2 text-xs',
-                      appCreated ? 'text-emerald-500' : 'text-neutral-500'
-                    )}
-                  >
-                    {appCreated ? <FaCheckCircle /> : <FaRegCircle />}
-                    Create a new App
-                  </div>
-                  {!appCreated && (
-                    <div className="flex gap-3">
-                      <Link href={`/${organisation.name}/apps`}>
-                        <Button variant="primary">Go to Apps</Button>
-                      </Link>
-                      <Link href="https://docs.phase.dev/console/apps" target="_blank">
-                        <Button variant="secondary">View Docs</Button>
-                      </Link>
-                    </div>
-                  )}
+              <div className="text-xs">
+                Apps are where you can store, manage and sync secrets across{' '}
+                <code className="bg-neutral-500/40 rounded-full py-0.5 px-2">Development</code>{' '}
+                <code className="bg-neutral-500/40 rounded-full py-0.5 px-2">Staging</code> and{' '}
+                <code className="bg-neutral-500/40 rounded-full py-0.5 px-2">Production</code>{' '}
+                environments.
+              </div>
+              <ChecklistItem done={appCreated}>Create a new App</ChecklistItem>
+              {!appCreated && (
+                <div className="flex gap-3">
+                  <Link href={`/${organisation.name}/apps`}>
+                    <Button variant="primary">Go to Apps</Button>
+                  </Link>
+                  <Link href="https://docs.phase.dev/console/apps" target="_blank">
+                    <Button variant="secondary">View Docs</Button>
+                  </Link>
                 </div>
-              </TaskPanel>
-
-              <TaskPanel
-                title="Install and set up the CLI"
-                defaultOpen={!cliSetup && guideStarted}
-                progress={cliSetup ? '100%' : '0%'}
-              >
-                <div className="space-y-4">
-                  <div className="text-xs">
-                    The Phase CLI is how you can integrate Phase with your local development
-                    environment.
-                  </div>
-
-                  {/* Show as plain text step before completion */}
-                  {!cliSetup && (
-                    <>
-                      <div>
-                        <div className="my-4 text-xs">1. Install the Phase CLI</div>
-                        <CliInstallCommands />
-                      </div>
-                      <div className="space-y-3 text-xs">
-                        <div>2. Authenticate</div>
-                        <div>
-                          <CliCommand command="auth" />
-                        </div>
-                      </div>
-                    </>
-                  )}
-
-                  {/* Show as a completed step after completion */}
-                  {cliSetup && (
-                    <div className="my-4">
-                      <div className="space-y-3">
-                        <div
-                          className={clsx('flex items-center gap-2 text-xs', 'text-emerald-500')}
-                        >
-                          <FaCheckCircle />
-                          Install the Phase CLI
-                        </div>
-                      </div>
-                      <div className="space-y-3">
-                        <div
-                          className={clsx('flex items-center gap-2 text-xs', 'text-emerald-500')}
-                        >
-                          <FaCheckCircle />
-                          Authenticate
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="space-y-3 text-xs">
-                    <div className="my-4">
-                      <div className="space-y-3">
-                        <div>3. Link your App</div>
-                        <div>
-                          <CliCommand command="init" />
-                        </div>
-                      </div>
-                    </div>
-                    <div className="my-4">
-                      <div className="space-y-3">
-                        <div>4. Start your application and inject secrets</div>
-                        <div>
-                          <CliCommand
-                            command="run <your_start_command>"
-                            comment="e.g., phase run yarn start"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex gap-3">
-                      <Link href="https://docs.phase.dev/cli/install" target="_blank">
-                        <Button variant="secondary">View Docs</Button>
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              </TaskPanel>
-
-              <TaskPanel
-                title="Add an Organisation member"
-                defaultOpen={!memberAdded && guideStarted}
-                progress={membersProgress}
-              >
-                <div className="space-y-4">
-                  <ul className="list-disc list-inside text-xs">
-                    <li>Invite team members to collaborate with you and securely share secrets.</li>
-                    <li>
-                      Team members need to accept your invite and join the Organisation before they
-                      can be added to specific Apps to get access to Secrets.
-                    </li>
-                    <li>
-                      Team members can be given a role based on the actions and resources they
-                      require.
-                    </li>
-                  </ul>
-
-                  <div className="space-y-2">
-                    <div
-                      className={clsx(
-                        'flex items-center gap-2 text-xs',
-                        memberInvited ? 'text-emerald-500' : 'text-neutral-500'
-                      )}
-                    >
-                      {memberInvited ? <FaCheckCircle /> : <FaRegCircle />}
-                      Invite a team member
-                    </div>
-                    <div
-                      className={clsx(
-                        'flex items-center gap-2 text-xs',
-                        memberAdded ? 'text-emerald-500' : 'text-neutral-500'
-                      )}
-                    >
-                      {memberAdded ? <FaCheckCircle /> : <FaRegCircle />}
-                      Member joined Organisation
-                    </div>
-                  </div>
-
-                  {!memberAdded && (
-                    <div className="flex gap-3">
-                      <Link href={`/${organisation.name}/access/members`}>
-                        <Button variant="primary">Go to Members</Button>
-                      </Link>
-                      <Link
-                        href="https://docs.phase.dev/console/users#add-users-to-an-organisation"
-                        target="_blank"
-                      >
-                        <Button variant="secondary">View Docs</Button>
-                      </Link>
-                    </div>
-                  )}
-                </div>
-              </TaskPanel>
-
-              <TaskPanel
-                title="Set up an integration"
-                defaultOpen={!syncCreated && guideStarted}
-                progress={integrationProgress}
-              >
-                <div className="space-y-4">
-                  <ul className="list-disc list-inside text-xs">
-                    <li>
-                      Integrations sync your secrets from a specific Environment to third-party
-                      services.
-                    </li>
-                    <li>To get started with Integrations, you need to:</li>
-                  </ul>
-
-                  <div className="space-y-2">
-                    <div
-                      className={clsx(
-                        'flex items-center gap-2 text-xs',
-                        syncAuthAdded ? 'text-emerald-500' : 'text-neutral-500'
-                      )}
-                    >
-                      {syncAuthAdded ? <FaCheckCircle /> : <FaRegCircle />}
-                      Add third-party service credentials
-                    </div>
-                    <div
-                      className={clsx(
-                        'flex items-center gap-2 text-xs',
-                        sseEnabled ? 'text-emerald-500' : 'text-neutral-500'
-                      )}
-                    >
-                      {sseEnabled ? <FaCheckCircle /> : <FaRegCircle />}
-                      Enable syncing for an App
-                    </div>
-                    <div
-                      className={clsx(
-                        'flex items-center gap-2 text-xs',
-                        syncCreated ? 'text-emerald-500' : 'text-neutral-500'
-                      )}
-                    >
-                      {syncCreated ? <FaCheckCircle /> : <FaRegCircle />}
-                      Set up a Sync
-                    </div>
-                  </div>
-
-                  <div className="flex gap-3">
-                    <Link href={`/${organisation.name}/integrations`}>
-                      <Button variant="primary">Go to Integrations</Button>
-                    </Link>
-                    <Link
-                      href="https://docs.phase.dev/integrations/platforms/docker"
-                      target="_blank"
-                    >
-                      <Button variant="secondary">View Docs</Button>
-                    </Link>
-                  </div>
-                </div>
-              </TaskPanel>
+              )}
             </div>
-          )}
-        </div>
-        <div className="w-full lg:w-1/3 lg:pl-4 lg:border-l border-neutral-500/40 space-y-4">
-          <div>
-            <h1 className="text-black dark:text-white font-semibold text-base">Resources</h1>
-            <p className="text-neutral-500 text-xs">
-              Here are some more resources to help you get started with Phase.
-            </p>
-          </div>
+          </TaskPanel>
 
-          <div className="flex flex-col gap-3">
-            {resources.map((resource) => (
-              <Card key={resource.title}>
-                <Link href={resource.href} target="_blank" className="flex flex-row-reverse gap-4">
-                  <div className="flex-auto">
-                    <h3 className="text-xs font-semibold text-zinc-900 dark:text-white">
-                      {resource.title}
-                    </h3>
-                    <p className="mt-1 text-2xs text-zinc-600 dark:text-zinc-400">
-                      {resource.description}
-                    </p>
-                    <div className="mt-3 flex items-center gap-1 text-xs">
-                      <div className="flex items-center text-emerald-500">
-                        {resource.linkText || 'Explore'}
-                      </div>
-                      <FaArrowRight className="text-emerald-500 text-2xs" />
+          <TaskPanel
+            title="Install and set up the CLI"
+            defaultOpen={!cliSetup && guideStarted}
+            progress={cliSetup ? '100%' : '0%'}
+          >
+            <div className="space-y-4">
+              <div className="text-xs">
+                The Phase CLI is how you can integrate Phase with your local development
+                environment.
+              </div>
+
+              {/* Show as plain text step before completion */}
+              {!cliSetup && (
+                <>
+                  <div>
+                    <div className="my-4 text-xs">1. Install the Phase CLI</div>
+                    <CliInstallCommands />
+                  </div>
+                  <div className="space-y-3 text-xs">
+                    <div>2. Authenticate</div>
+                    <div>
+                      <CliCommand command="auth" />
                     </div>
                   </div>
-                  <div className="text-2xl">{resource.logo}</div>
+                </>
+              )}
+
+              {/* Show as a completed step after completion */}
+              {cliSetup && (
+                <div className="my-4">
+                  <div className="space-y-3">
+                    <div className={clsx('flex items-center gap-2 text-xs', 'text-emerald-500')}>
+                      <FaCheckCircle />
+                      Install the Phase CLI
+                    </div>
+                  </div>
+                  <div className="space-y-3">
+                    <div className={clsx('flex items-center gap-2 text-xs', 'text-emerald-500')}>
+                      <FaCheckCircle />
+                      Authenticate
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-3 text-xs">
+                <div className="my-4">
+                  <div className="space-y-3">
+                    <div>3. Link your App</div>
+                    <div>
+                      <CliCommand command="init" />
+                    </div>
+                  </div>
+                </div>
+                <div className="my-4">
+                  <div className="space-y-3">
+                    <div>4. Start your application and inject secrets</div>
+                    <div>
+                      <CliCommand
+                        command="run <your_start_command>"
+                        comment="e.g., phase run yarn start"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div className="flex gap-3">
+                  <Link href="https://docs.phase.dev/cli/install" target="_blank">
+                    <Button variant="secondary">View Docs</Button>
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </TaskPanel>
+
+          {showAgentStep && (
+            <TaskPanel
+              title="Set up an AI Agent"
+              defaultOpen={!agentSetUp && guideStarted}
+              progress={agentProgress}
+            >
+              <div className="space-y-4">
+                <div className="text-xs">
+                  An Agent gives an AI tool such as Claude Code or Codex its own identity in Phase.
+                  Connect the services it uses, and Phase adds their credentials to its requests, so
+                  the tool does not need the keys.
+                </div>
+
+                <div className="space-y-2">
+                  <ChecklistItem done={agentCreated}>Create an Agent</ChecklistItem>
+                  {showConnectionCheck && (
+                    <ChecklistItem done={connectionAdded}>
+                      Add a Connection for a service it uses
+                    </ChecklistItem>
+                  )}
+                  <ChecklistItem done={phaseAiOn}>
+                    Turn on Phase AI where the tool runs
+                  </ChecklistItem>
+                </div>
+
+                {!phaseAiOn && (
+                  <div className="space-y-3 text-xs">
+                    <div>
+                      On the machine where the AI tool runs, sign in with the Agent&apos;s token,
+                      then turn on Phase AI:
+                    </div>
+                    <CliCommand command="auth --mode token" />
+                    <CliCommand command="ai enable" />
+                    <div className="text-neutral-500">
+                      The token is shown once, when you create the Agent. You can generate another
+                      on the Agent&apos;s page.
+                    </div>
+                  </div>
+                )}
+
+                {!agentSetUp && (
+                  <div className="flex gap-3">
+                    <Link
+                      href={agentsPath(organisation.name, needsConnection ? 'connections' : 'all')}
+                    >
+                      <Button variant="primary">
+                        {needsConnection ? 'Go to Connections' : 'Go to Agents'}
+                      </Button>
+                    </Link>
+                  </div>
+                )}
+              </div>
+            </TaskPanel>
+          )}
+
+          <TaskPanel
+            title="Add an Organisation member"
+            defaultOpen={!memberAdded && guideStarted}
+            progress={membersProgress}
+          >
+            <div className="space-y-4">
+              <ul className="list-disc list-inside text-xs">
+                <li>Invite team members to collaborate with you and securely share secrets.</li>
+                <li>
+                  Team members need to accept your invite and join the Organisation before they can
+                  be added to specific Apps to get access to Secrets.
+                </li>
+                <li>
+                  Team members can be given a role based on the actions and resources they require.
+                </li>
+              </ul>
+
+              <div className="space-y-2">
+                <ChecklistItem done={memberInvited}>Invite a team member</ChecklistItem>
+                <ChecklistItem done={memberAdded}>Member joined Organisation</ChecklistItem>
+              </div>
+
+              {!memberAdded && (
+                <div className="flex gap-3">
+                  <Link href={`/${organisation.name}/access/members`}>
+                    <Button variant="primary">Go to Members</Button>
+                  </Link>
+                  <Link
+                    href="https://docs.phase.dev/console/users#add-users-to-an-organisation"
+                    target="_blank"
+                  >
+                    <Button variant="secondary">View Docs</Button>
+                  </Link>
+                </div>
+              )}
+            </div>
+          </TaskPanel>
+
+          <TaskPanel
+            title="Set up an integration"
+            defaultOpen={!syncCreated && guideStarted}
+            progress={integrationProgress}
+          >
+            <div className="space-y-4">
+              <ul className="list-disc list-inside text-xs">
+                <li>
+                  Integrations sync your secrets from a specific Environment to third-party
+                  services.
+                </li>
+                <li>To get started with Integrations, you need to:</li>
+              </ul>
+
+              <div className="space-y-2">
+                <ChecklistItem done={syncAuthAdded}>
+                  Add third-party service credentials
+                </ChecklistItem>
+                <ChecklistItem done={sseEnabled}>Enable syncing for an App</ChecklistItem>
+                <ChecklistItem done={syncCreated}>Set up a Sync</ChecklistItem>
+              </div>
+
+              <div className="flex gap-3">
+                <Link href={`/${organisation.name}/integrations`}>
+                  <Button variant="primary">Go to Integrations</Button>
                 </Link>
-              </Card>
-            ))}
-          </div>
+                <Link href="https://docs.phase.dev/integrations/platforms/docker" target="_blank">
+                  <Button variant="secondary">View Docs</Button>
+                </Link>
+              </div>
+            </div>
+          </TaskPanel>
         </div>
-      </div>
-    </>
+      )}
+    </div>
   )
 }
