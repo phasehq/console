@@ -839,6 +839,7 @@ const Sidebar = () => {
   const { activeOrganisation } = useContext(organisationContext)
   const billingIssue = useBillingIssueNotice()
 
+  const asideRef = useRef<HTMLElement>(null)
   const navRef = useRef<HTMLElement>(null)
 
   const stopAnimating = useCallback(() => {
@@ -849,8 +850,13 @@ const Sidebar = () => {
   const animate = useCallback(() => {
     setAnimating(true)
     clearTimeout(animationTimer.current)
-    // A fallback: the width transition normally ends it, but reduced motion has no transition
-    animationTimer.current = setTimeout(stopAnimating, SLIDE_MS + 50)
+    // A fallback: the end of the width's animation normally stops it, but reduced motion has none.
+    // An animation that started late is still running here, and is left to stop it
+    const settle = () => {
+      if (asideRef.current?.getAnimations().length) animationTimer.current = setTimeout(settle, 50)
+      else stopAnimating()
+    }
+    animationTimer.current = setTimeout(settle, SLIDE_MS + 50)
   }, [stopAnimating])
 
   useEffect(() => () => clearTimeout(animationTimer.current), [])
@@ -1010,6 +1016,7 @@ const Sidebar = () => {
   return (
     <>
       <aside
+        ref={asideRef}
         style={collapsed ? undefined : { width: SIDEBAR_WIDTH }}
         onTransitionEnd={(event) => {
           if (event.target === event.currentTarget && event.propertyName === 'width')
