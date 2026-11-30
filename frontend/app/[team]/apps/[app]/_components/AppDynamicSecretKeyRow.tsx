@@ -3,7 +3,6 @@
 import { DynamicSecretType, EnvironmentType } from '@/apollo/graphql'
 import clsx from 'clsx'
 import { memo, useContext } from 'react'
-import { FaCircle } from 'react-icons/fa6'
 import { MissingCell } from './MissingCell'
 import { GroupSetUpContext, SetUpCell } from './GroupSetUp'
 import {
@@ -17,8 +16,8 @@ import {
   ROW_GUTTER_WIDTH,
   GridColumn,
 } from './gridColumns'
-import { envColor } from '@/utils/environment'
 import { DeletedEnvCell } from './DeletedEnvCell'
+import { LoadingEnvCell } from './LoadingEnvCell'
 
 interface AppDynamicSecretKeyRowProps {
   index: number
@@ -28,7 +27,6 @@ interface AppDynamicSecretKeyRowProps {
   /** Per-env presence of the parent dynamic secret. */
   envs: Array<{ env: EnvironmentType; dynamicSecret: DynamicSecretType | null }>
   columns: GridColumn[]
-  showEnv: (envId: string) => void
 }
 
 /**
@@ -42,7 +40,6 @@ const AppDynamicSecretKeyRowBase = ({
   keyName,
   envs,
   columns,
-  showEnv,
 }: AppDynamicSecretKeyRowProps) => {
   const groupSetUp = useContext(GroupSetUpContext)
   // Each env maps its own keys: set up there isn't enough for this one to be among them
@@ -82,35 +79,8 @@ const AppDynamicSecretKeyRowBase = ({
         const state = stateByEnv.get(env.id) ?? 'none'
         const present = state === 'mapped'
 
-        if (!column.checked) {
-          if (state === 'none' && groupSetUp?.envIds.has(env.id))
-            return (
-              <td key={env.id} className={clsx(GRID_CELL_BASE, 'align-middle')}>
-                <SetUpCell setUp={groupSetUp} envId={env.id} envName={env.name} slim />
-              </td>
-            )
-          const status = present
-            ? `Set up in ${env.name}`
-            : state === 'unmapped'
-              ? `Not among ${env.name}'s keys`
-              : `Missing in ${env.name}`
-          return (
-            <td key={env.id} className={clsx(GRID_CELL_BASE, 'text-center align-middle')}>
-              <button
-                type="button"
-                onClick={() => showEnv(env.id)}
-                title={`${status} — click to show ${env.name}`}
-                className="flex h-full min-h-8 w-full items-center justify-center"
-              >
-                {present ? (
-                  <FaCircle className="text-[7px]" style={{ color: envColor(env) }} />
-                ) : (
-                  <span className="h-1.5 w-1.5 rounded-full ring-1 ring-inset ring-neutral-500/60" />
-                )}
-              </button>
-            </td>
-          )
-        }
+        // A shown env still decrypting
+        if (!column.checked) return <LoadingEnvCell key={env.id} envName={env.name} />
 
         if (state === 'none') {
           return (
@@ -158,6 +128,5 @@ export const AppDynamicSecretKeyRow = memo(
     prev.depth === next.depth &&
     prev.keyName === next.keyName &&
     prev.envs === next.envs &&
-    prev.columns === next.columns &&
-    prev.showEnv === next.showEnv
+    prev.columns === next.columns
 )

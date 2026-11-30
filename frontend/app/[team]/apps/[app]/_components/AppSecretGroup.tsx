@@ -15,6 +15,7 @@ import {
   NEW_ENV_CELL,
 } from './gridColumns'
 import { DeletedEnvCell } from './DeletedEnvCell'
+import { LoadingEnvCell } from './LoadingEnvCell'
 
 export const GROUP_HEADER_BG = 'bg-zinc-200 dark:bg-zinc-900'
 
@@ -116,14 +117,16 @@ export const AppSecretGroup = ({
           </div>
         </td>
         {columns.map((column) => {
-          const { env, checked } = column
+          const { env } = column
           if (column.deleted) return <DeletedEnvCell key={env.id} column={column} />
+          // A shown env still decrypting
+          if (!column.checked) return <LoadingEnvCell key={env.id} envName={env.name} />
           return (
             <td key={env.id} className={clsx(GRID_CELL_BASE, 'align-middle')}>
               {sourceByEnvId.has(env.id) ? (
-                checked && renderPresent?.(env.id)
+                renderPresent?.(env.id)
               ) : setUp.envIds.has(env.id) ? (
-                <SetUpCell setUp={setUp} envId={env.id} envName={env.name} header slim={!checked} />
+                <SetUpCell setUp={setUp} envId={env.id} envName={env.name} header />
               ) : null}
             </td>
           )

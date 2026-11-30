@@ -29,9 +29,8 @@ import {
   ROW_GUTTER_WIDTH,
 } from './gridColumns'
 import { tintFade } from './cellStatus'
-import { envColor } from '@/utils/environment'
-import { GroupSetUpContext, SetUpCell } from './GroupSetUp'
 import { DeletedEnvCell } from './DeletedEnvCell'
+import { LoadingEnvCell } from './LoadingEnvCell'
 
 // Transparent and square: the key's part of the cell is the field (it lights up on hover/focus)
 const KEY_INPUT_STYLE =
@@ -48,7 +47,7 @@ interface AppSecretRowProps {
   depth: number
   clientAppSecret: AppSecretWithFlags
   serverAppSecret?: AppSecret
-  /** Every env column (checked and slim), in header order */
+  /** The shown env columns (and any scheduled for deletion), in header order */
   columns: GridColumn[]
   /** Another row has the same key in one of this row's envs */
   isDuplicate: boolean
@@ -75,8 +74,6 @@ interface AppSecretRowProps {
   addEnvValue: (id: string, env: EnvironmentType) => void
   deleteEnvValue: (id: string, env: EnvironmentType) => void
   deleteKey: (id: string) => void
-  /** Checks a slim (hidden) env column */
-  showEnv: (envId: string) => void
   /** Logs reveals of saved values */
   logReads: (ids: string[]) => void
 }
@@ -105,11 +102,9 @@ const AppSecretRowComponent = ({
   addEnvValue,
   deleteEnvValue,
   deleteKey,
-  showEnv,
   logReads,
 }: AppSecretRowProps) => {
   const { activeOrganisation: organisation } = useContext(organisationContext)
-  const groupSetUp = useContext(GroupSetUpContext)
   // The key menu (tags and comment dialogs) mounts on first hover/focus, like the value menus
   const [keyTrayMounted, setKeyTrayMounted] = useState(false)
 
@@ -157,16 +152,18 @@ const AppSecretRowComponent = ({
         )
       }))
 
-  // A rename touches the envs shown when it is made; a value elsewhere keeps the old name, shown or not
+  // A rename touches the envs shown when it is made; a value elsewhere keeps the old name. Read
+  // from the row's own envs: a hidden env has no column
   const renameSkipsEnvs =
     !secretIsNew && serverAppSecret!.key !== clientAppSecret.key
-      ? columns
-          .filter((column) => {
-            const kept = clientByEnv.get(column.env.id)?.secret
-            return kept && kept.key !== clientAppSecret.key
-          })
-          .map((column) => column.env.name)
+      ? clientAppSecret.envs
+          .filter((entry) => entry.secret && entry.secret.key !== clientAppSecret.key)
+          .map((entry) => entry.env.name!)
       : []
+  const inHiddenEnvs = clientAppSecret.envs.some(
+    (entry) =>
+      entry.secret && !columns.some((column) => column.checked && column.env.id === entry.env.id)
+  )
 
   const userCanUpdateSecrets = canUpdateSecrets || secretIsNew
   // Rotating values belong to the engine; delete them through its manage dialog
@@ -357,7 +354,7 @@ const AppSecretRowComponent = ({
                   title={
                     stagedForDelete
                       ? 'Restore this secret'
-                      : columns.some((column) => !column.checked && !column.deleted)
+                      : inHiddenEnvs
                         ? 'Delete this secret from the shown environments'
                         : 'Delete this secret'
                   }
@@ -394,41 +391,8 @@ const AppSecretRowComponent = ({
         const clientEntry = clientByEnv.get(env.id) ?? { env, secret: null }
         const serverEntry = serverByEnv.get(env.id)
 
-        if (!column.checked) {
-          const present = Boolean(clientEntry.secret ?? serverEntry?.secret)
-          if (!present && !column.pending && groupSetUp?.envIds.has(env.id))
-            return (
-              <td key={env.id} className={clsx(GRID_CELL_BASE, 'align-middle')}>
-                <SetUpCell setUp={groupSetUp} envId={env.id} envName={env.name} slim />
-              </td>
-            )
-          const hiddenKey = clientEntry.secret?.key
-          const title = column.pending
-            ? `Loading ${env.name}…`
-            : present
-              ? hiddenKey && hiddenKey !== clientAppSecret.key
-                ? `${env.name} has this as ${hiddenKey} — click to show ${env.name}`
-                : `Set in ${env.name} — click to show ${env.name}`
-              : `Missing in ${env.name} — click to show ${env.name}`
-          return (
-            <td key={env.id} className={clsx(GRID_CELL_BASE, 'text-center align-middle')}>
-              <button
-                type="button"
-                onClick={() => showEnv(env.id)}
-                title={title}
-                className="flex h-full min-h-9 w-full items-center justify-center transition-colors hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60"
-              >
-                {column.pending ? (
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-neutral-500/40" />
-                ) : present ? (
-                  <FaCircle className="text-[7px]" style={{ color: envColor(env) }} />
-                ) : (
-                  <span className="h-1.5 w-1.5 rounded-full ring-1 ring-inset ring-neutral-500/60" />
-                )}
-              </button>
-            </td>
-          )
-        }
+        // A shown env still decrypting: what it holds isn't known yet
+        if (!column.checked) return <LoadingEnvCell key={env.id} envName={env.name} />
 
         return (
           <td key={env.id} className={clsx(GRID_CELL_BASE, 'align-top')}>
@@ -513,7 +477,6 @@ const areAppSecretRowsEqual = (prev: AppSecretRowProps, next: AppSecretRowProps)
   prev.addEnvValue === next.addEnvValue &&
   prev.deleteEnvValue === next.deleteEnvValue &&
   prev.deleteKey === next.deleteKey &&
-  prev.showEnv === next.showEnv &&
   prev.logReads === next.logReads &&
   prev.clientAppSecret.id === next.clientAppSecret.id &&
   prev.clientAppSecret.key === next.clientAppSecret.key &&

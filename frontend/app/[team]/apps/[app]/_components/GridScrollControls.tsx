@@ -7,6 +7,8 @@ import { FaChevronLeft, FaChevronRight } from 'react-icons/fa'
 type ScrollState = {
   keyWidth: number
   scrollbarWidth: number
+  /** The view's right edge taken by a cell pinned there (the header's "+N more" tab) */
+  pinnedWidth: number
   headerHeight: number
   contentHeight: number
   hiddenLeft: number
@@ -16,6 +18,7 @@ type ScrollState = {
 const IDLE: ScrollState = {
   keyWidth: 0,
   scrollbarWidth: 0,
+  pinnedWidth: 0,
   headerHeight: 0,
   contentHeight: 0,
   hiddenLeft: 0,
@@ -30,7 +33,7 @@ const headerCells = (scroller: HTMLElement) => {
   const row = scroller.querySelector<HTMLTableRowElement>('thead tr')
   if (!row || row.cells.length < 3) return null
   const cells = Array.from(row.cells)
-  return { row, key: cells[0], envs: cells.slice(1, -1) }
+  return { row, key: cells[0], envs: cells.slice(1, -1), trailing: cells[cells.length - 1] }
 }
 
 /**
@@ -60,12 +63,19 @@ export const GridScrollControls = ({
     }
 
     const visibleLeft = scroller.scrollLeft + cells.key.offsetWidth
-    const visibleRight = scroller.scrollLeft + scroller.clientWidth
+    // A pinned trailing cell covers the view's right edge while the columns scroll under it
+    const viewRight =
+      scroller.getBoundingClientRect().left + scroller.clientLeft + scroller.clientWidth
+    const pinnedWidth = cells.trailing.hasAttribute('data-pinned')
+      ? Math.max(0, viewRight - cells.trailing.getBoundingClientRect().left)
+      : 0
+    const visibleRight = scroller.scrollLeft + scroller.clientWidth - pinnedWidth
     const table = scroller.querySelector('table')
 
     const next: ScrollState = {
       keyWidth: cells.key.offsetWidth,
       scrollbarWidth: scroller.offsetWidth - scroller.clientWidth,
+      pinnedWidth,
       headerHeight: cells.row.offsetHeight,
       contentHeight: Math.min(table?.offsetHeight ?? 0, scroller.clientHeight),
       hiddenLeft: cells.envs.filter((cell) => contentLeft(scroller, cell) < visibleLeft - 1).length,
@@ -144,7 +154,7 @@ export const GridScrollControls = ({
             ? // Inside the corner cell, so it never covers the first visible env's controls
               { left: state.keyWidth - 6, top: buttonTop, transform: 'translateX(-100%)' }
             : // Over the partly hidden column at the right edge
-              { right: state.scrollbarWidth + 6, top: buttonTop }
+              { right: state.scrollbarWidth + state.pinnedWidth + 6, top: buttonTop }
         }
       >
         {direction === 'left' && <FaChevronLeft className="text-[9px]" />}
@@ -172,7 +182,7 @@ export const GridScrollControls = ({
         <>
           <div
             className={clsx(fadeBase, 'bg-gradient-to-l')}
-            style={{ right: state.scrollbarWidth, height: fadeHeight }}
+            style={{ right: state.scrollbarWidth + state.pinnedWidth, height: fadeHeight }}
           />
           {renderScrollButton('right', state.hiddenRight)}
         </>

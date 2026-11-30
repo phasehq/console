@@ -15,9 +15,9 @@ const dev = env('dev', 'Development')
 const staging = env('staging', 'Staging')
 const prod = env('prod', 'Production')
 const qa = env('qa', 'QA')
-// QA's column is hidden; it maps the key
+// QA is shown but still decrypting; it maps the key
 const columns = [dev, staging, prod].map((e) => ({ env: e, checked: true, pending: false }))
-columns.push({ env: qa, checked: false, pending: false })
+columns.push({ env: qa, checked: false, pending: true })
 
 it('marks a key only where a lease returns it', async () => {
   const container = document.createElement('div')
@@ -38,7 +38,6 @@ it('marks a key only where a lease returns it', async () => {
               { env: qa, dynamicSecret: dynamicSecret('AWS_IAM_USERNAME') },
             ]}
             columns={columns}
-            showEnv={() => {}}
           />
         </tbody>
       </table>
@@ -55,9 +54,9 @@ it('marks a key only where a lease returns it', async () => {
   expect(inProd.querySelector('[title]')?.getAttribute('title')).toBe(
     "This dynamic secret isn't set up in Production"
   )
-  expect(inQa.querySelector('button')?.getAttribute('title')).toBe(
-    'Set up in QA — click to show QA'
-  )
+  // What QA holds isn't known yet: it says so, and offers nothing
+  expect(inQa.getAttribute('title')).toBe('Loading QA…')
+  expect(inQa.querySelector('button')).toBeNull()
 
   await act(async () => root.unmount())
   container.remove()
@@ -90,7 +89,6 @@ it('leaves the lane of an env that is scheduled for deletion empty', async () =>
               { env: dev, checked: true, pending: false },
               { env: staging, checked: false, pending: false, deleted },
             ]}
-            showEnv={() => {}}
           />
         </tbody>
       </table>
@@ -99,7 +97,7 @@ it('leaves the lane of an env that is scheduled for deletion empty', async () =>
 
   const [, inDev, inStaging] = [...container.querySelectorAll('td')]
   expect(inDev.textContent).toContain('••••••')
-  // Nothing to click through to: it is not a hidden env
+  // Nothing to click through to
   expect(inStaging.querySelector('button')).toBeNull()
   expect(inStaging.getAttribute('title')).toBe(
     "Staging: Deletion delayed: Phase couldn't revoke some credentials"

@@ -4,7 +4,7 @@ import { MISSING_CHECKERBOARD } from './cellStatus'
 
 const CELL = 'flex h-full min-h-9 w-full items-center px-3 py-1'
 
-// The hollow ring that marks "missing" across the grid, slim columns included
+// The hollow ring that marks "missing" across the grid
 const MissingMarker = ({ className }: { className?: string }) => (
   <span
     aria-hidden

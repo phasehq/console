@@ -203,6 +203,8 @@ import { useSecretsCache } from './SecretsCacheProvider'
 import {
   GRID_TABLE,
   GridColumn,
+  MORE_TABS_COLUMN_REM,
+  NEW_ENV_BUTTON_REM,
   NEW_ENV_COLUMN_REM,
   NEW_ENV_COLUMN_UPSELL_REM,
   SLIM_COLUMN_WIDTH,
@@ -348,9 +350,8 @@ const newEnvSecret = (
 })
 
 /**
- * The app's secrets editor: one grid with a column per environment. Checked
- * envs are edited side by side; unchecked ones collapse to slim presence
- * columns. Every edit applies to the checked envs only.
+ * The app's secrets editor: one grid with a column per shown environment, edited
+ * side by side. Hidden envs take no room. Every edit applies to the shown envs only.
  */
 export const AppSecrets = ({
   team,
@@ -500,8 +501,15 @@ export const AppSecrets = ({
     return () => controller.abort()
   }, [])
 
-  const { selectedEnvIds, toggleEnv, soloEnv, showAllEnvs, setDirtyEnvIds, withEnvSelection } =
-    useEnvSelection()
+  const {
+    selectedEnvIds,
+    toggleEnv,
+    soloEnv,
+    restoreCount,
+    showAllEnvs,
+    setDirtyEnvIds,
+    withEnvSelection,
+  } = useEnvSelection()
 
   const router = useRouter()
   // Like a link to another folder: with undeployed changes it asks first
@@ -568,9 +576,10 @@ export const AppSecrets = ({
   const openDeleted =
     (openDeletedId && deletedEnvs.environments.find((env) => env.id === openDeletedId)) || null
 
-  // Content-keyed: every data publish brings fresh env objects, and rows reference-compare this
+  // Content-keyed: every data publish brings fresh env objects, and rows reference-compare this.
+  // Hidden envs take no room; a shown env still decrypting keeps a slim place until it can be edited
   const columnsDraft: GridColumn[] = withDeletedColumns(
-    orderedEnvironments.map((env) => ({
+    filterEnvSelection(orderedEnvironments, selectedEnvIds).map((env) => ({
       env,
       checked: checkedSet.has(env.id),
       pending: pendingEnvIds.includes(env.id),
@@ -580,6 +589,10 @@ export const AppSecrets = ({
   const columnsKey = columnsSignature(columnsDraft)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const columns = useMemo(() => columnsDraft, [columnsKey])
+  // With one env shown, its header says how many envs a click on its name brings back
+  const shownEnvIds = columns.filter((column) => !column.deleted).map((column) => column.env.id)
+  const isolatedRestoreCount =
+    shownEnvIds.length === 1 ? restoreCount(shownEnvIds[0], allEnvIds) : 0
   const viewport = useViewportMetrics()
   const gridScrollerRef = useRef<HTMLDivElement>(null)
 
@@ -1368,11 +1381,17 @@ export const AppSecrets = ({
     organisation?.plan === ApiOrganisationPlanChoices.Fr
       ? ApiOrganisationPlanChoices.Pr
       : ApiOrganisationPlanChoices.En
-  const trailingRem = !userCanCreateEnvironments
-    ? TRAILING_REM
-    : newEnvPaywalled
-      ? NEW_ENV_COLUMN_UPSELL_REM
-      : NEW_ENV_COLUMN_REM
+  // With several envs shown, the closed tabs fold into "+N more" in the trailing column, beside a
+  // + for a new environment
+  const foldsClosedTabs =
+    shownEnvIds.length > 1 && orderedEnvironments.some((env) => !shownEnvIds.includes(env.id))
+  const trailingRem = foldsClosedTabs
+    ? MORE_TABS_COLUMN_REM + (userCanCreateEnvironments ? NEW_ENV_BUTTON_REM : 0)
+    : !userCanCreateEnvironments
+      ? TRAILING_REM
+      : newEnvPaywalled
+        ? NEW_ENV_COLUMN_UPSELL_REM
+        : NEW_ENV_COLUMN_REM
 
   const layoutFor = (widths: Record<string, number>) =>
     gridLayout({
@@ -2496,7 +2515,6 @@ export const AppSecrets = ({
             addEnvValue={handleAddNewEnvValue}
             deleteEnvValue={stageEnvValueForDelete}
             deleteKey={handleStageClientSecretForDelete}
-            showEnv={handleToggleEnv}
             logReads={logSecretReads}
           />
         )
@@ -2516,7 +2534,6 @@ export const AppSecrets = ({
             onToggle={toggleFolder}
             href={withEnvSelection(`${basePath}${appFolderRoute(item.fullPath)}`)}
             columns={columns}
-            showEnv={handleToggleEnv}
             addFolderIn={userCanCreateSecrets ? handleAddFolderIn : undefined}
             editFolder={userCanUpdateSecrets ? handleRequestEditFolder : undefined}
             deleteFolder={userCanDeleteSecrets ? handleRequestDeleteFolder : undefined}
@@ -2565,7 +2582,6 @@ export const AppSecrets = ({
                 keyName={keyName}
                 envs={appDynamicSecret.envs}
                 columns={columns}
-                showEnv={handleToggleEnv}
               />
             ))}
           </AppSecretGroup>
@@ -3044,6 +3060,9 @@ export const AppSecrets = ({
                 canCreateEnvironments={userCanCreateEnvironments}
                 allowReordering={allowEnvReordering}
                 dirtyEnvIds={dirtyEnvSet}
+                envCount={orderedEnvironments.length}
+                restoreCount={isolatedRestoreCount}
+                environments={orderedEnvironments}
                 onToggle={handleToggleEnv}
                 onSolo={handleSoloEnv}
                 onMove={handleMoveEnv}

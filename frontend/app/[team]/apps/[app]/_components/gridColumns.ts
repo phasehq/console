@@ -3,7 +3,7 @@ import { DeletedEnvironmentType, EnvironmentType } from '@/apollo/graphql'
 /** One environment column in the secrets grid */
 export type GridColumn = {
   env: EnvironmentType
-  /** Checked envs are full editable columns; unchecked ones collapse to a slim presence column */
+  /** Checked envs are full editable columns; one still decrypting is slim until it can be edited */
   checked: boolean
   /** Still decrypting in the background */
   pending: boolean
@@ -51,6 +51,10 @@ export const TRAILING_REM = 2.75
 /** The new-environment column: "+ New environment", plus a plan label when it's paywalled */
 export const NEW_ENV_COLUMN_REM = 10.5
 export const NEW_ENV_COLUMN_UPSELL_REM = 13.5
+/** The trailing column's "+N more" tab, for the envs not shown beside the columns */
+export const MORE_TABS_COLUMN_REM = 6.25
+/** The new-environment action beside it, a + alone */
+export const NEW_ENV_BUTTON_REM = 2.5
 /** Bounds for columns the user drags (key or env); below the defaults is allowed */
 export const COLUMN_MIN_PX = 80
 // Past any width an env has when it fills the grid alone, so a drag starts from where the column is
