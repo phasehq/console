@@ -122,6 +122,7 @@ const SEVERITY_TONES: Record<string, LeakTone> = {
 const REASONS: Record<string, string> = {
   body_over_limit: 'the body was over the size limit',
   body_undecodable: 'the body could not be decoded',
+  body_binary: 'the body was binary',
   message_not_json: 'it was not JSON',
   message_compressed: 'it was compressed',
   message_binary: 'it was binary',
@@ -139,6 +140,7 @@ const FOUND_REASON = 'secret_in_request'
 /** Token formats whose label does not read well as words. */
 const LABELS: Record<string, string> = {
   keyword_secret: 'Value after a secret-sounding name',
+  url_password: 'Password in a URL',
 }
 
 const SPELLINGS: Record<string, string> = {

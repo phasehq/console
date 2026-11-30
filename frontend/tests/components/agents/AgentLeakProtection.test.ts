@@ -163,6 +163,7 @@ describe('leak protection headlines', () => {
       'body_undecodable',
       'Did not read a request to api.anthropic.com: the body could not be decoded',
     ],
+    ['body_binary', 'Did not read a request to api.anthropic.com: the body was binary'],
     ['message_not_json', 'Did not read a message to api.anthropic.com: it was not JSON'],
     ['message_compressed', 'Did not read a message to api.anthropic.com: it was compressed'],
     ['message_binary', 'Did not read a message to api.anthropic.com: it was binary'],
@@ -560,6 +561,7 @@ describe('leak protection detail rows', () => {
       'JWT, Private key, Private key header, Slack token, Stripe key'
     )
     expect(formats('keyword_secret')).toBe('Value after a secret-sounding name')
+    expect(formats('url_password')).toBe('Password in a URL')
     expect(formats('openai_api_key,npm_token,pypi_token,huggingface_token')).toBe(
       'OpenAI API key, npm token, PyPI token, Hugging Face token'
     )
