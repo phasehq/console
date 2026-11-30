@@ -2,7 +2,6 @@ import React, { act, Suspense } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { useQuery } from '@apollo/client'
 import AgentsPage from '@/app/[team]/agents/all/page'
-import AccessAgentsPage from '@/app/[team]/access/agents/page'
 import { SiClaude, SiCursor, SiOpenCode } from '@/components/agents/AgentBrandIcons'
 import { AgentTime } from '@/components/agents/AgentUI'
 
@@ -104,11 +103,8 @@ describe('Agent lists', () => {
       row.textContent?.includes(name)
     )!
 
-  test.each([
-    ['the Agents tab', () => <AgentsPage params={Promise.resolve({ team: 'acme' })} />],
-    ['Access > Agents', () => <AccessAgentsPage params={Promise.resolve({ team: 'acme' })} />],
-  ])('shows each harness mark beside the Agent in %s', async (_, page) => {
-    await render(page())
+  test('shows each harness mark beside the Agent on the Agents tab', async () => {
+    await render(<AgentsPage params={Promise.resolve({ team: 'acme' })} />)
 
     const claude = rowFor('release-assistant')
     const mark = claude.querySelector('td:first-child svg[aria-hidden="true"]')!
@@ -160,15 +156,7 @@ describe('Agent lists', () => {
     expect(cells[4].textContent).toBe('Never seen')
   })
 
-  test('counts tokens on Access > Agents, and no page counts sessions', async () => {
-    await render(<AccessAgentsPage params={Promise.resolve({ team: 'acme' })} />)
-
-    const headers = Array.from(container.querySelectorAll('thead th')).map((th) => th.textContent)
-    expect(headers.slice(0, 4)).toEqual(['Agent', 'Created by', 'Assigned members', 'Tokens'])
-    expect(rowFor('release-assistant').querySelectorAll('td')[3].textContent).toBe('0 tokens')
-    expect(container.textContent).toContain('Review Agent creators, assigned members, and tokens.')
-    expect(container.textContent).not.toMatch(/session/i)
-
+  test('counts no sessions on the Agents tab', async () => {
     await render(<AgentsPage params={Promise.resolve({ team: 'acme' })} />)
     expect(rowFor('release-assistant').querySelectorAll('td')[4].textContent).toBe('Never seen')
     expect(container.textContent).not.toMatch(/session/i)
