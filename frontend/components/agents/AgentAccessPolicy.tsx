@@ -312,19 +312,6 @@ export function PolicyEditor({
   )
 }
 
-/** A Connection's rules in a few words for its row; nothing when they stop no call. */
-export function PolicySummary({ policy }: { policy: unknown }) {
-  if (!policyRestricts(policy)) return null
-  return (
-    <span
-      title="Access rules restrict what Workflows can do with this Connection"
-      className="whitespace-nowrap text-2xs font-medium text-amber-700 dark:text-amber-400"
-    >
-      {policySummary(policy)}
-    </span>
-  )
-}
-
 /** The Connection's own rules, read-only and compact: the Default, each row, then each HTTP rule. */
 export function PolicyReadOnly({
   policy,

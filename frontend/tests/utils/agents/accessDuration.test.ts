@@ -6,7 +6,6 @@ import {
   describeExpiry,
   grantDurationResult,
   initialGrantDuration,
-  settingsProblem,
 } from '@/utils/agents/accessDuration'
 
 const NOW = Date.parse('2026-11-14T10:00:00Z')
@@ -50,7 +49,7 @@ describe('how long access lasts', () => {
     expect(accessEndsValue({ choice: 'custom', custom: '2020-01-01T00:00' }, NOW).problem).toMatch(
       /future/
     )
-    const future = accessEndsValue({ choice: 'custom', custom: '2099-01-01T00:00' }, NOW)
+    const future = accessEndsValue({ choice: 'custom', custom: '2099-06-15T12:00' }, NOW)
     expect(future.problem).toBe('')
     expect(future.expiresAt).toMatch(/^2099-/)
   })
@@ -136,23 +135,5 @@ describe('the duration an approval grants', () => {
       grantDurationResult(custom('', 'days'), 3600, { allowUntilRevoked: true }).problem
     ).toMatch(/whole number/)
     expect(customSeconds('1.5', 'hours')).toBeNull()
-  })
-})
-
-describe('the organisation setting', () => {
-  const bounds = { min: 300, max: 2592000 }
-  test('accepts a default no longer than the maximum, both within bounds', () => {
-    expect(settingsProblem(86400, 3600, bounds)).toBe('')
-    expect(settingsProblem(3600, 3600, bounds)).toBe('')
-    expect(settingsProblem(300, 300, bounds)).toBe('')
-    expect(settingsProblem(2592000, 300, bounds)).toBe('')
-  })
-
-  test('refuses anything the backend would', () => {
-    expect(settingsProblem(null, 3600, bounds)).toMatch(/whole number/)
-    expect(settingsProblem(299, 299, bounds)).toMatch(/maximum must be/)
-    expect(settingsProblem(2592001, 3600, bounds)).toMatch(/maximum must be/)
-    expect(settingsProblem(3600, 299, bounds)).toMatch(/default must be/)
-    expect(settingsProblem(3600, 7200, bounds)).toMatch(/cannot be longer than the maximum/)
   })
 })

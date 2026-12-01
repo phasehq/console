@@ -22,7 +22,6 @@ export const HTTP_METHODS = [
   'CONNECT',
   'TRACE',
 ] as const
-export type HttpMethod = (typeof HTTP_METHODS)[number]
 
 export const POLICY_LIMITS = { rules: 50, path: 1024 } as const
 

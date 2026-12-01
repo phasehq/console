@@ -30,8 +30,14 @@ describe('Textarea', () => {
     expect(textarea.getAttribute('setValue')).toBeNull()
     expect(textarea.value).toBe('hello')
 
+    const setNativeValue = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value'
+    )!.set!
     await act(async () => {
-      textarea.dispatchEvent(new Event('change', { bubbles: true }))
+      setNativeValue.call(textarea, 'hello there')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
     })
+    expect(setValue).toHaveBeenCalledWith('hello there')
   })
 })

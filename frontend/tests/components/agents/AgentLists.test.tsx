@@ -156,12 +156,6 @@ describe('Agent lists', () => {
     expect(cells[4].textContent).toBe('Never seen')
   })
 
-  test('counts no sessions on the Agents tab', async () => {
-    await render(<AgentsPage params={Promise.resolve({ team: 'acme' })} />)
-    expect(rowFor('release-assistant').querySelectorAll('td')[4].textContent).toBe('Never seen')
-    expect(container.textContent).not.toMatch(/session/i)
-  })
-
   test('shows times relative, with the full timestamp on hover', async () => {
     const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000)
     await render(

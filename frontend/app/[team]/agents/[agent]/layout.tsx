@@ -16,7 +16,6 @@ import { GetAgentAssets } from '@/graphql/queries/agents/getAgentAssets.gql'
 import CopyButton from '@/components/common/CopyButton'
 import { agentHarnessMeta } from '@/components/agents/AgentBrandIcons'
 import { useAgentGlobalAccessMembers } from '@/components/agents/AgentMembers'
-import { canAllowAgentConnectionHost } from '@/components/agents/AgentEventLogUtils'
 import { isAgentActive, sortAgentWorkflows } from '@/components/agents/AgentEnums'
 import {
   byRequestDeadline,
@@ -113,7 +112,7 @@ export default function AgentLayout(props: {
   const canUpdateWorkflow =
     !!organisationPermissions &&
     userHasPermission(organisationPermissions, 'AgentWorkflows', 'update')
-  const canAllowHosts = canAllowAgentConnectionHost(canUpdateWorkflow, canManageConnectionHosts)
+  const canAllowHosts = canUpdateWorkflow && canManageConnectionHosts
   const canReadMembers =
     !!organisationPermissions &&
     userHasPermission(organisationPermissions, 'AgentMemberships', 'read')

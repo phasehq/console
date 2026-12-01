@@ -173,31 +173,6 @@ export function AgentIdentity({
   )
 }
 
-export function AgentPanel({
-  title,
-  description,
-  action,
-  children,
-}: {
-  title: string
-  description?: string
-  action?: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <section className={clsx(agentCardSurface(), 'overflow-hidden')}>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-4 py-3 border-b border-neutral-500/20">
-        <div>
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{title}</h2>
-          {description && <p className="text-xs text-neutral-500 mt-0.5">{description}</p>}
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
-  )
-}
-
 export function AgentLoading() {
   return (
     <div className="flex min-h-56 items-center justify-center" role="status" aria-label="Loading">

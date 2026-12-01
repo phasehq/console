@@ -1,7 +1,6 @@
 import {
   activeAgentTab,
   agentRequestPath,
-  agentRequestSetupPath,
   agentsPath,
   requestsPath,
   requestsRedirectPath,
@@ -27,7 +26,7 @@ describe('Agent routes', () => {
     expect(activeAgentTab('/phase/agents/secrets')).toBe('all')
     expect(activeAgentTab('/phase/agents/secrets/source-id')).toBe('all')
     expect(activeAgentTab('/phase/agents/policies')).toBe('all')
-    // Requests are no longer an Agents tab; the old path only redirects.
+    // The Requests path under Agents only redirects, so it marks no Agents tab of its own.
     expect(activeAgentTab('/phase/agents/requests')).toBe('all')
   })
 
@@ -48,12 +47,6 @@ describe('Agent routes', () => {
     expect(requestsPath('phase')).toBe('/phase/requests')
     expect(agentRequestPath('phase', 'request-1')).toBe('/phase/requests?request=request-1')
     expect(agentRequestPath('phase', 'request/id')).toBe('/phase/requests?request=request%2Fid')
-  })
-
-  it('returns from provider setup to the request setup action', () => {
-    expect(agentRequestSetupPath('phase', 'request/id')).toBe(
-      '/phase/requests?request=request%2Fid&action=setup'
-    )
   })
 })
 

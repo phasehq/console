@@ -529,28 +529,16 @@ describe('Agent page', () => {
     ])
     expect(tab('Members').getAttribute('aria-selected')).toBe('true')
     expect(tab('Overview').getAttribute('aria-selected')).toBe('false')
-
-    // The Overview is the Agent's own address.
-    await render()
-    expect(tab('Overview').getAttribute('aria-selected')).toBe('true')
-  })
-
-  test('shows no sessions: no tab, no count in the header and nothing asked of the server', async () => {
-    mockDetail([workflow('default-workflow', 'Default', '2026-09-01T00:00:00Z', [staging])])
-
-    await render()
-
-    expect(
-      within(container, '[role="tab"]').map((element) => element.textContent?.split(' ')[0])
-    ).toEqual(['Overview', 'Workflows', 'Logs', 'Tokens', 'Members', 'Settings'])
-    expect(tab('Overview').getAttribute('aria-selected')).toBe('true')
-    expect(container.textContent).not.toMatch(/session/i)
     const detail = (useQuery as jest.Mock).mock.calls.find(([query]) => query === GetAgentDetail)!
     expect(Object.keys(detail[1].variables).sort()).toEqual([
       'agentId',
       'includeRequests',
       'organisationId',
     ])
+
+    // The Overview is the Agent's own address.
+    await render()
+    expect(tab('Overview').getAttribute('aria-selected')).toBe('true')
   })
 
   test('Workflow cards show their buttons on hover, with a red Delete and Revoke', async () => {

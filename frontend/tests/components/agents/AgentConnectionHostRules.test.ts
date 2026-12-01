@@ -1,9 +1,7 @@
 import {
   agentHostRulesRequireIndependentReview,
   agentHostsAreManaged,
-  configuredAgentDatabase,
   configuredAgentHostRules,
-  isRequiredAgentEndpoint,
   presentAgentHostRule,
   showAgentConnectionEndpointDetails,
 } from '@/components/agents/AgentConnectionHostRules'
@@ -12,7 +10,6 @@ describe('Agent connection host-rule modes', () => {
   const endpoint = [{ match: 'exact', value: 'database.internal', port: 5432 }]
 
   test('treats required endpoints as normal connection configuration', () => {
-    expect(isRequiredAgentEndpoint('required_endpoint')).toBe(true)
     expect(agentHostRulesRequireIndependentReview('required_endpoint', { hosts: endpoint })).toBe(
       false
     )
@@ -57,8 +54,6 @@ describe('Agent connection host-rule modes', () => {
       presentAgentHostRule({ match: 'exact', value: 'api.example.com', port: 443, path: '/v1/*' })
     ).toEqual({ endpoint: 'api.example.com:443/v1/*', matchLabel: 'Exact host' })
     expect(presentAgentHostRule({ match: 'exact', value: '' })).toBeNull()
-    expect(configuredAgentDatabase({ database: ' phase ' })).toBe('phase')
-    expect(configuredAgentDatabase({ database: 42 })).toBeNull()
   })
 
   test('keeps PostgreSQL endpoint details out of the Connections overview', () => {

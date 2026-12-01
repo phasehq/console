@@ -229,9 +229,6 @@ export const readAppVisibility = (value: unknown): AppVisibility => {
   }
 }
 
-export const isWithheld = (visibility: AppVisibility) =>
-  visibility.appRestricted || visibility.hiddenEnvironmentCount > 0
-
 export const WITHHELD_APP_LABEL = "An app you can't access"
 
 /** "+2 more you can't access" after names, "2 environments you can't access" alone. */

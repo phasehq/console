@@ -30,11 +30,6 @@ export function agentRequestPath(team: string, requestId: string): string {
   return `${requestsPath(team)}?${new URLSearchParams({ request: requestId })}`
 }
 
-export function agentRequestSetupPath(team: string, requestId: string): string {
-  const query = new URLSearchParams({ request: requestId, action: 'setup' })
-  return `${requestsPath(team)}?${query}`
-}
-
 /**
  * Where a link to the old Agents Requests tab goes now. Old links keep their query string
  * whole, repeated parameters included.

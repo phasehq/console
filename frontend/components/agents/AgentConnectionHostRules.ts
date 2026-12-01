@@ -44,21 +44,11 @@ export const presentAgentHostRule = (rule: unknown): AgentHostRulePresentation |
   }
 }
 
-export const configuredAgentDatabase = (config: unknown): string | null => {
-  if (!config || typeof config !== 'object' || Array.isArray(config)) return null
-  const database = (config as Record<string, unknown>).database
-  return typeof database === 'string' && database.trim() ? database.trim() : null
-}
-
-export const isRequiredAgentEndpoint = (mode?: AgentHostRulesMode | null) =>
-  mode === 'required_endpoint'
-
 /** Hosts a member never authors: they come from the service or from the credential. */
 export const agentHostsAreManaged = (mode?: AgentHostRulesMode | null) =>
   mode === 'required_endpoint' || mode === 'credential_endpoint' || mode === 'fixed'
 
-// An unknown mode retains the safer existing review UI until the template
-// contract is available. Only a mode whose hosts are managed bypasses review.
+// An unknown mode keeps the independent review; only a mode whose hosts are managed bypasses it.
 export const agentHostRulesRequireIndependentReview = (
   mode: AgentHostRulesMode | null | undefined,
   config: unknown

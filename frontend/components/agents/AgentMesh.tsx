@@ -666,7 +666,6 @@ function FilterGroup({
         </span>
         <FaChevronDown aria-hidden="true" className="ml-0.5 size-2.5 shrink-0 opacity-70" />
       </Popover.Button>
-      {/* The app's menu surface. */}
       <Popover.Panel className="absolute left-0 z-30 mt-1 w-60 rounded-md bg-zinc-100 p-1 shadow-lg ring-1 ring-inset ring-neutral-500/40 focus:outline-none dark:bg-zinc-800">
         <div role="group" aria-label={title} className="max-h-64 overflow-y-auto">
           {options.map((option) => (

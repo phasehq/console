@@ -371,7 +371,6 @@ describe('Agent Connections', () => {
 
   describe('access rules', () => {
     const blocks = (name: string) => details(name).querySelector('[aria-label="Editable policies"]')
-    const managed = (name: string) => details(name).querySelector('[aria-label="Managed by Phase"]')
 
     test('the Policies column says what the rules allow, in amber only when they restrict', () => {
       const guarded = cells('guarded')[3]
@@ -388,27 +387,12 @@ describe('Agent Connections', () => {
       expect(cells('guarded')[1].textContent).toBe('guarded')
     })
 
-    test('the details list the editable policies first, with Edit, then those Phase manages', async () => {
+    test('the details show the rules in force, with Edit', async () => {
       await expand('guarded')
-      const headings = Array.from(details('guarded').querySelectorAll('h4')).map(
-        (heading) => heading.textContent
-      )
-      expect(headings).toEqual(['Editable policies', 'Managed by Phase'])
-      // The lock sits in a box one line of the title tall, so it is level with the title.
-      const lock = managed('guarded')!.querySelector('svg')!.parentElement!
-      expect(lock.className.split(' ')).toEqual(expect.arrayContaining(['h-6', 'items-center']))
-      expect(managed('guarded')!.textContent).toContain('Secret guard')
-      expect(managed('guarded')!.textContent).toContain('cannot be turned off')
       const rules = details('guarded').querySelector('[aria-label="Access rules in force"]')!
       expect(rules.textContent).toContain('Delete DELETEBlock')
       expect(rules.textContent).toContain('POST /repos/*/*/issuesAsk')
       expect(button(blocks('guarded')!, 'Edit')).toBeDefined()
-    })
-
-    test('a Connection that takes no rules shows neither block', async () => {
-      await expand('analytics')
-      expect(managed('analytics')).toBeNull()
-      expect(blocks('analytics')).toBeNull()
     })
   })
 

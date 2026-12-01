@@ -35,13 +35,10 @@ export default function AgentsOverviewPage(props: { params: Promise<{ team: stri
     !!permissions &&
     userHasPermission(permissions, 'AgentConnections', 'create') &&
     userHasPermission(permissions, 'IntegrationCredentials', 'read')
-  const canReadAgents =
-    !!organisation && userHasOrganisationAgentPermission(organisation, 'read')
-  const canCreateOrganisationAgent =
+  const canReadAgents = !!organisation && userHasOrganisationAgentPermission(organisation, 'read')
+  const canCreateAgent =
     !!organisation && userHasOrganisationAgentPermission(organisation, 'create')
   const canCreateTokens = !!permissions && userHasPermission(permissions, 'AgentTokens', 'create')
-
-  const canCreateAgent = canCreateOrganisationAgent
 
   const agentsQuery = useQuery(GetAgents, {
     variables: { organisationId: organisation?.id },
@@ -101,13 +98,7 @@ export default function AgentsOverviewPage(props: { params: Promise<{ team: stri
         connections: (assetsQuery.data?.agentConnections || []).filter(Boolean),
         requests: (requestsQuery.data?.agentRequests || []).filter(Boolean),
       }),
-    [
-      canCreateTokens,
-      agentsQuery.data,
-      meshQuery.data,
-      assetsQuery.data,
-      requestsQuery.data,
-    ]
+    [canCreateTokens, agentsQuery.data, meshQuery.data, assetsQuery.data, requestsQuery.data]
   )
 
   const services = (assetsQuery.data?.agentServiceTemplates || []).filter(Boolean)
@@ -145,10 +136,7 @@ export default function AgentsOverviewPage(props: { params: Promise<{ team: stri
       )
     if (graphEmpty)
       return (
-        <AgentEmpty
-          title="No Agents yet"
-          subtitle="Set up your first Agent to get started."
-        >
+        <AgentEmpty title="No Agents yet" subtitle="Set up your first Agent to get started.">
           {canCreateAgent && organisation.id ? (
             <CreateAgentDialog
               organisationId={organisation.id}

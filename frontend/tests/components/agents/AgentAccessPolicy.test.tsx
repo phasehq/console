@@ -5,7 +5,6 @@ import {
   ConnectionPolicyBlocks,
   EditConnectionPolicyDialog,
   PolicyEditor,
-  PolicySummary,
 } from '@/components/agents/AgentAccessPolicy'
 import { draftFromPolicy, rowEffect, type PolicyDraft } from '@/utils/agents/accessPolicy'
 import { buttonNamed, settle, type } from './customConnectionTestKit'
@@ -636,93 +635,5 @@ describe('the access blocks in the details of a Connection', () => {
     await render({ canEdit: false })
     expect(buttonNamed(container, 'Edit')).toBeUndefined()
     expect(container.querySelector('[aria-label="Access rules in force"]')).not.toBeNull()
-  })
-})
-
-describe('the summary on a collapsed row', () => {
-  let container: HTMLDivElement
-  let root: Root
-  beforeEach(() => {
-    container = document.createElement('div')
-    document.body.appendChild(container)
-    root = createRoot(container)
-  })
-  afterEach(async () => {
-    await act(async () => root.unmount())
-    container.remove()
-  })
-
-  test('reads in the words an app Connection uses, and says nothing when nothing is stopped', async () => {
-    await act(async () =>
-      root.render(
-        <PolicySummary
-          policy={{
-            version: 1,
-            default: 'allow',
-            rules: [
-              { class: 'delete', effect: 'block' },
-              { match: { methods: ['POST'], path: '/v1/items/*' }, effect: 'ask' },
-            ],
-          }}
-        />
-      )
-    )
-    expect(container.textContent).toBe(
-      'Reads, creates and updates allowed, deletes blocked · 1 path rule'
-    )
-    await act(async () =>
-      root.render(
-        <PolicySummary
-          policy={{ version: 1, default: 'ask', rules: [{ class: 'read', effect: 'allow' }] }}
-        />
-      )
-    )
-    expect(container.textContent).toBe('Reads allowed, writes ask')
-    // A rule naming a method with no path decides every call by it, as the backend words it.
-    await act(async () =>
-      root.render(
-        <PolicySummary
-          policy={{
-            version: 1,
-            default: 'allow',
-            rules: [{ match: { methods: ['DELETE'] }, effect: 'block' }],
-          }}
-        />
-      )
-    )
-    expect(container.textContent).toBe('Reads, creates and updates allowed, deletes blocked')
-    // When it splits a kind of call, the methods are named.
-    await act(async () =>
-      root.render(
-        <PolicySummary
-          policy={{
-            version: 1,
-            default: 'allow',
-            rules: [{ match: { methods: ['HEAD'] }, effect: 'block' }],
-          }}
-        />
-      )
-    )
-    expect(container.textContent).toBe('GET, OPTIONS and writes allowed, HEAD blocked')
-    // A rule for every path is no path rule: it answers every call by its methods.
-    await act(async () =>
-      root.render(
-        <PolicySummary
-          policy={{
-            version: 1,
-            default: 'allow',
-            rules: [{ match: { path: '/*' }, effect: 'block' }],
-          }}
-        />
-      )
-    )
-    expect(container.textContent).toBe('Reads and writes blocked')
-    for (const policy of [
-      {},
-      { version: 1, default: 'allow', rules: [{ class: 'read', effect: 'allow' }] },
-    ]) {
-      await act(async () => root.render(<PolicySummary policy={policy} />))
-      expect(container.textContent).toBe('')
-    }
   })
 })

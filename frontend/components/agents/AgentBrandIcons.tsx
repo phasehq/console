@@ -1,7 +1,7 @@
 // Cursor, OpenCode and Claude marks are copied from the phase.dev site; react-icons lacks them.
 
 import type { IconBaseProps, IconType } from 'react-icons'
-import { FaGlobe, FaKey, FaRobot, FaServer } from 'react-icons/fa'
+import { FaGlobe, FaRobot, FaServer } from 'react-icons/fa'
 import {
   SiAmazonwebservices,
   SiAnthropic,
@@ -166,14 +166,6 @@ export const agentPresetMeta = (presetId: string): AgentBrandMeta =>
     Icon: FaGlobe,
     iconClass: GENERIC_MARK,
   }
-
-/** Semantic icons for credential/secret methods shown in method pickers. */
-export const AGENT_CREDENTIAL_METHOD_ICONS: Record<string, IconType> = {
-  app_secret: FaKey,
-}
-
-export const agentMethodIcon = (method: string): IconType =>
-  AGENT_CREDENTIAL_METHOD_ICONS[method.toLowerCase()] || FaKey
 
 export const agentServiceMeta = (serviceType: string): AgentBrandMeta =>
   AGENT_SERVICE_META.find((meta) => meta.value === serviceType.toLowerCase()) || {

@@ -5,7 +5,6 @@ import {
   describePolicyRule,
   agentEventAuthority,
   agentEventRepeatsLabel,
-  canAllowAgentConnectionHost,
   mergeAgentEventRows,
   newestAgentEventSequence,
   type AgentEventRow,
@@ -183,16 +182,4 @@ describe('blocked host actions', () => {
     ])
       expect(agentEventRepeatsLabel({ detail })).toBe('')
   })
-
-  test.each([
-    [true, true, true],
-    [true, false, false],
-    [false, true, false],
-    [false, false, false],
-  ])(
-    'requires both Agent update and Connection management permissions',
-    (canUpdateAgent, canManageConnectionHosts, expected) => {
-      expect(canAllowAgentConnectionHost(canUpdateAgent, canManageConnectionHosts)).toBe(expected)
-    }
-  )
 })

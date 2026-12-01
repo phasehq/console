@@ -18,7 +18,6 @@ export default function AgentsLayout(props: {
   const pathname = usePathname()
   const { activeOrganisation: organisation } = useContext(organisationContext)
   const permissions = organisation?.role?.permissions
-  // Requests live in the main navigation, with the pending count beside them.
   const tabs = useMemo(
     () =>
       [

@@ -143,11 +143,6 @@ export const agentConnectionTakesHostOverride = (
   hostRulesModeByService: ReadonlyMap<string, string | null | undefined>
 ) => hostRulesModeByService.get(serviceType.toLowerCase()) === 'optional_override'
 
-export const canAllowAgentConnectionHost = (
-  canUpdateWorkflow: boolean,
-  canManageConnectionHosts: boolean
-) => canUpdateWorkflow && canManageConnectionHosts
-
 const isRecordValue = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 

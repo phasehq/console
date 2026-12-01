@@ -4,7 +4,6 @@
  */
 
 export const MIN_DURATION_SECONDS = 300
-export const MAX_DURATION_SECONDS = 2592000
 
 const HOUR = 3600
 const DAY = 86400
@@ -197,22 +196,4 @@ export const grantDurationResult = (
       problem: `Your organisation allows at most ${describeDuration(options.maximumSeconds)} here.`,
     }
   return { args: { durationSeconds: seconds }, seconds, problem: '' }
-}
-
-// --- The organisation setting --------------------------------------------
-
-export type DurationBounds = { min: number; max: number }
-
-/** Why the maximum and default an Agent may ask for cannot be saved, or ''. */
-export const settingsProblem = (
-  maximum: number | null,
-  fallback: number | null,
-  bounds: DurationBounds
-): string => {
-  if (maximum === null || fallback === null) return 'Enter a whole number for each duration.'
-  const range = `${describeDuration(bounds.min)} to ${describeDuration(bounds.max)}`
-  if (maximum < bounds.min || maximum > bounds.max) return `The maximum must be ${range}.`
-  if (fallback < bounds.min || fallback > bounds.max) return `The default must be ${range}.`
-  if (fallback > maximum) return 'The default cannot be longer than the maximum.'
-  return ''
 }

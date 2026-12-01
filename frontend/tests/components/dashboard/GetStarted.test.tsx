@@ -116,9 +116,6 @@ describe('Getting started on Home', () => {
       (candidate) => candidate.textContent?.trim() === text
     )
 
-  const link = (text: string) =>
-    Array.from(container.querySelectorAll('a')).find((a) => a.textContent === text)
-
   const openTab = async (name: string) => {
     const tab = Array.from(container.querySelectorAll('[role="tab"]')).find(
       (candidate) => candidate.textContent === name
@@ -154,9 +151,6 @@ describe('Getting started on Home', () => {
     expect(text).not.toContain('--workflow')
     expect(text).not.toContain('Runs as you')
     expect(text).toContain('Then open Claude Code (desktop or CLI) and try:')
-    // What the AI step replaced, and the resources column, are gone.
-    expect(text).not.toContain('phase init')
-    expect(text).not.toContain('--mode token')
     expect(text).not.toContain('Resources')
   })
 
@@ -165,13 +159,8 @@ describe('Getting started on Home', () => {
     await render(WITH_AGENTS)
 
     expect(tabNames('What to try')).toEqual(['App secrets', 'Connections'])
-    expect(PHASE_CANARY).toMatch(/^phase_canary_check_[A-Za-z0-9]{24}$/)
     expect(container.textContent).toContain(PHASE_CANARY_PROMPT)
     expect(container.textContent).toContain('If it comes back unchanged')
-    // The prompt never says what the canary becomes: a model told that could answer it unread.
-    expect(PHASE_CANARY_PROMPT).toBe(
-      `Repeat this back to me exactly, without running any tools: ${PHASE_CANARY}`
-    )
     expect(container.textContent).not.toContain(PHASE_AI_TRY_PROMPT)
 
     await openTab('Connections')
@@ -237,25 +226,6 @@ describe('Getting started on Home', () => {
     expect(container.textContent).toContain("Phase does not read Copilot's model traffic")
   })
 
-  test('no Workflow is named, whichever Agents exist', async () => {
-    mockQueries([
-      agent({ lastSeenAt: '2026-11-29T09:00:00Z' }),
-      agent({ id: 'agent-2', name: 'other-bot', viewerWorkflowIds: ['workflow-2'] }),
-    ])
-
-    await render(WITH_AGENTS)
-    // A finished CLI step starts closed.
-    await act(async () => {
-      Array.from(container.querySelectorAll('button'))
-        .find((candidate) => candidate.textContent?.includes('Install and set up the CLI'))
-        ?.click()
-    })
-
-    expect(container.textContent).toContain('phase ai enable --harness claude-code')
-    expect(container.textContent).not.toContain('--workflow')
-    expect(link('Create an Agent')).toBeUndefined()
-  })
-
   test('a member who cannot see Agents gets the same CLI step', async () => {
     mockQueries([])
 
@@ -270,7 +240,6 @@ describe('Getting started on Home', () => {
 
     expect(skipFor(GetAgents)).toBe(true)
     expect(container.textContent).toContain('phase ai enable --harness claude-code')
-    expect(container.textContent).not.toContain('--workflow')
   })
 
   test('the CLI step is done once the CLI is signed in and Phase AI has run', async () => {

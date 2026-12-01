@@ -233,7 +233,7 @@ describe('Sidebar attention', () => {
     expect(mobile.querySelector('.bg-amber-500')).not.toBeNull()
   })
 
-  test('shows the count once: the AI Agents item no longer carries it', async () => {
+  test('shows the count once, on Change Requests and not on the AI Agents item', async () => {
     await render(2, 'expanded')
 
     const [desktop, mobile] = agentsLinks()

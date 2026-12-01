@@ -1,4 +1,4 @@
-import { userCanCreateAgent, userHasOrganisationAgentPermission } from '@/utils/access/agents'
+import { userHasOrganisationAgentPermission } from '@/utils/access/agents'
 
 const permissions = (actions: string[]) =>
   JSON.stringify({
@@ -17,14 +17,5 @@ describe('Agent permissions', () => {
     expect(userHasOrganisationAgentPermission(organisation, 'read')).toBe(true)
     expect(userHasOrganisationAgentPermission(organisation, 'create')).toBe(true)
     expect(userHasOrganisationAgentPermission(organisation, 'delete')).toBe(false)
-  })
-
-  test('allows creation only when the role grants create', () => {
-    const creator = { role: { permissions: permissions(['create']) } }
-    const reader = { role: { permissions: permissions(['read']) } }
-
-    expect(userCanCreateAgent(creator)).toBe(true)
-    expect(userCanCreateAgent(reader)).toBe(false)
-    expect(userCanCreateAgent(null)).toBe(false)
   })
 })
