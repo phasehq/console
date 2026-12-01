@@ -20,6 +20,7 @@ describe('EnvTabStrip', () => {
   const onShowOnly = jest.fn()
   const onToggle = jest.fn()
   const onRestore = jest.fn()
+  const onShowAll = jest.fn()
 
   // jsdom lays nothing out: every tab is 100px wide, in a strip `room` wide
   const render = (activeId: string, room: number) => {
@@ -35,6 +36,7 @@ describe('EnvTabStrip', () => {
           activeTools={<button type="button">Options</button>}
           onShowOnly={onShowOnly}
           onToggle={onToggle}
+          onShowAll={onShowAll}
         />
       )
     )
@@ -62,6 +64,7 @@ describe('EnvTabStrip', () => {
     onShowOnly.mockClear()
     onToggle.mockClear()
     onRestore.mockClear()
+    onShowAll.mockClear()
   })
 
   afterEach(async () => {
@@ -97,14 +100,25 @@ describe('EnvTabStrip', () => {
     await render('qa', 300)
     expect(tabNames()).toEqual(['Development', 'QA'])
     expect(more()!.textContent).toBe('+2 more')
+  })
 
+  it('shows a folded env alongside the open one, or every env, from "+N more"', async () => {
+    await render('qa', 300)
     await act(async () => more()!.click())
     const folded = [...document.querySelectorAll<HTMLButtonElement>('button')].filter(
       (button) =>
-        button.title.endsWith('Shift-click to show it alongside') && !button.closest('[inert]')
+        button.title.endsWith(' alongside') && button.closest('[id^="headlessui-popover-panel"]')
     )
-    expect(folded.map((button) => button.textContent)).toContain('Production')
+    expect(folded.map((button) => button.textContent)).toEqual(['Staging', 'Production'])
     await act(async () => folded.find((button) => button.textContent === 'Production')!.click())
-    expect(onShowOnly).toHaveBeenCalledWith('prod')
+    expect(onToggle).toHaveBeenCalledWith('prod')
+    expect(onShowOnly).not.toHaveBeenCalled()
+
+    await act(async () => more()!.click())
+    const showAll = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === 'Show all environments'
+    )!
+    await act(async () => showAll.click())
+    expect(onShowAll).toHaveBeenCalledTimes(1)
   })
 })

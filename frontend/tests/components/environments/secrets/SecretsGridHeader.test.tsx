@@ -44,6 +44,7 @@ describe('SecretsGridHeader column resizing', () => {
             environments={ENVS as never}
             onToggle={() => {}}
             onSolo={() => {}}
+            onShowAll={() => {}}
             onMove={() => {}}
             onDrop={() => {}}
             onExport={() => {}}
@@ -175,6 +176,7 @@ describe('SecretsGridHeader columns scheduled for deletion', () => {
             environments={[env('env-1', 'Development'), env('env-3', 'Production')]}
             onToggle={onToggle}
             onSolo={onSolo}
+            onShowAll={() => {}}
             onMove={() => {}}
             onDrop={() => {}}
             onExport={() => {}}
@@ -258,6 +260,7 @@ describe('SecretsGridHeader env tabs', () => {
   let root: Root
   const onSolo = jest.fn()
   const onToggle = jest.fn()
+  const onShowAll = jest.fn()
 
   const render = ({
     shown,
@@ -294,6 +297,7 @@ describe('SecretsGridHeader env tabs', () => {
             environments={ENVS.slice(0, envCount) as never}
             onToggle={onToggle}
             onSolo={onSolo}
+            onShowAll={onShowAll}
             onMove={() => {}}
             onDrop={() => {}}
             onExport={() => {}}
@@ -340,6 +344,7 @@ describe('SecretsGridHeader env tabs', () => {
     root = createRoot(container)
     onSolo.mockClear()
     onToggle.mockClear()
+    onShowAll.mockClear()
   })
 
   afterEach(async () => {
@@ -401,15 +406,26 @@ describe('SecretsGridHeader env tabs', () => {
     expect(tab.querySelector('button[title="Staging options"]')).not.toBeNull()
   })
 
-  it('with several shown, folds the closed envs into "+N more" at the end of the row', async () => {
+  it('with several shown, folds the closed envs into "+N more", which shows them alongside', async () => {
     await render({ shown: ['env-1', 'env-2'] })
     const pinned = container.querySelector<HTMLElement>('thead th[data-pinned]')!
     const more = [...pinned.querySelectorAll('button')].find((button) =>
       button.textContent?.startsWith('+1 more')
     )!
     await act(async () => more.click())
-    await act(async () => closedTab('Production')!.click())
-    expect(onSolo).toHaveBeenCalledWith('env-3')
+    const production = shown('button').find(
+      (button) => button.title === 'Show Production alongside'
+    )!
+    await act(async () => production.click())
+    expect(onToggle).toHaveBeenCalledWith('env-3')
+    expect(onSolo).not.toHaveBeenCalled()
+
+    await act(async () => more.click())
+    const showAll = shown('button').find(
+      (button) => button.textContent === 'Show all environments'
+    )!
+    await act(async () => showAll.click())
+    expect(onShowAll).toHaveBeenCalledTimes(1)
   })
 
   it('folds nothing with every env shown', async () => {

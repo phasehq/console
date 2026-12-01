@@ -3065,6 +3065,7 @@ export const AppSecrets = ({
                 environments={orderedEnvironments}
                 onToggle={handleToggleEnv}
                 onSolo={handleSoloEnv}
+                onShowAll={showAllEnvs}
                 onMove={handleMoveEnv}
                 onDrop={handleDropEnv}
                 onExport={handleExportEnv}

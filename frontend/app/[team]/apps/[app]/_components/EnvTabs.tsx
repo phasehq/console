@@ -7,7 +7,7 @@ import { FaChevronDown } from 'react-icons/fa'
 import { FaPlus } from 'react-icons/fa6'
 import { TbColumns } from 'react-icons/tb'
 import { EnvironmentType } from '@/apollo/graphql'
-import { MENU_SURFACE } from '@/components/common/menuStyles'
+import { MENU_LIT_ON_HOVER, MENU_SURFACE } from '@/components/common/menuStyles'
 import { envColor } from '@/utils/environment'
 
 /** Shift, Cmd or Ctrl add an env to those shown, or take it away, instead of showing it alone */
@@ -99,12 +99,17 @@ export const ActiveEnvTab = ({
   </div>
 )
 
-/** Closed tabs that don't fit, folded into one: a list to switch to or add from */
+/** Hidden envs that don't fit as tabs, folded into one: a list to show them alongside from */
 export const MoreEnvTabs = ({
   environments,
-  onShowOnly,
   onToggle,
-}: TabActions & { environments: EnvironmentType[] }) => (
+  onShowAll,
+}: {
+  environments: EnvironmentType[]
+  /** Shows it alongside the envs shown */
+  onToggle: (envId: string) => void
+  onShowAll: () => void
+}) => (
   <Popover className="shrink-0">
     <PopoverButton
       title={`${environments.length} more environment${environments.length === 1 ? '' : 's'}`}
@@ -116,30 +121,57 @@ export const MoreEnvTabs = ({
     <PopoverPanel
       anchor={{ to: 'bottom end', gap: 4 }}
       className={clsx(
-        'z-50 flex w-48 flex-col gap-0.5 rounded-md p-1.5 focus:outline-none',
+        'z-50 flex w-52 flex-col gap-px rounded-md p-1.5 focus:outline-none',
         MENU_SURFACE
       )}
     >
       {({ close }) => (
         <>
           <span className="px-2 pb-1 pt-0.5 text-3xs font-medium uppercase tracking-wide text-neutral-500">
-            Hidden
+            Show alongside
           </span>
           {environments.map((env) => (
-            <InactiveEnvTab
+            <button
               key={env.id}
-              env={env}
-              onShowOnly={(envId) => {
+              type="button"
+              onClick={() => {
                 close()
-                onShowOnly(envId)
+                onToggle(env.id)
               }}
-              onToggle={(envId) => {
-                close()
-                onToggle(envId)
-              }}
-              className="w-full"
-            />
+              title={`Show ${env.name} alongside`}
+              className={clsx(
+                'group/item flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs transition-colors focus:outline-none',
+                MENU_LIT_ON_HOVER,
+                'data-[focus]:bg-zinc-100 dark:data-[focus]:bg-zinc-700'
+              )}
+            >
+              <span
+                aria-hidden
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: envColor(env) }}
+              />
+              <span className="min-w-0 flex-1 truncate">{env.name}</span>
+              <FaPlus
+                aria-hidden
+                className="shrink-0 text-[9px] text-neutral-500 opacity-0 transition-opacity group-hover/item:opacity-100 group-focus-visible/item:opacity-100"
+              />
+            </button>
           ))}
+          <div role="separator" className="mx-1 my-1 border-t border-neutral-500/20" />
+          <button
+            type="button"
+            onClick={() => {
+              close()
+              onShowAll()
+            }}
+            className={clsx(
+              'flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-emerald-700 transition-colors focus:outline-none dark:text-emerald-400',
+              MENU_LIT_ON_HOVER
+            )}
+          >
+            <TbColumns aria-hidden className="shrink-0" />
+            Show all environments
+          </button>
         </>
       )}
     </PopoverPanel>
@@ -161,12 +193,14 @@ export const EnvTabStrip = ({
   activeTools,
   onShowOnly,
   onToggle,
+  onShowAll,
 }: TabActions & {
   environments: EnvironmentType[]
   activeId: string
   restoreTitle: string
   onRestore: () => void
   activeTools?: ReactNode
+  onShowAll: () => void
 }) => {
   const rowRef = useRef<HTMLDivElement>(null)
   const activeRef = useRef<HTMLDivElement>(null)
@@ -233,8 +267,8 @@ export const EnvTabStrip = ({
         <div className="flex shrink-0 items-center">
           <MoreEnvTabs
             environments={closed.filter((env) => folded.includes(env.id))}
-            onShowOnly={onShowOnly}
             onToggle={onToggle}
+            onShowAll={onShowAll}
           />
         </div>
       )}

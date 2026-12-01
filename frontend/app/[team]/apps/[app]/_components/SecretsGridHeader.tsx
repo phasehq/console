@@ -213,6 +213,7 @@ type SecretsGridHeaderProps = {
   environments: EnvironmentType[]
   onToggle: (envId: string) => void
   onSolo: (envId: string) => void
+  onShowAll: () => void
   onMove: (envId: string, direction: 'left' | 'right') => void
   /** A header dropped on another env's header, landing before or after it */
   onDrop: (envId: string, targetEnvId: string, after: boolean) => void
@@ -267,6 +268,7 @@ const SecretsGridHeaderBase = ({
   environments,
   onToggle,
   onSolo,
+  onShowAll,
   onMove,
   onDrop,
   onExport,
@@ -610,6 +612,7 @@ const SecretsGridHeaderBase = ({
                     }
                     onShowOnly={onSolo}
                     onToggle={onToggle}
+                    onShowAll={onShowAll}
                   />
                 ) : (
                   <>
@@ -667,7 +670,7 @@ const SecretsGridHeaderBase = ({
           {(closed.length > 0 || canCreateEnvironments) && (
             <div className="flex h-9 items-center gap-0.5 px-1">
               {closed.length > 0 && (
-                <MoreEnvTabs environments={closed} onShowOnly={onSolo} onToggle={onToggle} />
+                <MoreEnvTabs environments={closed} onToggle={onToggle} onShowAll={onShowAll} />
               )}
               {canCreateEnvironments && (
                 <CreateEnvironmentDialog
