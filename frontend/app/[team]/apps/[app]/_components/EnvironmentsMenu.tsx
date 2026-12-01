@@ -69,7 +69,8 @@ export const EnvironmentsMenu = ({
               Show all
             </button>
           </div>
-          {/* A name shows only that env; its switch shows or hides it beside the others */}
+          {/* A name shows only that env; its switch shows or hides it beside the others. Each
+              lights up on its own, so a row never reads as one target */}
           <ul>
             {environments.map((env) => {
               const checked = checkedEnvIds.has(env.id)
@@ -80,13 +81,7 @@ export const EnvironmentsMenu = ({
                   ? `Deploy or discard the changes in ${env.name} before hiding it`
                   : undefined
               return (
-                <li
-                  key={env.id}
-                  className={clsx(
-                    'flex items-center gap-2 rounded-md pr-2 text-xs transition-colors',
-                    MENU_LIT_ON_HOVER
-                  )}
-                >
+                <li key={env.id} className="flex items-center justify-between gap-2 py-px text-xs">
                   <PopoverButton
                     as="button"
                     type="button"
@@ -98,18 +93,31 @@ export const EnvironmentsMenu = ({
                         ? `${env.name} is the only environment shown`
                         : `Show only ${env.name}`
                     }
-                    className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-2 text-left focus:outline-none data-[focus]:underline"
+                    className={clsx(
+                      'flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left transition-colors focus:outline-none',
+                      isOnlyShown
+                        ? 'cursor-default'
+                        : clsx(
+                            MENU_LIT_ON_HOVER,
+                            'data-[focus]:bg-zinc-100 dark:data-[focus]:bg-zinc-700'
+                          )
+                    )}
                   >
                     <FaCircle className="shrink-0 text-[7px]" style={{ color: envColor(env) }} />
-                    <span
-                      className={clsx('min-w-0 flex-1 truncate', !checked && 'text-neutral-500')}
-                    >
+                    <span className={clsx('min-w-0 truncate', !checked && 'text-neutral-500')}>
                       {env.name}
                     </span>
                   </PopoverButton>
+                  {/* A ring of its own on hover; its padding toggles too */}
                   <span
                     title={lockReason ?? `${checked ? 'Hide' : 'Show'} ${env.name}`}
-                    className="flex"
+                    onClick={() => {
+                      if (!lockReason) onToggle(env.id)
+                    }}
+                    className={clsx(
+                      'mr-0.5 flex shrink-0 rounded-full p-1 transition-colors',
+                      lockReason ? 'cursor-not-allowed' : clsx('cursor-pointer', MENU_LIT_ON_HOVER)
+                    )}
                   >
                     <ToggleSwitch
                       size="sm"
