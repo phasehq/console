@@ -12,6 +12,11 @@ type CopyButtonProps = {
   title?: string
   /** Called once the value is on the clipboard */
   onCopy?: () => void
+  /**
+   * How a copy shows: "Copied!" in the content's place, or the content turning green for a
+   * moment, for an icon too small to hold the word
+   */
+  feedback?: 'text' | 'color'
 }
 
 const CopyButton: React.FC<CopyButtonProps> = ({
@@ -21,6 +26,7 @@ const CopyButton: React.FC<CopyButtonProps> = ({
   size,
   title,
   onCopy,
+  feedback = 'text',
 }) => {
   const [copyCount, setCopyCount] = useState(0)
   const copied = copyCount > 0
@@ -53,10 +59,13 @@ const CopyButton: React.FC<CopyButtonProps> = ({
           instead of clipping them on both sides around the center */}
       <div className="relative flex min-w-0 items-center justify-center">
         <div
-          aria-hidden={copied}
+          aria-hidden={copied && feedback === 'text'}
           className={clsx(
             'pointer-events-none min-w-0 truncate transition duration-300',
-            copied && '-translate-y-1.5 opacity-0'
+            copied &&
+              (feedback === 'text'
+                ? '-translate-y-1.5 opacity-0'
+                : 'text-emerald-600 dark:text-emerald-400')
           )}
         >
           {children || (
@@ -66,15 +75,17 @@ const CopyButton: React.FC<CopyButtonProps> = ({
             </div>
           )}
         </div>
-        <span
-          aria-hidden={!copied}
-          className={clsx(
-            'pointer-events-none absolute inset-0 flex items-center justify-center text-emerald-600 dark:text-emerald-400 transition duration-300',
-            !copied && 'translate-y-1.5 opacity-0'
-          )}
-        >
-          Copied!
-        </span>
+        {feedback === 'text' && (
+          <span
+            aria-hidden={!copied}
+            className={clsx(
+              'pointer-events-none absolute inset-0 flex items-center justify-center text-emerald-600 dark:text-emerald-400 transition duration-300',
+              !copied && 'translate-y-1.5 opacity-0'
+            )}
+          >
+            Copied!
+          </span>
+        )}
       </div>
     </Button>
   )

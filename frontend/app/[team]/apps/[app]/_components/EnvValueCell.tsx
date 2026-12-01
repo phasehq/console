@@ -387,7 +387,14 @@ const EnvValueCellBase = ({
     </Button>
   )
   const copyButton = (labelled: boolean) => (
-    <CopyButton value={value} buttonVariant="menu" size="sm" onCopy={logMaskedCopy}>
+    <CopyButton
+      value={value}
+      buttonVariant="menu"
+      size="sm"
+      onCopy={logMaskedCopy}
+      // Mostly an icon alone, too small for "Copied!"
+      feedback="color"
+    >
       <div className="flex h-5 items-center gap-1">
         <FaCopy className="size-3" />
         {labelled && <span className="hidden xl:inline">Copy</span>}
