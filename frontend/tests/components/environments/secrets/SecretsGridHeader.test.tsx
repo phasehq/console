@@ -428,6 +428,18 @@ describe('SecretsGridHeader env tabs', () => {
     expect(onShowAll).toHaveBeenCalledTimes(1)
   })
 
+  it("lights up a column's header while a cell in it is pointed at, but not the tab bar", async () => {
+    // The grid marks the header with data-hovered; its classes decide whether that shows
+    const lights = () =>
+      container
+        .querySelector<HTMLElement>('thead th[data-env-column]')!
+        .className.includes('data-[hovered]:')
+    await render({ shown: ['env-1', 'env-2'] })
+    expect(lights()).toBe(true)
+    await render({ shown: ['env-2'] })
+    expect(lights()).toBe(false)
+  })
+
   it('folds nothing with every env shown', async () => {
     await render({ shown: ['env-1', 'env-2', 'env-3'] })
     expect(container.querySelector('thead th[data-pinned]')).toBeNull()

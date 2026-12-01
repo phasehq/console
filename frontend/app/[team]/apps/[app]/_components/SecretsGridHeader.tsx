@@ -570,7 +570,8 @@ const SecretsGridHeaderBase = ({
               className={clsx(
                 TH_BASE,
                 GRID_HEADER_BG,
-                ENV_TH_HOVERED,
+                // One env shown, the header is its tab bar: pointing at a cell lights up nothing
+                !tabStrip && ENV_TH_HOVERED,
                 'z-20',
                 allowReordering && !tabStrip && 'cursor-grab active:cursor-grabbing',
                 draggedEnvId === env.id && 'opacity-50'
