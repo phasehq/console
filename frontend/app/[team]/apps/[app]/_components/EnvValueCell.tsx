@@ -8,6 +8,7 @@ import {
   FaCheckCircle,
   FaCompressArrowsAlt,
   FaCopy,
+  FaEllipsisH,
   FaExpandArrowsAlt,
   FaEye,
   FaEyeSlash,
@@ -29,6 +30,17 @@ import { envColor } from '@/utils/environment'
 import { toggleBooleanKeepingCase } from '@/utils/secrets'
 import { STATUS_CELL_STYLES, STATUS_FLASH_STYLES, SecretCellStatus, tintFade } from './cellStatus'
 import { GRID_TRAY } from './gridColumns'
+import {
+  CellMenu,
+  CellMenuDivider,
+  CellMenuItem,
+  CellActionsMode,
+  useCellMenu,
+  useContextMenuOpener,
+  useSelectedCell,
+  useWidthVar,
+} from './CellActions'
+import { toast } from 'react-toastify'
 import { MissingCell } from './MissingCell'
 import { SetUpCell, useGroupSetUp } from './GroupSetUp'
 
@@ -83,6 +95,8 @@ export type EnvValueCellProps = {
   revealOnHover: boolean
   /** Deep-link / jump target: scroll into view and flash */
   highlighted: boolean
+  /** Where the value's actions show (?actions=) */
+  actionsMode: CellActionsMode
   canUpdateSecrets: boolean
   canDeleteSecrets: boolean
   canCreateLockbox: boolean
@@ -111,6 +125,7 @@ const EnvValueCellBase = ({
   envRevealed,
   revealOnHover,
   highlighted,
+  actionsMode,
   canUpdateSecrets,
   canDeleteSecrets,
   canCreateLockbox,
@@ -219,6 +234,13 @@ const EnvValueCellBase = ({
   }, [secret?.type, isSealedAndSaved, isBoolean])
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const menu = useCellMenu()
+  const moreRef = useRef<HTMLButtonElement>(null)
+  const contextMenu = useContextMenuOpener(menu, textareaRef)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const { selected, select } = useSelectedCell(rootRef, actionsMode === 'focus')
+  const railRef = useRef<HTMLDivElement>(null)
+  useWidthVar('--rail', railRef, rootRef, actionsMode === 'inline' && trayMounted)
 
   useEffect(() => {
     if (secret && focusValueRef.current) {
@@ -263,7 +285,6 @@ const EnvValueCellBase = ({
     [handleValueChange]
   )
 
-  const rootRef = useRef<HTMLDivElement>(null)
   const trayRef = useRef<HTMLDivElement>(null)
   // The menu hangs from the cell's right edge. Where the column is narrower than it, or scrolled part-way
   // under the key column, its first buttons would be under that column: it moves right, as far as the grid shows
@@ -337,16 +358,140 @@ const EnvValueCellBase = ({
     )
   }
 
+  const showTypeToggle = !stagedForDelete && userCanUpdate && !isSealedAndSaved
+  const canReveal = !isBoolean && !isSealedAndSaved
+  const canCopy = !isSealedAndSaved
+  const hasHistory = Boolean(serverSecret) && !stagedForDelete
+  const hasOverride = Boolean(serverSecret) && !stagedForDelete && !isSealedAndSaved
+  const canShare = Boolean(serverSecret) && !isSealedAndSaved && Boolean(labelledSecret)
+
+  // Copying a value that is still masked reads it all the same
+  const logMaskedCopy = () => {
+    if (!isRevealed && serverSecret) logReads([serverSecret.id])
+  }
+  const copyValue = () =>
+    navigator.clipboard.writeText(value).then(() => {
+      toast.info('Copied', { autoClose: 1500 })
+      logMaskedCopy()
+    })
+
+  const revealButton = (
+    <Button
+      variant="menu"
+      size="sm"
+      tabIndex={-1}
+      onClick={toggleReveal}
+      title={isRevealed ? 'Mask value' : 'Reveal value'}
+    >
+      <span className="flex h-5 items-center">{isRevealed ? <FaEyeSlash /> : <FaEye />}</span>
+    </Button>
+  )
+  const copyButton = (labelled: boolean) => (
+    <CopyButton value={value} buttonVariant="menu" size="sm" onCopy={logMaskedCopy}>
+      <div className="flex h-5 items-center gap-1">
+        <FaCopy className="size-3" />
+        {labelled && <span className="hidden xl:inline">Copy</span>}
+      </div>
+    </CopyButton>
+  )
+
+  // The value's actions, as the hover menu (tray) and the bar under the field (focus) show them
+  const actionButtons = (
+    <>
+      {/* Saved sealed values keep their type: they show "Sealed" instead */}
+      {showTypeToggle && (
+        <TypeSelector
+          currentType={secret.type ?? ApiSecretTypeChoices.Secret}
+          onChange={(type) => updateType(rowId, env.id, type)}
+          condensed
+        />
+      )}
+
+      {isMultiLine && (
+        <Button
+          variant="menu"
+          size="sm"
+          tabIndex={-1}
+          onClick={() => setExpanded((current) => !current)}
+          title={expanded ? 'Collapse' : 'Expand'}
+        >
+          <span className="flex h-5 items-center">
+            {expanded ? <FaCompressArrowsAlt /> : <FaExpandArrowsAlt />}
+          </span>
+        </Button>
+      )}
+
+      {canReveal && revealButton}
+      {isSealedAndSaved && (
+        <span
+          className="flex items-center gap-1 px-2 py-0.5 text-2xs text-neutral-500"
+          title="This secret is sealed and cannot be revealed"
+        >
+          <FaLock /> Sealed
+        </span>
+      )}
+
+      {hasHistory && (
+        <HistoryDialog
+          secret={secret}
+          handlePropertyChange={handleHistoryRestore}
+          labelFrom="xl"
+          size="sm"
+        />
+      )}
+
+      {hasOverride && (
+        <OverrideDialog
+          secretId={serverSecret!.id}
+          secretName={rowKey}
+          environment={env}
+          override={secret.override ?? null}
+          labelFrom="xl"
+          size="sm"
+        />
+      )}
+
+      {canCopy && copyButton(true)}
+
+      {canShare && (
+        <ShareSecretDialog
+          secret={labelledSecret!}
+          userCanCreateLockbox={canCreateLockbox}
+          size="sm"
+        />
+      )}
+
+      {userCanDelete && (
+        <Button
+          variant="danger"
+          size="sm"
+          tabIndex={-1}
+          onClick={() => deleteValue(rowId, env)}
+          title={
+            secret.stagedForDelete ? 'Restore this value' : `Delete this value from ${env.name}`
+          }
+        >
+          <span className="flex h-5 items-center">
+            {secret.stagedForDelete ? <FaUndo /> : <FaTrashAlt />}
+          </span>
+        </Button>
+      )}
+    </>
+  )
+
   return (
     <div
       ref={rootRef}
       // Raised while active so its menu rises over the sticky header (z-20) and the row above,
       // yet stays under the sticky key column (z-30) when scrolled beneath it
       className={clsx(
-        'group/cell relative h-full transition-colors hover:z-[25] focus-within:z-[25]',
+        'group/cell relative h-full transition-colors hover:z-[25] focus-within:z-[25] focus:outline-none',
         tintFade(cellTint !== ''),
         cellTint
       )}
+      // A click on a field that can't be edited (sealed, read-only) still selects the cell
+      tabIndex={actionsMode === 'focus' ? -1 : undefined}
+      {...(actionsMode === 'inline' ? contextMenu : {})}
       onMouseEnter={() => {
         setTrayMounted(true)
         placeTray()
@@ -355,9 +500,18 @@ const EnvValueCellBase = ({
       onFocus={() => {
         setTrayMounted(true)
         placeTray()
+        select()
       }}
     >
-      <div className={clsx('relative flex h-full items-start gap-1 px-1 py-0.5 transition-colors', FIELD_FILL)}>
+      <div
+        className={clsx(
+          'relative flex h-full items-start gap-1 px-1 py-0.5 transition-colors',
+          FIELD_FILL,
+          actionsMode === 'focus' && 'flex-wrap',
+          // Still lit while one of its dialogs has the focus
+          selected && 'bg-zinc-200 ring-1 dark:bg-zinc-700'
+        )}
+      >
         {isBoolean && !stagedForDelete && (
           <div className="flex h-8 items-center px-1">
             <Switch
@@ -385,7 +539,14 @@ const EnvValueCellBase = ({
           </div>
         )}
 
-        <div className="relative min-w-0 flex-1">
+        <div
+          className={clsx(
+            'relative min-w-0 flex-1',
+            // While editing, the text stops short of the buttons over its end, so the caret and
+            // every character stay in view (a long line scrolls)
+            actionsMode === 'inline' && 'group-focus-within/cell:pr-[var(--rail,0px)]'
+          )}
+        >
           <MaskedTextarea
             ref={textareaRef}
             className={clsx(INPUT_BASE_STYLE, tintFade(stagedForDelete || isNew || valueModified), textColor)}
@@ -402,7 +563,12 @@ const EnvValueCellBase = ({
               }
             }}
             onSelect={autocomplete.handleSelect}
-            onBlur={autocomplete.handleBlur}
+            onBlur={() => {
+              autocomplete.handleBlur()
+              // Back to the value's start once editing ends, as the cell reads at rest
+              if (actionsMode === 'inline' && textareaRef.current)
+                textareaRef.current.scrollLeft = 0
+            }}
             onFocus={() => {
               setExpanded(true)
               autocomplete.handleFocus()
@@ -433,111 +599,142 @@ const EnvValueCellBase = ({
           />
         )}
 
-        {/* Rises above the value on hover; icons sit in a text line's height (h-6), so every button matches */}
-        {trayMounted && (
-        <div
-          ref={trayRef}
-          className={clsx(
-            'absolute bottom-full right-0 flex items-start gap-1',
-            GRID_TRAY,
-            // Hidden, it sits over the value — it must not take clicks meant for the field
-            'pointer-events-none translate-y-full opacity-0 transition ease group-focus-within/cell:pointer-events-auto group-focus-within/cell:translate-y-0 group-focus-within/cell:opacity-100 group-hover/cell:pointer-events-auto group-hover/cell:translate-y-0 group-hover/cell:opacity-100'
-          )}
-        >
-          {/* Saved sealed values keep their type: they show "Sealed" instead */}
-          {!stagedForDelete && userCanUpdate && !isSealedAndSaved && (
-            <TypeSelector
-              currentType={secret.type ?? ApiSecretTypeChoices.Secret}
-              onChange={(type) => updateType(rowId, env.id, type)}
-              condensed
-            />
-          )}
+        {/* Rises above the value on hover; icons sit in a text line's height, so every button matches */}
+        {actionsMode === 'tray' && trayMounted && (
+          <div
+            ref={trayRef}
+            className={clsx(
+              'absolute bottom-full right-0 flex items-start gap-1',
+              GRID_TRAY,
+              // Hidden, it sits over the value — it must not take clicks meant for the field
+              'pointer-events-none translate-y-full opacity-0 transition ease group-focus-within/cell:pointer-events-auto group-focus-within/cell:translate-y-0 group-focus-within/cell:opacity-100 group-hover/cell:pointer-events-auto group-hover/cell:translate-y-0 group-hover/cell:opacity-100'
+            )}
+          >
+            {actionButtons}
+          </div>
+        )}
 
-          {isMultiLine && (
-            <Button
-              variant="menu"
-              tabIndex={-1}
-              onClick={() => setExpanded((current) => !current)}
-              title={expanded ? 'Collapse' : 'Expand'}
+        {/* Under the field once it's clicked, in the cell's flow, so it covers nothing. Pressing a
+            button keeps the focus in the field, as typing goes on there */}
+        {actionsMode === 'focus' && trayMounted && (
+          <div
+            className={clsx(
+              'basis-full flex-wrap items-center gap-1 pb-0.5 font-sans',
+              selected ? 'flex' : 'hidden'
+            )}
+            onMouseDown={(e) => {
+              if (e.currentTarget.contains(e.target as Node)) e.preventDefault()
+            }}
+          >
+            {actionButtons}
+          </div>
+        )}
+
+        {/* Inside the cell, over the end of the value's first line; the rest in its menu. As wide
+            as the cell, it measures it: a narrow cell keeps only ⋯ (reveal and copy are in the menu) */}
+        {actionsMode === 'inline' && trayMounted && (
+          <div className="pointer-events-none absolute inset-x-1 top-1.5 flex justify-end font-sans [container-type:inline-size]">
+            <div
+              ref={railRef}
+              className={clsx(
+                'flex items-center gap-px pl-3 [&_button]:px-1.5',
+                'bg-gradient-to-r from-transparent to-zinc-200 to-[0.75rem] dark:to-zinc-700',
+                // Only the buttons take clicks: the faded edge passes them to the field under it
+                menu.place
+                  ? 'opacity-100 [&_button]:pointer-events-auto'
+                  : 'opacity-0 transition-opacity group-focus-within/cell:opacity-100 group-hover/cell:opacity-100 group-focus-within/cell:[&_button]:pointer-events-auto group-hover/cell:[&_button]:pointer-events-auto'
+              )}
             >
-              <span className="flex h-6 items-center">
-                {expanded ? <FaCompressArrowsAlt /> : <FaExpandArrowsAlt />}
+              <span className="hidden items-center gap-px [@container_(min-width:10rem)]:flex">
+                {canReveal && revealButton}
+                {canCopy && copyButton(false)}
               </span>
-            </Button>
-          )}
-
-          {!isBoolean && !isSealedAndSaved && (
-            <Button
-              variant="menu"
-              tabIndex={-1}
-              onClick={toggleReveal}
-              title={isRevealed ? 'Mask value' : 'Reveal value'}
-            >
-              <span className="flex h-6 items-center">
-                {isRevealed ? <FaEyeSlash /> : <FaEye />}
-              </span>
-            </Button>
-          )}
-          {isSealedAndSaved && (
-            <span
-              className="flex items-center gap-1 px-2 py-1 text-xs text-neutral-500"
-              title="This secret is sealed and cannot be revealed"
-            >
-              <FaLock /> Sealed
-            </span>
-          )}
-
-          {serverSecret && !stagedForDelete && (
-            <HistoryDialog
-              secret={secret}
-              handlePropertyChange={handleHistoryRestore}
-              labelFrom="xl"
-            />
-          )}
-
-          {serverSecret && !stagedForDelete && !isSealedAndSaved && (
-            <OverrideDialog
-              secretId={serverSecret.id}
-              secretName={rowKey}
-              environment={env}
-              override={secret.override ?? null}
-              labelFrom="xl"
-            />
-          )}
-
-          {!isSealedAndSaved && (
-            <CopyButton
-              value={value}
-              buttonVariant="menu"
-              // Copying a value that is still masked reads it all the same
-              onCopy={() => {
-                if (!isRevealed && serverSecret) logReads([serverSecret.id])
-              }}
-            >
-              <div className="flex h-6 items-center gap-0.5">
-                <FaCopy className="h-4 w-4" />
-                <span className="hidden xl:inline">Copy</span>
-              </div>
-            </CopyButton>
-          )}
-
-          {serverSecret && !isSealedAndSaved && labelledSecret && (
-            <ShareSecretDialog secret={labelledSecret} userCanCreateLockbox={canCreateLockbox} />
-          )}
-
-          {userCanDelete && (
-            <Button
-              variant="danger"
-              tabIndex={-1}
-              onClick={() => deleteValue(rowId, env)}
-              title={secret.stagedForDelete ? 'Restore this value' : `Delete this value from ${env.name}`}
-            >
-              <span className="flex h-6 items-center">
-                {secret.stagedForDelete ? <FaUndo /> : <FaTrashAlt />}
-              </span>
-            </Button>
-          )}
-        </div>
+              <Button
+                ref={moreRef}
+                variant="menu"
+                size="sm"
+                tabIndex={-1}
+                title="More actions · or right-click the value"
+                aria-haspopup="menu"
+                aria-expanded={Boolean(menu.place)}
+                onClick={() => (menu.place ? menu.close() : menu.openFrom(moreRef.current!))}
+              >
+                <span className="flex h-5 items-center">
+                  <FaEllipsisH />
+                </span>
+              </Button>
+            </div>
+          </div>
+        )}
+        {actionsMode === 'inline' && (
+          <CellMenu menu={menu} label={`${rowKey || 'Value'} in ${env.name}`} anchorRef={moreRef}>
+            {canReveal && (
+              <CellMenuItem
+                icon={isRevealed ? FaEyeSlash : FaEye}
+                label={isRevealed ? 'Mask value' : 'Reveal value'}
+                onClick={toggleReveal}
+              />
+            )}
+            {canCopy && <CellMenuItem icon={FaCopy} label="Copy value" onClick={copyValue} />}
+            {isMultiLine && (
+              <CellMenuItem
+                icon={expanded ? FaCompressArrowsAlt : FaExpandArrowsAlt}
+                label={expanded ? 'Collapse' : 'Expand'}
+                onClick={() => setExpanded((current) => !current)}
+              />
+            )}
+            {showTypeToggle && (
+              <>
+                <CellMenuDivider />
+                <div className="px-1 py-0.5">
+                  <TypeSelector
+                    currentType={secret.type ?? ApiSecretTypeChoices.Secret}
+                    onChange={(type) => updateType(rowId, env.id, type)}
+                    condensed
+                    labelled
+                  />
+                </div>
+              </>
+            )}
+            {(hasHistory || hasOverride || canShare) && <CellMenuDivider />}
+            {hasHistory && (
+              <HistoryDialog
+                secret={secret}
+                handlePropertyChange={handleHistoryRestore}
+                labelFrom="always"
+                size="sm"
+              />
+            )}
+            {hasOverride && (
+              <OverrideDialog
+                secretId={serverSecret!.id}
+                secretName={rowKey}
+                environment={env}
+                override={secret.override ?? null}
+                labelFrom="always"
+                size="sm"
+              />
+            )}
+            {canShare && (
+              <ShareSecretDialog
+                secret={labelledSecret!}
+                userCanCreateLockbox={canCreateLockbox}
+                labelFrom="always"
+                size="sm"
+              />
+            )}
+            {userCanDelete && (
+              <>
+                <CellMenuDivider />
+                <CellMenuItem
+                  icon={secret.stagedForDelete ? FaUndo : FaTrashAlt}
+                  label={secret.stagedForDelete ? 'Restore value' : `Delete from ${env.name}`}
+                  onClick={() => deleteValue(rowId, env)}
+                  danger
+                />
+              </>
+            )}
+          </CellMenu>
         )}
       </div>
     </div>
@@ -568,6 +765,7 @@ const areEnvValueCellsEqual = (prev: EnvValueCellProps, next: EnvValueCellProps)
   prev.envRevealed === next.envRevealed &&
   prev.revealOnHover === next.revealOnHover &&
   prev.highlighted === next.highlighted &&
+  prev.actionsMode === next.actionsMode &&
   prev.canUpdateSecrets === next.canUpdateSecrets &&
   prev.canDeleteSecrets === next.canDeleteSecrets &&
   prev.canCreateLockbox === next.canCreateLockbox &&

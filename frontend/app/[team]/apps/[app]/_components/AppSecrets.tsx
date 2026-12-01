@@ -195,6 +195,7 @@ import { AppSecretsSkeleton } from './AppSecretsSkeleton'
 import { EnvironmentsMenu } from './EnvironmentsMenu'
 import { SecretWithFlags } from './EnvValueCell'
 import { useEnvSelection, filterEnvSelection, loadedEnvSelection } from './EnvSelectionProvider'
+import { parseCellActionsMode } from './CellActions'
 import { RowSelection, SecretsGridHeader } from './SecretsGridHeader'
 import { GridScrollControls } from './GridScrollControls'
 import { SelectionBar } from './SelectionBar'
@@ -365,6 +366,7 @@ export const AppSecrets = ({
   const { activeOrganisation: organisation } = useContext(organisationContext)
   const { keyring } = useContext(KeyringContext)
   const searchParams = useSearchParams()
+  const cellActionsMode = parseCellActionsMode(searchParams?.get('actions'))
 
   // Folder path shared by every env column via the route
   const secretPath = pathSegments.length > 0 ? `/${pathSegments.join('/')}` : '/'
@@ -2446,6 +2448,7 @@ export const AppSecrets = ({
     const shared = [
       columns,
       carriedRowKeys,
+      cellActionsMode,
       selecting,
       toggleRowSelected,
       revealOnHover,
@@ -2504,6 +2507,7 @@ export const AppSecrets = ({
             revealOnHover={revealOnHover}
             revealedEnvIds={revealedEnvIds}
             highlightedEnvId={highlightedEnvId}
+            actionsMode={cellActionsMode}
             canUpdateSecrets={userCanUpdateSecrets}
             canDeleteSecrets={userCanDeleteSecrets}
             canCreateLockbox={userCanCreateLockbox}

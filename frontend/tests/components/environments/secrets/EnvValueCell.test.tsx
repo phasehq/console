@@ -70,6 +70,7 @@ describe('EnvValueCell', () => {
       envRevealed={false}
       revealOnHover={false}
       highlighted={false}
+      actionsMode="tray"
       canUpdateSecrets
       canDeleteSecrets
       canCreateLockbox
