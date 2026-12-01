@@ -6,7 +6,7 @@ import clsx from 'clsx'
 import { FaChevronDown } from 'react-icons/fa'
 import { FaCircle } from 'react-icons/fa6'
 import { EnvironmentType } from '@/apollo/graphql'
-import { Checkbox } from '@/components/common/Checkbox'
+import { ToggleSwitch } from '@/components/common/ToggleSwitch'
 import { MENU_LIT_ON_HOVER, MENU_SURFACE } from '@/components/common/menuStyles'
 import { envColor } from '@/utils/environment'
 
@@ -69,6 +69,7 @@ export const EnvironmentsMenu = ({
               Show all
             </button>
           </div>
+          {/* A name shows only that env; its switch shows or hides it beside the others */}
           <ul>
             {environments.map((env) => {
               const checked = checkedEnvIds.has(env.id)
@@ -78,44 +79,45 @@ export const EnvironmentsMenu = ({
                 : checked && dirtyEnvIds.has(env.id)
                   ? `Deploy or discard the changes in ${env.name} before hiding it`
                   : undefined
-              const toggle = () => {
-                if (!lockReason) onToggle(env.id)
-              }
               return (
-                // The whole row toggles; its checkbox is the keyboard control
                 <li
                   key={env.id}
-                  title={lockReason ?? `${checked ? 'Hide' : 'Show'} ${env.name}`}
-                  onClick={toggle}
                   className={clsx(
-                    'group/row flex items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors',
-                    MENU_LIT_ON_HOVER,
-                    lockReason ? 'cursor-not-allowed' : 'cursor-pointer'
+                    'flex items-center gap-2 rounded-md pr-2 text-xs transition-colors',
+                    MENU_LIT_ON_HOVER
                   )}
                 >
-                  <Checkbox
-                    size="sm"
-                    checked={checked}
-                    onChange={toggle}
-                    disabled={Boolean(lockReason)}
-                  />
-                  <FaCircle className="shrink-0 text-[7px]" style={{ color: envColor(env) }} />
-                  <span className={clsx('min-w-0 flex-1 truncate', !checked && 'text-neutral-500')}>
-                    {env.name}
-                  </span>
-                  {!isOnlyShown && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onSolo(env.id)
-                      }}
-                      title={`Show only ${env.name}`}
-                      className="shrink-0 rounded px-1.5 py-0.5 text-3xs text-neutral-500 opacity-0 transition-opacity hover:bg-zinc-200 hover:text-zinc-900 focus:opacity-100 group-hover/row:opacity-100 dark:hover:bg-zinc-600 dark:hover:text-zinc-100"
+                  <PopoverButton
+                    as="button"
+                    type="button"
+                    onClick={() => {
+                      if (!isOnlyShown) onSolo(env.id)
+                    }}
+                    title={
+                      isOnlyShown
+                        ? `${env.name} is the only environment shown`
+                        : `Show only ${env.name}`
+                    }
+                    className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-2 text-left focus:outline-none data-[focus]:underline"
+                  >
+                    <FaCircle className="shrink-0 text-[7px]" style={{ color: envColor(env) }} />
+                    <span
+                      className={clsx('min-w-0 flex-1 truncate', !checked && 'text-neutral-500')}
                     >
-                      Only
-                    </button>
-                  )}
+                      {env.name}
+                    </span>
+                  </PopoverButton>
+                  <span
+                    title={lockReason ?? `${checked ? 'Hide' : 'Show'} ${env.name}`}
+                    className="flex"
+                  >
+                    <ToggleSwitch
+                      size="sm"
+                      value={checked}
+                      onToggle={() => onToggle(env.id)}
+                      disabled={Boolean(lockReason)}
+                    />
+                  </span>
                 </li>
               )
             })}
