@@ -28,32 +28,47 @@ export const TypeSelector = ({
   const containerRef = useRef<HTMLDivElement>(null)
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([])
 
-  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null)
+  const [indicator, setIndicator] = useState<{
+    left: number
+    width: number
+    slide: boolean
+  } | null>(null)
 
-  const updateIndicator = useCallback(() => {
+  // The active segment's place; none while hidden (a closed menu), which would measure 0
+  const measure = useCallback(() => {
     const activeIndex = SECRET_TYPES.findIndex((t) => t.value === currentType)
     const btn = buttonRefs.current[activeIndex]
     const container = containerRef.current
-    if (btn && container) {
-      const containerRect = container.getBoundingClientRect()
-      const btnRect = btn.getBoundingClientRect()
-      setIndicator({
-        left: btnRect.left - containerRect.left,
-        width: btnRect.width,
-      })
-    }
+    if (!btn || !container) return null
+    const containerRect = container.getBoundingClientRect()
+    if (containerRect.width === 0) return null
+    const btnRect = btn.getBoundingClientRect()
+    return { left: btnRect.left - containerRect.left, width: btnRect.width }
   }, [currentType])
 
-  // Recompute on type change and whenever the control resizes — e.g. the labels
-  // collapse to icons at the 2xl breakpoint — so the active-pill stays aligned.
+  // A type picked in view slides the pill over
   useEffect(() => {
-    updateIndicator()
+    const place = measure()
+    if (place) setIndicator({ ...place, slide: true })
+  }, [measure])
+
+  // Shown again or resized (the labels collapse to icons below 2xl): the pill is put in place, not
+  // slid there. A place already held keeps its slide
+  useEffect(() => {
     const container = containerRef.current
     if (!container || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(updateIndicator)
+    const observer = new ResizeObserver(() => {
+      const place = measure()
+      if (!place) return
+      setIndicator((current) =>
+        current && current.left === place.left && current.width === place.width
+          ? current
+          : { ...place, slide: false }
+      )
+    })
     observer.observe(container)
     return () => observer.disconnect()
-  }, [updateIndicator])
+  }, [measure])
 
   const activeBgColor =
     currentType === ApiSecretTypeChoices.Sealed
@@ -72,7 +87,11 @@ export const TypeSelector = ({
     >
       {indicator && (
         <div
-          className={clsx('absolute rounded-full transition-all duration-200 ease-in-out', activeBgColor)}
+          className={clsx(
+            'absolute rounded-full',
+            indicator.slide && 'transition-all duration-200 ease-in-out',
+            activeBgColor
+          )}
           style={{
             left: indicator.left,
             width: indicator.width,
