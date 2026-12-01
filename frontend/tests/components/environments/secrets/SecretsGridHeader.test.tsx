@@ -456,19 +456,19 @@ describe('SecretsGridHeader env tabs', () => {
     expect(menuItem('Hide Development')).toBeUndefined()
   })
 
-  it('hides an env from its menu, unless it has undeployed changes', async () => {
+  it('hides an env from its menu, undeployed changes and all: they stay for the next deploy', async () => {
     await render({ shown: ['env-1', 'env-2'], dirty: ['env-1'] })
-    await openMenu('Staging')
-    await act(async () => menuItem('Hide Staging')!.click())
-    expect(onToggle).toHaveBeenCalledWith('env-2')
-
     await openMenu('Development')
-    const hideDevelopment = menuItem('Hide Development')!
-    expect(hideDevelopment.title).toBe(
-      'Deploy or discard the changes in Development before hiding it'
-    )
-    await act(async () => hideDevelopment.click())
-    expect(onToggle).toHaveBeenCalledTimes(1)
+    await act(async () => menuItem('Hide Development')!.click())
+    expect(onToggle).toHaveBeenCalledWith('env-1')
+  })
+
+  it('marks a closed tab whose env holds undeployed changes', async () => {
+    await render({ shown: ['env-2'], dirty: ['env-1'] })
+    const marks = shown('[role="img"][aria-label$="undeployed changes"]')
+    expect(marks.map((mark) => mark.getAttribute('aria-label'))).toEqual([
+      'Development has undeployed changes',
+    ])
   })
 
   it("offers the way back in the open tab's menu, and keeps it shown", async () => {

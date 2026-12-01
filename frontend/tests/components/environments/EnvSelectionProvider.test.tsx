@@ -1,6 +1,5 @@
 import { act } from 'react'
 import { createRoot, Root } from 'react-dom/client'
-import { toast } from 'react-toastify'
 
 import {
   EnvSelectionProvider,
@@ -10,7 +9,6 @@ import {
 jest.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
 }))
-jest.mock('react-toastify', () => ({ toast: { warn: jest.fn() } }))
 ;(
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
@@ -61,13 +59,10 @@ describe('EnvSelectionProvider', () => {
   it('keeps the isolated environment when going back, even one hidden before', async () => {
     // "Only" in the Environments menu isolates an env that was hidden
     await act(async () => selection.soloEnv('dev', ALL))
-    selection.setDirtyEnvIds(new Set(['dev']))
     expect(selection.restoreCount('dev', ALL)).toBe(2)
 
-    // Its changes stay in view, so nothing is in the way
     await act(async () => selection.soloEnv('dev', ALL))
     expect(selection.selectedEnvIds).toBeNull()
-    expect(toast.warn).not.toHaveBeenCalled()
   })
 
   it('keeps the way back to what was shown while switching from one environment to another', async () => {
@@ -92,13 +87,10 @@ describe('EnvSelectionProvider', () => {
     expect(selection.selectedEnvIds).toBeNull()
   })
 
-  it('refuses to hide an environment with undeployed changes', async () => {
-    selection.setDirtyEnvIds(new Set(['staging']))
-
+  it('hides and switches environments freely: undeployed changes stay for the next deploy', async () => {
     await act(async () => selection.toggleEnv('staging', ALL))
-    expect(selection.selectedEnvIds).toEqual(['staging', 'prod'])
-    await act(async () => selection.soloEnv('prod', ALL))
-    expect(selection.selectedEnvIds).toEqual(['staging', 'prod'])
-    expect(toast.warn).toHaveBeenCalledTimes(2)
+    expect(selection.selectedEnvIds).toEqual(['prod'])
+    await act(async () => selection.soloEnv('dev', ALL))
+    expect(selection.selectedEnvIds).toEqual(['dev'])
   })
 })

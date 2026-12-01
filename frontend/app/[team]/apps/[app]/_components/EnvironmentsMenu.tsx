@@ -9,6 +9,7 @@ import { EnvironmentType } from '@/apollo/graphql'
 import { ToggleSwitch } from '@/components/common/ToggleSwitch'
 import { MENU_LIT_ON_HOVER, MENU_SURFACE } from '@/components/common/menuStyles'
 import { envColor } from '@/utils/environment'
+import { UndeployedMark } from './EnvTabs'
 
 export const EnvironmentsMenu = ({
   id,
@@ -25,6 +26,7 @@ export const EnvironmentsMenu = ({
   /** Every env, in column order */
   environments: EnvironmentType[]
   checkedEnvIds: ReadonlySet<string>
+  /** Envs holding undeployed changes, which a mark beside their names shows */
   dirtyEnvIds: ReadonlySet<string>
   onToggle: (envId: string) => void
   onSolo: (envId: string) => void
@@ -75,11 +77,7 @@ export const EnvironmentsMenu = ({
             {environments.map((env) => {
               const checked = checkedEnvIds.has(env.id)
               const isOnlyShown = checked && checkedCount === 1
-              const lockReason = isOnlyShown
-                ? 'At least one environment stays shown'
-                : checked && dirtyEnvIds.has(env.id)
-                  ? `Deploy or discard the changes in ${env.name} before hiding it`
-                  : undefined
+              const lockReason = isOnlyShown ? 'At least one environment stays shown' : undefined
               return (
                 <li key={env.id} className="flex items-center justify-between gap-2 py-px text-xs">
                   <PopoverButton
@@ -107,6 +105,7 @@ export const EnvironmentsMenu = ({
                     <span className={clsx('min-w-0 truncate', !checked && 'text-neutral-500')}>
                       {env.name}
                     </span>
+                    {dirtyEnvIds.has(env.id) && <UndeployedMark envNames={[env.name]} />}
                   </PopoverButton>
                   {/* A ring of its own on hover; its padding toggles too */}
                   <span

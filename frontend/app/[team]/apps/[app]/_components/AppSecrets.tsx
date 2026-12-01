@@ -509,7 +509,6 @@ export const AppSecrets = ({
     soloEnv,
     restoreCount,
     showAllEnvs,
-    setDirtyEnvIds,
     withEnvSelection,
   } = useEnvSelection()
 
@@ -520,12 +519,6 @@ export const AppSecrets = ({
     if (unsavedChanges && !deploySaved) leaveDialogRef.current?.open(go)
     else go()
   }
-
-  // Envs with undeployed changes can't be hidden until they're deployed or discarded
-  useEffect(() => {
-    setDirtyEnvIds(dirtyEnvSet)
-  }, [dirtyEnvSet, setDirtyEnvIds])
-  useEffect(() => () => setDirtyEnvIds(NO_DIRTY_ENVS), [setDirtyEnvIds])
 
   const {
     environments,
@@ -1823,7 +1816,7 @@ export const AppSecrets = ({
 
   /**
    * Encrypts every new or modified value with its env's keys and sends one
-   * bulk create/update/delete. Values are only ever in the checked envs.
+   * bulk create/update/delete, for every env: a hidden one keeps its changes.
    */
   const handleBulkUpdateSecrets = async () => {
     const userKxKeys = {
@@ -2002,10 +1995,11 @@ export const AppSecrets = ({
       return false
     }
 
+    // Hidden envs keep their changes, so the rows a deploy changes reach past the ones shown
     const refErrors = deployReferenceErrors(
       clientAppSecrets,
       alignedServerRows,
-      checkedSet,
+      new Set([...checkedSet, ...dirtyEnvSet]),
       referenceContext
     )
     if (refErrors.length > 0) {

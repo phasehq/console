@@ -204,6 +204,7 @@ type SecretsGridHeaderProps = {
   appId: string
   canCreateEnvironments: boolean
   allowReordering: boolean
+  /** Envs holding undeployed changes: a closed tab says so */
   dirtyEnvIds: Set<string>
   /** Every live env the app has, shown or not */
   envCount: number
@@ -511,11 +512,7 @@ const SecretsGridHeaderBase = ({
           }
 
           const revealed = revealedEnvIds.has(env.id)
-          const hideLock = isolated
-            ? 'At least one environment stays shown'
-            : dirtyEnvIds.has(env.id)
-              ? `Deploy or discard the changes in ${env.name} before hiding it`
-              : undefined
+          const hideLock = isolated ? 'At least one environment stays shown' : undefined
 
           // The env's tools: in its column's header, or beside its name as the open tab
           const syncs = syncsHref && (syncsByEnvId?.get(env.id)?.length ?? 0) > 0 && (
@@ -614,6 +611,7 @@ const SecretsGridHeaderBase = ({
                     onShowOnly={onSolo}
                     onToggle={onToggle}
                     onShowAll={onShowAll}
+                    dirtyEnvIds={dirtyEnvIds}
                   />
                 ) : (
                   <>
@@ -671,7 +669,12 @@ const SecretsGridHeaderBase = ({
           {(closed.length > 0 || canCreateEnvironments) && (
             <div className="flex h-9 items-center gap-0.5 px-1">
               {closed.length > 0 && (
-                <MoreEnvTabs environments={closed} onToggle={onToggle} onShowAll={onShowAll} />
+                <MoreEnvTabs
+                  environments={closed}
+                  onToggle={onToggle}
+                  onShowAll={onShowAll}
+                  dirtyEnvIds={dirtyEnvIds}
+                />
               )}
               {canCreateEnvironments && (
                 <CreateEnvironmentDialog

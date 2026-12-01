@@ -80,7 +80,7 @@ describe('EnvironmentsMenu', () => {
     expect(container.querySelector('h1 > button')!.getAttribute('aria-expanded')).toBe('true')
   })
 
-  it('keeps the only env shown, and one with undeployed changes, from being hidden', async () => {
+  it('keeps the only env shown from being hidden; one with undeployed changes hides and says so', async () => {
     await render(['dev'])
     await open()
     expect(
@@ -95,10 +95,10 @@ describe('EnvironmentsMenu', () => {
 
     await render(['dev', 'staging'], ['staging'])
     await open()
-    expect(toggle('Staging').closest('[title]')!.getAttribute('title')).toBe(
-      'Deploy or discard the changes in Staging before hiding it'
-    )
+    expect(
+      document.querySelector('[role="img"][aria-label="Staging has undeployed changes"]')
+    ).not.toBeNull()
     await act(async () => toggle('Staging').click())
-    expect(onToggle).not.toHaveBeenCalled()
+    expect(onToggle).toHaveBeenCalledWith('staging')
   })
 })

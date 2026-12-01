@@ -20,13 +20,27 @@ type TabActions = {
   onToggle: (envId: string) => void
 }
 
+/** Undeployed changes in the envs named, shown or not: the next deploy takes them */
+export const UndeployedMark = ({ envNames }: { envNames: string[] }) => {
+  const label = `${envNames.join(', ')} ${envNames.length === 1 ? 'has' : 'have'} undeployed changes`
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 ring-2 ring-amber-500/25"
+    />
+  )
+}
+
 /** An env that isn't shown: its name switches to it, its dot (a + on hover) shows it alongside */
 export const InactiveEnvTab = ({
   env,
   onShowOnly,
   onToggle,
+  dirty,
   className,
-}: TabActions & { env: EnvironmentType; className?: string }) => (
+}: TabActions & { env: EnvironmentType; dirty?: boolean; className?: string }) => (
   <div
     className={clsx(
       'group/tab flex h-7 shrink-0 items-center rounded-md transition-colors hover:bg-zinc-300/60 dark:hover:bg-zinc-700/60',
@@ -50,9 +64,10 @@ export const InactiveEnvTab = ({
       type="button"
       onClick={(e) => (additive(e) ? onToggle(env.id) : onShowOnly(env.id))}
       title={`Show ${env.name} · Shift-click to show it alongside`}
-      className="flex h-full items-center whitespace-nowrap pl-0.5 pr-2 text-xs text-neutral-500 transition-colors group-hover/tab:text-zinc-900 dark:group-hover/tab:text-zinc-100"
+      className="flex h-full items-center gap-1.5 whitespace-nowrap pl-0.5 pr-2 text-xs text-neutral-500 transition-colors group-hover/tab:text-zinc-900 dark:group-hover/tab:text-zinc-100"
     >
       {env.name}
+      {dirty && <UndeployedMark envNames={[env.name]} />}
     </button>
   </div>
 )
@@ -104,11 +119,14 @@ export const MoreEnvTabs = ({
   environments,
   onToggle,
   onShowAll,
+  dirtyEnvIds,
 }: {
   environments: EnvironmentType[]
   /** Shows it alongside the envs shown */
   onToggle: (envId: string) => void
   onShowAll: () => void
+  /** Envs holding undeployed changes */
+  dirtyEnvIds?: ReadonlySet<string>
 }) => (
   <Popover className="shrink-0">
     <PopoverButton
@@ -116,6 +134,12 @@ export const MoreEnvTabs = ({
       className="flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs text-neutral-500 transition-colors hover:bg-zinc-300/60 hover:text-zinc-900 focus:outline-none data-[open]:bg-zinc-300/60 data-[open]:text-zinc-900 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-100 dark:data-[open]:bg-zinc-700/60 dark:data-[open]:text-zinc-100"
     >
       +{environments.length} more
+      {/* Changes in a folded env still show */}
+      {environments.some((env) => dirtyEnvIds?.has(env.id)) && (
+        <UndeployedMark
+          envNames={environments.filter((env) => dirtyEnvIds?.has(env.id)).map((env) => env.name)}
+        />
+      )}
       <FaChevronDown className="text-[8px]" />
     </PopoverButton>
     <PopoverPanel
@@ -151,6 +175,7 @@ export const MoreEnvTabs = ({
                 style={{ backgroundColor: envColor(env) }}
               />
               <span className="min-w-0 flex-1 truncate">{env.name}</span>
+              {dirtyEnvIds?.has(env.id) && <UndeployedMark envNames={[env.name]} />}
               <FaPlus
                 aria-hidden
                 className="shrink-0 text-[9px] text-neutral-500 opacity-0 transition-opacity group-hover/item:opacity-100 group-focus-visible/item:opacity-100"
@@ -194,6 +219,7 @@ export const EnvTabStrip = ({
   onShowOnly,
   onToggle,
   onShowAll,
+  dirtyEnvIds,
 }: TabActions & {
   environments: EnvironmentType[]
   activeId: string
@@ -201,6 +227,8 @@ export const EnvTabStrip = ({
   onRestore: () => void
   activeTools?: ReactNode
   onShowAll: () => void
+  /** Envs holding undeployed changes: a closed tab says so */
+  dirtyEnvIds?: ReadonlySet<string>
 }) => {
   const rowRef = useRef<HTMLDivElement>(null)
   const activeRef = useRef<HTMLDivElement>(null)
@@ -239,7 +267,7 @@ export const EnvTabStrip = ({
     observer.observe(row)
     if (activeRef.current) observer.observe(activeRef.current)
     return () => observer.disconnect()
-  }, [environments, activeId])
+  }, [environments, activeId, dirtyEnvIds])
 
   return (
     <div ref={rowRef} className="relative flex h-9 min-w-0 flex-1 items-stretch">
@@ -259,7 +287,12 @@ export const EnvTabStrip = ({
             </div>
           ) : (
             <div key={env.id} className="flex shrink-0 items-center">
-              <InactiveEnvTab env={env} onShowOnly={onShowOnly} onToggle={onToggle} />
+              <InactiveEnvTab
+                env={env}
+                onShowOnly={onShowOnly}
+                onToggle={onToggle}
+                dirty={dirtyEnvIds?.has(env.id)}
+              />
             </div>
           )
         )}
@@ -269,6 +302,7 @@ export const EnvTabStrip = ({
             environments={closed.filter((env) => folded.includes(env.id))}
             onToggle={onToggle}
             onShowAll={onShowAll}
+            dirtyEnvIds={dirtyEnvIds}
           />
         </div>
       )}
@@ -281,7 +315,12 @@ export const EnvTabStrip = ({
       >
         {closed.map((env) => (
           <div key={env.id} data-env-id={env.id} className="flex shrink-0">
-            <InactiveEnvTab env={env} onShowOnly={onShowOnly} onToggle={onToggle} />
+            <InactiveEnvTab
+              env={env}
+              onShowOnly={onShowOnly}
+              onToggle={onToggle}
+              dirty={dirtyEnvIds?.has(env.id)}
+            />
           </div>
         ))}
       </div>

@@ -11,7 +11,6 @@ import {
   useState,
 } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { toast } from 'react-toastify'
 import { EnvironmentType } from '@/apollo/graphql'
 import { ENV_SELECTION_PARAM } from '@/utils/appLinks'
 
@@ -102,8 +101,6 @@ type EnvSelectionContextType = {
   /** How many other envs `soloEnv` brings back once this env is the only one shown */
   restoreCount: (envId: string, allEnvIds: string[]) => number
   showAllEnvs: () => void
-  /** Envs with undeployed changes, which can't be hidden until deployed or discarded */
-  setDirtyEnvIds: (ids: Set<string>) => void
   /** Carries an env selection from the URL onto an in-app link */
   withEnvSelection: (href: string) => string
 }
@@ -114,7 +111,6 @@ const EnvSelectionContext = createContext<EnvSelectionContextType>({
   soloEnv: () => {},
   restoreCount: () => 0,
   showAllEnvs: () => {},
-  setDirtyEnvIds: () => {},
   withEnvSelection: (href) => href,
 })
 
@@ -149,7 +145,6 @@ export const EnvSelectionProvider = ({
 
   const selectedEnvIds = urlSelection ?? stored
 
-  const dirtyRef = useRef<Set<string>>(new Set())
   // State, not a ref: the isolated env's header shows how many envs a click brings back
   const [solo, setSolo] = useState<Solo | null>(null)
 
@@ -181,26 +176,18 @@ export const EnvSelectionProvider = ({
     [selectedEnvIds]
   )
 
-  const hidingIsBlocked = useCallback((envIds: string[]) => {
-    if (!envIds.some((id) => dirtyRef.current.has(id))) return false
-    toast.warn('Deploy or discard your changes before hiding an environment that has them', {
-      toastId: 'env-selection-locked',
-    })
-    return true
-  }, [])
-
   const toggleEnv = useCallback(
     (envId: string, allEnvIds: string[]) => {
       const shown = shownOf(allEnvIds)
       if (shown.includes(envId)) {
-        if (shown.length === 1 || hidingIsBlocked([envId])) return
+        if (shown.length === 1) return
         setSolo(null)
         apply(normalizeSelection(shown.filter((id) => id !== envId), allEnvIds))
       } else {
         apply(normalizeSelection([...shown, envId], allEnvIds))
       }
     },
-    [shownOf, apply, hidingIsBlocked]
+    [shownOf, apply]
   )
 
   const soloEnv = useCallback(
@@ -211,7 +198,6 @@ export const EnvSelectionProvider = ({
         apply(restoredSelection(solo, envId, allEnvIds))
         return
       }
-      if (hidingIsBlocked(shown.filter((id) => id !== envId))) return
       // From one env alone to another, as tabs switch: the way back is still to what was shown
       // before the first of them, if that's known
       const previous =
@@ -219,7 +205,7 @@ export const EnvSelectionProvider = ({
       setSolo({ envId, previous })
       apply(normalizeSelection([envId], allEnvIds))
     },
-    [shownOf, apply, hidingIsBlocked, selectedEnvIds, solo]
+    [shownOf, apply, selectedEnvIds, solo]
   )
 
   const restoreCount = useCallback(
@@ -234,10 +220,6 @@ export const EnvSelectionProvider = ({
     setSolo(null)
     apply(null)
   }, [apply])
-
-  const setDirtyEnvIds = useCallback((ids: Set<string>) => {
-    dirtyRef.current = ids
-  }, [])
 
   const withEnvSelection = useCallback(
     (href: string) => {
@@ -257,7 +239,6 @@ export const EnvSelectionProvider = ({
       soloEnv,
       restoreCount,
       showAllEnvs,
-      setDirtyEnvIds,
       withEnvSelection,
     }),
     [
@@ -266,7 +247,6 @@ export const EnvSelectionProvider = ({
       soloEnv,
       restoreCount,
       showAllEnvs,
-      setDirtyEnvIds,
       withEnvSelection,
     ]
   )
