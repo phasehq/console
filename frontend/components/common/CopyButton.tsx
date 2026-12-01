@@ -1,13 +1,14 @@
 import React, { ReactNode, useEffect, useState } from 'react'
 import clsx from 'clsx'
 import { FaCopy } from 'react-icons/fa'
-import { Button, ButtonVariant } from './Button'
+import { Button, ButtonSize, ButtonVariant } from './Button'
 
 type CopyButtonProps = {
   value: string
   defaultHidden?: boolean
   children?: ReactNode
   buttonVariant?: ButtonVariant
+  size?: ButtonSize
   title?: string
   /** Called once the value is on the clipboard */
   onCopy?: () => void
@@ -17,6 +18,7 @@ const CopyButton: React.FC<CopyButtonProps> = ({
   value,
   children,
   buttonVariant,
+  size,
   title,
   onCopy,
 }) => {
@@ -38,6 +40,7 @@ const CopyButton: React.FC<CopyButtonProps> = ({
     <Button
       type="button"
       variant={variant}
+      size={size}
       title={title || 'Copy to clipboard'}
       onClick={() => {
         window.navigator.clipboard.writeText(value).then(() => {

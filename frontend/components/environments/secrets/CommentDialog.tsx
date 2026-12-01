@@ -1,8 +1,9 @@
-import { Button } from '../../common/Button'
+import { Button, ButtonSize } from '../../common/Button'
 import clsx from 'clsx'
 import { useState, useRef } from 'react'
 import { FaHashtag } from 'react-icons/fa6'
 import GenericDialog from '@/components/common/GenericDialog'
+import { LabelFrom, iconBoxClass, labelClass } from './menuLabels'
 
 export const CommentDialog = (props: {
   secretId: string
@@ -12,9 +13,20 @@ export const CommentDialog = (props: {
   userCanUpdateSecrets: boolean
   /** A fixed "Comment" label (the comment shows in the tooltip) instead of the comment text */
   compact?: boolean
+  /** Breakpoint from which the button shows its text label */
+  labelFrom?: LabelFrom
+  size?: ButtonSize
 }) => {
-  const { secretId, secretName, comment, handlePropertyChange, userCanUpdateSecrets, compact } =
-    props
+  const {
+    secretId,
+    secretName,
+    comment,
+    handlePropertyChange,
+    userCanUpdateSecrets,
+    compact,
+    labelFrom = '2xl',
+    size,
+  } = props
 
   const [commentValue, setCommentValue] = useState<string>(comment)
 
@@ -42,15 +54,15 @@ export const CommentDialog = (props: {
         buttonVariant="menu"
         buttonContent={
           <>
-            <span className="flex h-6 items-center">
+            <span className={iconBoxClass(size)}>
               <FaHashtag className={clsx(comment && 'text-emerald-500 ')} />
             </span>
-            <span className="hidden 2xl:block text-xs max-w-[24ch] truncate">
+            <span className={clsx(labelClass(labelFrom, size), 'max-w-[24ch] truncate')}>
               {(!compact && comment) || 'Comment'}
             </span>
           </>
         }
-        buttonProps={{ tabIndex: -1, classString: 'min-w-0' }}
+        buttonProps={{ tabIndex: -1, classString: 'min-w-0', size }}
         buttonWrapperClass="min-w-0"
       >
         <div className="pt-4 ph-no-capture">

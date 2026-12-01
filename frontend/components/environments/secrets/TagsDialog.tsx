@@ -7,8 +7,9 @@ import { FaCircle } from 'react-icons/fa6'
 import { Tag } from '../Tag'
 import { GetSecretTags } from '@/graphql/queries/secrets/getSecretTags.gql'
 import { CreateNewSecretTag } from '@/graphql/mutations/environments/createSecretTag.gql'
-import { Button } from '../../common/Button'
+import { Button, ButtonSize } from '../../common/Button'
 import GenericDialog from '@/components/common/GenericDialog'
+import { LabelFrom, iconBoxClass, labelClass } from './menuLabels'
 import { areTagsAreSame } from '@/utils/tags'
 import { generateRandomHexColor } from '@/utils/copy'
 
@@ -103,8 +104,21 @@ export const TagsDialog = (props: {
   disabled?: boolean
   /** A fixed-width button (tag colors as dots, names in the tooltip) instead of the tag list */
   compact?: boolean
+  /** Breakpoint from which the button shows its text label */
+  labelFrom?: LabelFrom
+  size?: ButtonSize
 }) => {
-  const { orgId, secretId, secretName, tags, handlePropertyChange, disabled, compact } = props
+  const {
+    orgId,
+    secretId,
+    secretName,
+    tags,
+    handlePropertyChange,
+    disabled,
+    compact,
+    labelFrom = '2xl',
+    size,
+  } = props
   const showTagList = tags.length > 0 && !compact
 
   const dialogRef = useRef<{ openModal: () => void; closeModal: () => void }>(null)
@@ -180,7 +194,7 @@ export const TagsDialog = (props: {
         buttonContent={
           showTagList ? undefined : (
             <>
-              <span className="flex h-6 items-center">
+              <span className={iconBoxClass(size)}>
                 <FaTags />
               </span>{' '}
               {tags.length > 0 && (
@@ -194,11 +208,11 @@ export const TagsDialog = (props: {
                   {tags.length > 4 && <span className="text-3xs">+{tags.length - 4}</span>}
                 </span>
               )}
-              <span className="hidden 2xl:block text-xs">Tags</span>
+              <span className={labelClass(labelFrom, size)}>Tags</span>
             </>
           )
         }
-        buttonProps={showTagList ? undefined : { tabIndex: -1, disabled }}
+        buttonProps={showTagList ? undefined : { tabIndex: -1, disabled, size }}
         onOpen={() => {
           getOrgTags({ variables: { orgId } })
           setSecretTags(tags)

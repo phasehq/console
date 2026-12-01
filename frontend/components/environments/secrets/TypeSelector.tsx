@@ -14,12 +14,15 @@ export const TypeSelector = ({
   onChange,
   disabled,
   condensed,
+  labelled,
 }: {
   currentType: ApiSecretTypeChoices
   onChange: (type: ApiSecretTypeChoices) => void
   disabled?: boolean
   /** Icon-only segments for tight containers (e.g. the cross-env key menu) */
   condensed?: boolean
+  /** Labels at every width, the segments sharing the width (e.g. in a menu) */
+  labelled?: boolean
 }) => {
   const isLocked = currentType === ApiSecretTypeChoices.Sealed && disabled
   const containerRef = useRef<HTMLDivElement>(null)
@@ -62,7 +65,10 @@ export const TypeSelector = ({
   return (
     <div
       ref={containerRef}
-      className="relative flex items-center gap-0.5 rounded-full bg-zinc-300/60 dark:bg-zinc-900/40 p-0.5 font-sans"
+      className={clsx(
+        'relative flex items-center gap-0.5 rounded-full bg-zinc-300/60 dark:bg-zinc-900/40 p-0.5 font-sans',
+        labelled && 'w-full'
+      )}
     >
       {indicator && (
         <div
@@ -93,7 +99,8 @@ export const TypeSelector = ({
             }
             className={clsx(
               'relative z-[1] flex items-center gap-1 rounded-full text-2xs font-medium transition-colors duration-200',
-              condensed ? 'px-1.5 py-2' : 'px-2 py-1 2xl:py-1.5',
+              labelled && 'flex-1 justify-center',
+              condensed ? 'px-1.5 py-1' : 'px-2 py-1 2xl:py-1.5',
               isActive
                 ? value === ApiSecretTypeChoices.Sealed
                   ? 'text-red-600 dark:text-red-400'
@@ -105,7 +112,9 @@ export const TypeSelector = ({
             )}
           >
             <Icon className={condensed ? 'text-2xs' : 'text-3xs'} />
-            {!condensed && <span className="hidden 2xl:block">{label}</span>}
+            {(labelled || !condensed) && (
+              <span className={labelled ? undefined : 'hidden 2xl:block'}>{label}</span>
+            )}
           </button>
         )
       })}
