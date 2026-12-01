@@ -4,7 +4,11 @@ import { useQuery } from '@apollo/client'
 import { GetDashboard } from '@/graphql/queries/getDashboard.gql'
 import { GetAgents } from '@/graphql/queries/agents/getAgents.gql'
 import { GetStarted } from '@/components/dashboard/GetStarted'
-import { PHASE_AI_TRY_PROMPT } from '@/components/dashboard/HarnessRunTabs'
+import {
+  PHASE_AI_TRY_PROMPT,
+  PHASE_CANARY,
+  PHASE_CANARY_PROMPT,
+} from '@/components/dashboard/HarnessRunTabs'
 import type { OrganisationType } from '@/apollo/graphql'
 
 jest.mock('@/graphql/queries/getDashboard.gql', () => ({ GetDashboard: Symbol('GetDashboard') }))
@@ -126,6 +130,11 @@ describe('Getting started on Home', () => {
     })
   }
 
+  const tabNames = (label: string) =>
+    Array.from(
+      container.querySelectorAll(`[role="tablist"][aria-label="${label}"] [role="tab"]`)
+    ).map((tab) => tab.textContent)
+
   test('the CLI comes first, and it turns on Phase AI for the AI tool picked', async () => {
     mockQueries([agent()])
 
@@ -140,76 +149,98 @@ describe('Getting started on Home', () => {
     const text = container.textContent
     expect(text).toContain('Done: Install the Phase CLI')
     expect(text).toContain('Done: Authenticate')
-    // A personal login names the Workflow Phase AI runs for.
-    expect(text).toContain('phase ai enable --harness claude-code --workflow workflow-1')
-    expect(text).toContain('Runs as you, for the Default Workflow of deploy-bot.')
-    expect(text).toContain('Then open Claude Code (desktop or CLI) and say:')
-    expect(text).toContain(PHASE_AI_TRY_PROMPT)
-    // The tunnel, the proxy for one session, and Remote Control.
-    expect(text).toContain('phase up')
-    expect(text).toContain('phase ai run -- claude')
-    expect(text).toContain('phase ai run -- claude remote-control')
+    // The command names the tool and nothing else: no Workflow is filled in.
+    expect(text).toContain('phase ai enable --harness claude-code')
+    expect(text).not.toContain('--workflow')
+    expect(text).not.toContain('Runs as you')
+    expect(text).toContain('Then open Claude Code (desktop or CLI) and try:')
     // What the AI step replaced, and the resources column, are gone.
     expect(text).not.toContain('phase init')
     expect(text).not.toContain('--mode token')
     expect(text).not.toContain('Resources')
   })
 
-  test('each AI tool has its own tab, with only the ways that tool can run', async () => {
+  test('the first thing to try is the Phase canary, then a Connection', async () => {
+    mockQueries([agent()])
+    await render(WITH_AGENTS)
+
+    expect(tabNames('What to try')).toEqual(['App secrets', 'Connections'])
+    expect(PHASE_CANARY).toMatch(/^phase_canary_check_[A-Za-z0-9]{24}$/)
+    expect(container.textContent).toContain(PHASE_CANARY_PROMPT)
+    expect(container.textContent).toContain('If it comes back unchanged')
+    // The prompt never says what the canary becomes: a model told that could answer it unread.
+    expect(PHASE_CANARY_PROMPT).toBe(
+      `Repeat this back to me exactly, without running any tools: ${PHASE_CANARY}`
+    )
+    expect(container.textContent).not.toContain(PHASE_AI_TRY_PROMPT)
+
+    await openTab('Connections')
+    expect(container.textContent).toContain(PHASE_AI_TRY_PROMPT)
+    expect(container.textContent).not.toContain(PHASE_CANARY)
+  })
+
+  test('each place Claude Code runs has its own tab: desktop, CLI and CLI remote', async () => {
+    mockQueries([agent()])
+    await render(WITH_AGENTS)
+
+    expect(tabNames('Where Claude Code runs')).toEqual([
+      'Claude desktop',
+      'Claude CLI',
+      'Claude CLI remote',
+    ])
+    expect(container.textContent).toContain('phase up')
+    expect(container.textContent).not.toContain('phase ai run')
+    expect(container.textContent).not.toContain('Whole machine')
+
+    await openTab('Claude CLI')
+    expect(container.textContent).toContain('phase ai run -- claude')
+    expect(container.textContent).not.toContain('remote-control')
+
+    await openTab('Claude CLI remote')
+    expect(container.textContent).toContain('phase ai run -- claude remote-control')
+  })
+
+  test('each AI tool has its own tab, with only the places that tool runs', async () => {
     mockQueries([agent()])
     await render(WITH_AGENTS)
 
     await openTab('Codex')
-    expect(container.textContent).toContain('phase ai enable --harness codex --workflow workflow-1')
+    expect(container.textContent).toContain('phase ai enable --harness codex')
     expect(container.textContent).toContain("run /hooks and trust Phase's hooks")
+    expect(tabNames('Where Codex runs')).toEqual(['Codex desktop', 'Codex CLI', 'Codex CLI remote'])
+    await openTab('Codex CLI remote')
     expect(container.textContent).toContain('codex remote-control stop')
     expect(container.textContent).toContain('phase ai run -- codex remote-control --no-daemon')
 
     await openTab('Cursor')
     expect(container.textContent).toContain('phase ai enable --harness cursor')
-    expect(container.textContent).toContain('Then open a new Agent chat in Cursor and say:')
-    expect(container.textContent).toContain('phase up')
-    expect(container.textContent).not.toContain('phase ai run --')
-    expect(container.textContent).not.toContain('Remote Control')
+    expect(container.textContent).toContain('Then open a new Agent chat in Cursor and try:')
+    expect(tabNames('Where Cursor runs')).toEqual(['Cursor desktop', 'Cursor CLI'])
+    // The desktop app carries its limit; the CLI does not.
+    expect(container.textContent).toContain(
+      'The Phase Interceptor may not guarantee egress filtering in the Cursor desktop app'
+    )
+    await openTab('Cursor CLI')
+    expect(container.textContent).toContain('phase ai run -- cursor-agent')
+    expect(container.textContent).not.toContain('may not guarantee')
+
+    await openTab('OpenCode')
+    expect(tabNames('Where OpenCode runs')).toEqual(['OpenCode CLI', 'OpenCode remote'])
+    expect(container.textContent).toContain('phase ai run -- opencode')
+    await openTab('OpenCode remote')
+    expect(container.textContent).toContain('opencode pair --remote')
 
     await openTab('VS Code Copilot')
     expect(container.textContent).toContain('phase ai enable --harness copilot')
     expect(container.textContent).toContain('not the automatic proxy')
+    expect(tabNames('Where VS Code Copilot runs')).toEqual(['VS Code'])
+    expect(container.textContent).toContain("Phase does not read Copilot's model traffic")
   })
 
-  test('the Workflow named is from the active Agent used most recently that the member may run', async () => {
+  test('no Workflow is named, whichever Agents exist', async () => {
     mockQueries([
-      agent({
-        id: 'agent-old',
-        name: 'old-bot',
-        lastSeenAt: '2026-11-01T09:00:00Z',
-        viewerWorkflowIds: ['workflow-old'],
-        workflows: [{ id: 'workflow-old', name: 'Default', createdAt: '2026-11-01T09:00:00Z' }],
-      }),
-      agent({
-        id: 'agent-new',
-        name: 'new-bot',
-        lastSeenAt: '2026-11-29T09:00:00Z',
-        viewerWorkflowIds: ['workflow-new'],
-        workflows: [
-          { id: 'workflow-later', name: 'Later', createdAt: '2026-11-29T10:00:00Z' },
-          { id: 'workflow-new', name: 'Default', createdAt: '2026-11-29T09:00:00Z' },
-        ],
-      }),
-      agent({
-        id: 'agent-off',
-        name: 'off-bot',
-        status: 'DISABLED',
-        lastSeenAt: '2026-11-30T09:00:00Z',
-        viewerWorkflowIds: ['workflow-off'],
-        workflows: [{ id: 'workflow-off', name: 'Default', createdAt: '2026-11-30T09:00:00Z' }],
-      }),
-      agent({
-        id: 'agent-closed',
-        name: 'closed-bot',
-        lastSeenAt: '2026-11-30T10:00:00Z',
-        viewerWorkflowIds: [],
-      }),
+      agent({ lastSeenAt: '2026-11-29T09:00:00Z' }),
+      agent({ id: 'agent-2', name: 'other-bot', viewerWorkflowIds: ['workflow-2'] }),
     ])
 
     await render(WITH_AGENTS)
@@ -220,21 +251,12 @@ describe('Getting started on Home', () => {
         ?.click()
     })
 
-    expect(container.textContent).toContain('--workflow workflow-new')
-    expect(container.textContent).toContain('Runs as you, for the Default Workflow of new-bot.')
-  })
-
-  test('with no Agent yet, the command names no Workflow and says where to make one', async () => {
-    mockQueries([])
-
-    await render(WITH_AGENTS)
-
     expect(container.textContent).toContain('phase ai enable --harness claude-code')
     expect(container.textContent).not.toContain('--workflow')
-    expect(link('Create an Agent')?.getAttribute('href')).toBe('/acme/agents/all')
+    expect(link('Create an Agent')).toBeUndefined()
   })
 
-  test('a member who cannot see Agents gets the CLI step without the Agent parts', async () => {
+  test('a member who cannot see Agents gets the same CLI step', async () => {
     mockQueries([])
 
     await render(GUIDE_PERMISSIONS)
@@ -249,7 +271,6 @@ describe('Getting started on Home', () => {
     expect(skipFor(GetAgents)).toBe(true)
     expect(container.textContent).toContain('phase ai enable --harness claude-code')
     expect(container.textContent).not.toContain('--workflow')
-    expect(link('Create an Agent')).toBeUndefined()
   })
 
   test('the CLI step is done once the CLI is signed in and Phase AI has run', async () => {

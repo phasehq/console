@@ -20,8 +20,6 @@ import Spinner from '../common/Spinner'
 import { CliCommand } from './CliCommand'
 import { HarnessRunTabs } from './HarnessRunTabs'
 import { userHasPermission } from '@/utils/access/permissions'
-import { agentsPath } from '@/utils/agents/routes'
-import { isAgentActive } from '@/components/agents/AgentEnums'
 
 /** Not started, partly done (amber) or done (green). */
 const ProgressIcon = (props: { progress: string }) =>
@@ -124,39 +122,7 @@ const ChecklistItem = (props: { done: boolean; children: ReactNode }) => (
   </div>
 )
 
-type GuideAgent = {
-  name: string
-  status?: string | null
-  lastSeenAt?: string | null
-  createdAt?: string | null
-  viewerWorkflowIds?: string[] | null
-  workflows?: { id: string; name: string; createdAt?: string | null }[] | null
-}
-
-const timeOf = (value?: string | null) => (value ? new Date(value).getTime() : 0)
-
-/**
- * The Workflow `phase ai enable` names for a personal login, which Phase AI needs one of: the
- * oldest Workflow the viewer may run (an Agent is created with one) of the active Agent seen,
- * or else made, most recently.
- */
-const workflowForCli = (agents: GuideAgent[]) => {
-  const ordered = agents
-    .filter((agent) => isAgentActive(agent.status))
-    .sort(
-      (left, right) =>
-        timeOf(right.lastSeenAt) - timeOf(left.lastSeenAt) ||
-        timeOf(right.createdAt) - timeOf(left.createdAt)
-    )
-  for (const agent of ordered) {
-    const runnable = new Set(agent.viewerWorkflowIds ?? [])
-    const [workflow] = (agent.workflows ?? [])
-      .filter((candidate) => runnable.has(candidate.id))
-      .sort((left, right) => timeOf(left.createdAt) - timeOf(right.createdAt))
-    if (workflow) return { id: workflow.id, name: workflow.name, agentName: agent.name }
-  }
-  return null
-}
+type GuideAgent = { lastSeenAt?: string | null }
 
 export const GetStarted = (props: { organisation: OrganisationType }) => {
   const { organisation } = props
@@ -179,7 +145,7 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
 
   const hasPermissionsForGuide =
     userCanReadApps && userCanReadMembers && userCanReadCredentials && userCanReadSyncs
-  // Agents tell whether Phase AI has run, and which Workflow the CLI's commands name.
+  // Agents tell whether Phase AI has run.
   const canSeeAgents = hasPermissionsForGuide && userCanReadAgents
 
   const { data, loading: dashboardLoading } = useQuery(GetDashboard, {
@@ -219,7 +185,6 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
   const agents: GuideAgent[] = (agentsData?.agents ?? []).filter(Boolean)
   // An Agent is first seen when a Phase proxy running for it calls Phase.
   const phaseAiOn = agents.some((agent) => Boolean(agent.lastSeenAt))
-  const cliWorkflow = workflowForCli(agents)
   // The CLI step is done once the CLI is signed in and, where Agents can be seen, Phase AI has run.
   const cliChecks = [cliSetup, ...(canSeeAgents ? [phaseAiOn] : [])]
   const cliDone = cliChecks.every(Boolean)
@@ -255,24 +220,6 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
   const stepsComplete = [cliDone, appCreated, memberAdded, syncCreated]
   const stepsDone = stepsComplete.filter(Boolean).length
   const guideProgress = `${Math.round((stepsDone / stepsComplete.length) * 100)}%`
-
-  // A personal login runs Phase AI for one of an Agent's Workflows, so the command names one.
-  const workflowNote = cliWorkflow ? (
-    <p className="text-neutral-500">
-      Runs as you, for the {cliWorkflow.name} Workflow of {cliWorkflow.agentName}.
-    </p>
-  ) : canSeeAgents ? (
-    <p className="text-neutral-500">
-      Phase AI runs as you for one of an Agent&apos;s Workflows.{' '}
-      <Link
-        href={agentsPath(organisation.name, 'all')}
-        className="font-medium text-emerald-600 hover:underline dark:text-emerald-400"
-      >
-        Create an Agent
-      </Link>{' '}
-      and its Workflow fills in here.
-    </p>
-  ) : null
 
   // Hidden until shown again: the choice is kept in this browser under the same key as before.
   const HideGuideButton = () => {
@@ -379,7 +326,7 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
 
               <div className="space-y-3 text-xs">
                 <div>3. Turn on Phase AI for your AI tool</div>
-                <HarnessRunTabs workflowId={cliWorkflow?.id} workflowNote={workflowNote} />
+                <HarnessRunTabs />
               </div>
 
               <div className="flex gap-3">
