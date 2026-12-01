@@ -31,7 +31,7 @@ export const GRID_DELETED_LANE =
   'bg-[repeating-linear-gradient(135deg,transparent_0_5px,rgb(113_113_122/0.22)_5px_6px)] dark:bg-[repeating-linear-gradient(135deg,transparent_0_5px,rgb(255_255_255/0.09)_5px_6px)]'
 /** A field's hover menu: the hovered field's own fill, lifted off the row it covers */
 export const GRID_TRAY =
-  'rounded-t-md border border-b-0 border-neutral-500/20 bg-zinc-200 px-1 pt-1 shadow-[0_-6px_16px_-6px_rgb(0_0_0/0.3)] dark:bg-zinc-700'
+  'rounded-t-md border border-b-0 border-neutral-500/20 bg-zinc-200 p-1 shadow-[0_-6px_16px_-6px_rgb(0_0_0/0.3)] dark:bg-zinc-700'
 
 /** Line down the left of a rotating/dynamic group, from its header through its rows */
 export const GROUP_ACCENT =

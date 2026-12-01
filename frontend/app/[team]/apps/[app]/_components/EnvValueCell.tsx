@@ -611,7 +611,7 @@ const EnvValueCellBase = ({
           <div
             ref={trayRef}
             className={clsx(
-              'absolute bottom-full right-0 flex items-start gap-1',
+              'absolute bottom-full right-0 flex items-center gap-1',
               GRID_TRAY,
               // Hidden, it sits over the value — it must not take clicks meant for the field
               'pointer-events-none translate-y-full opacity-0 transition ease group-focus-within/cell:pointer-events-auto group-focus-within/cell:translate-y-0 group-focus-within/cell:opacity-100 group-hover/cell:pointer-events-auto group-hover/cell:translate-y-0 group-hover/cell:opacity-100'
