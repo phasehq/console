@@ -3,11 +3,12 @@
 import { Fragment } from 'react'
 import { Popover, PopoverButton, PopoverPanel, Transition } from '@headlessui/react'
 import clsx from 'clsx'
-import { FaChevronDown } from 'react-icons/fa'
+import { FaChevronDown, FaPlus } from 'react-icons/fa'
 import { FaCircle } from 'react-icons/fa6'
-import { EnvironmentType } from '@/apollo/graphql'
+import { ApiOrganisationPlanChoices, EnvironmentType } from '@/apollo/graphql'
 import { ToggleSwitch } from '@/components/common/ToggleSwitch'
 import { MENU_LIT_ON_HOVER, MENU_SURFACE } from '@/components/common/menuStyles'
+import { PlanLabel } from '@/components/settings/organisation/PlanLabel'
 import { envColor } from '@/utils/environment'
 import { UndeployedMark } from './EnvTabs'
 
@@ -20,6 +21,8 @@ export const EnvironmentsMenu = ({
   onToggle,
   onSolo,
   onShowAll,
+  onNewEnvironment,
+  newEnvironmentPlan,
 }: {
   id?: string
   title: string
@@ -31,6 +34,10 @@ export const EnvironmentsMenu = ({
   onToggle: (envId: string) => void
   onSolo: (envId: string) => void
   onShowAll: () => void
+  /** Ends the list with New environment; left out for those who can't create one */
+  onNewEnvironment?: () => void
+  /** Once the plan's env limit is reached: the plan to upgrade to, labelled beside it */
+  newEnvironmentPlan?: ApiOrganisationPlanChoices
 }) => {
   const checkedCount = environments.filter((env) => checkedEnvIds.has(env.id)).length
   const allShown = checkedCount === environments.length
@@ -129,6 +136,28 @@ export const EnvironmentsMenu = ({
               )
             })}
           </ul>
+          {onNewEnvironment && (
+            <>
+              <div role="separator" className="mx-1 my-1 border-t border-neutral-500/20" />
+              <PopoverButton
+                as="button"
+                type="button"
+                onClick={onNewEnvironment}
+                className={clsx(
+                  'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-emerald-700 transition-colors focus:outline-none dark:text-emerald-400',
+                  MENU_LIT_ON_HOVER,
+                  'data-[focus]:bg-zinc-100 dark:data-[focus]:bg-zinc-700'
+                )}
+              >
+                {/* As wide as the dots above, so its label lines up with the names */}
+                <span aria-hidden className="flex w-[7px] shrink-0 justify-center">
+                  <FaPlus className="shrink-0 text-[9px]" />
+                </span>
+                New environment
+                {newEnvironmentPlan && <PlanLabel plan={newEnvironmentPlan} size="sm" />}
+              </PopoverButton>
+            </>
+          )}
         </PopoverPanel>
       </Transition>
     </Popover>

@@ -1,6 +1,7 @@
-import { act } from 'react'
+import { act, ComponentProps } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 
+import { ApiOrganisationPlanChoices } from '@/apollo/graphql'
 import { EnvironmentsMenu } from '@/app/[team]/apps/[app]/_components/EnvironmentsMenu'
 ;(
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -15,7 +16,14 @@ describe('EnvironmentsMenu', () => {
   const onToggle = jest.fn()
   const onSolo = jest.fn()
 
-  const render = (shown: string[], dirty: string[] = []) =>
+  const render = (
+    shown: string[],
+    dirty: string[] = [],
+    newEnv: Pick<
+      ComponentProps<typeof EnvironmentsMenu>,
+      'onNewEnvironment' | 'newEnvironmentPlan'
+    > = {}
+  ) =>
     act(async () =>
       root.render(
         <EnvironmentsMenu
@@ -26,6 +34,7 @@ describe('EnvironmentsMenu', () => {
           onToggle={onToggle}
           onSolo={onSolo}
           onShowAll={() => {}}
+          {...newEnv}
         />
       )
     )
@@ -37,6 +46,10 @@ describe('EnvironmentsMenu', () => {
     )!
   const toggle = (label: string) =>
     name(label).closest('li')!.querySelector<HTMLButtonElement>('[role="switch"]')!
+  const newEnvironment = () =>
+    [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
+      button.textContent?.startsWith('New environment')
+    )
 
   beforeAll(() => {
     // The panel's anchoring watches its size; jsdom has no ResizeObserver
@@ -100,5 +113,31 @@ describe('EnvironmentsMenu', () => {
     ).not.toBeNull()
     await act(async () => toggle('Staging').click())
     expect(onToggle).toHaveBeenCalledWith('staging')
+  })
+
+  it('ends with New environment for those who can create one, which closes the menu', async () => {
+    const onNewEnvironment = jest.fn()
+    await render(['dev', 'staging', 'prod'], [], { onNewEnvironment })
+    await open()
+    expect(newEnvironment()!.textContent).toBe('New environment')
+    await act(async () => newEnvironment()!.click())
+    expect(onNewEnvironment).toHaveBeenCalledTimes(1)
+    expect(onSolo).not.toHaveBeenCalled()
+    expect(container.querySelector('h1 > button')!.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it("labels New environment with the plan to upgrade to at the plan's env limit", async () => {
+    await render(['dev'], [], {
+      onNewEnvironment: () => {},
+      newEnvironmentPlan: ApiOrganisationPlanChoices.Pr,
+    })
+    await open()
+    expect(newEnvironment()!.textContent).toBe('New environmentPro')
+  })
+
+  it("leaves New environment out for those who can't create one", async () => {
+    await render(['dev', 'staging', 'prod'])
+    await open()
+    expect(newEnvironment()).toBeUndefined()
   })
 })

@@ -2745,6 +2745,10 @@ export const AppSecrets = ({
               onToggle={handleToggleEnv}
               onSolo={handleSoloEnv}
               onShowAll={showAllEnvs}
+              onNewEnvironment={
+                userCanCreateEnvironments ? () => newEnvironmentRef.current?.openModal() : undefined
+              }
+              newEnvironmentPlan={newEnvPaywalled ? newEnvPlan : undefined}
             />
             {checkedEnvironments.length < orderedEnvironments.length && (
               <button
@@ -2970,7 +2974,11 @@ export const AppSecrets = ({
               }
             >
               {/* Creating an environment reads no secret; its button is otherwise in the grid's header */}
-              {userCanCreateEnvironments ? <CreateEnvironmentDialog appId={app} /> : <></>}
+              {userCanCreateEnvironments ? (
+                <CreateEnvironmentDialog ref={newEnvironmentRef} appId={app} />
+              ) : (
+                <></>
+              )}
             </EmptyState>
             {scheduledEnvironments}
           </>
