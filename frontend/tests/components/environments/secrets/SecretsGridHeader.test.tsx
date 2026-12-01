@@ -388,6 +388,19 @@ describe('SecretsGridHeader env tabs', () => {
     expect(onSolo).toHaveBeenCalledTimes(1)
   })
 
+  it('goes back to the envs shown before from the open tab, which carries its tools', async () => {
+    await render({ shown: ['env-2'], restoreCount: 2 })
+    const open = container.querySelector<HTMLButtonElement>('[aria-current]')!
+    expect(open.title).toBe('Show all environments')
+    await act(async () => open.click())
+    expect(onSolo).toHaveBeenCalledWith('env-2')
+
+    // Its reveal and options sit beside its name
+    const tab = open.parentElement!
+    expect(tab.querySelector(`button[aria-label="Reveal Staging's values"]`)).not.toBeNull()
+    expect(tab.querySelector('button[title="Staging options"]')).not.toBeNull()
+  })
+
   it('with several shown, folds the closed envs into "+N more" at the end of the row', async () => {
     await render({ shown: ['env-1', 'env-2'] })
     const pinned = container.querySelector<HTMLElement>('thead th[data-pinned]')!

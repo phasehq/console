@@ -19,6 +19,7 @@ describe('EnvTabStrip', () => {
   let root: Root
   const onShowOnly = jest.fn()
   const onToggle = jest.fn()
+  const onRestore = jest.fn()
 
   // jsdom lays nothing out: every tab is 100px wide, in a strip `room` wide
   const render = (activeId: string, room: number) => {
@@ -29,6 +30,9 @@ describe('EnvTabStrip', () => {
         <EnvTabStrip
           environments={ENVS}
           activeId={activeId}
+          restoreTitle="Show all environments"
+          onRestore={onRestore}
+          activeTools={<button type="button">Options</button>}
           onShowOnly={onShowOnly}
           onToggle={onToggle}
         />
@@ -57,6 +61,7 @@ describe('EnvTabStrip', () => {
     root = createRoot(container)
     onShowOnly.mockClear()
     onToggle.mockClear()
+    onRestore.mockClear()
   })
 
   afterEach(async () => {
@@ -69,6 +74,16 @@ describe('EnvTabStrip', () => {
     await render('staging', 400)
     expect(tabNames()).toEqual(['Development', 'Staging', 'Production', 'QA'])
     expect(more()).toBeUndefined()
+  })
+
+  it("goes back to the envs shown before from the open tab's name, which carries its tools", async () => {
+    await render('staging', 400)
+    const open = container.querySelector<HTMLButtonElement>('[aria-current]')!
+    expect(open.title).toBe('Show all environments')
+    expect(open.parentElement!.textContent).toContain('Options')
+    await act(async () => open.click())
+    expect(onRestore).toHaveBeenCalledTimes(1)
+    expect(onShowOnly).not.toHaveBeenCalled()
   })
 
   it('folds those past the width into "+N more", in order', async () => {

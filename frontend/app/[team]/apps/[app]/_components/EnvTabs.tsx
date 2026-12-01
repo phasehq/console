@@ -1,10 +1,11 @@
 'use client'
 
-import { MouseEvent, useLayoutEffect, useRef, useState } from 'react'
+import { MouseEvent, ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { Popover, PopoverButton, PopoverPanel } from '@headlessui/react'
 import { FaChevronDown } from 'react-icons/fa'
 import { FaPlus } from 'react-icons/fa6'
+import { TbColumns } from 'react-icons/tb'
 import { EnvironmentType } from '@/apollo/graphql'
 import { MENU_SURFACE } from '@/components/common/menuStyles'
 import { envColor } from '@/utils/environment'
@@ -56,12 +57,24 @@ export const InactiveEnvTab = ({
   </div>
 )
 
-/** The env on show, as the open tab of the header's strip: joined to the grid below it */
-export const ActiveEnvTab = ({ env }: { env: EnvironmentType }) => (
-  <span
-    aria-current="true"
-    className="relative z-10 -mb-px flex shrink-0 items-center self-stretch border-x border-neutral-500/20 bg-zinc-100 px-3 text-xs font-semibold text-zinc-900 first:border-l-0 dark:bg-zinc-800 dark:text-zinc-100"
-  >
+/**
+ * The env on show, as the open tab: the header's colour, as its column header has, with its
+ * tools beside its name. Its name goes back to the envs shown before.
+ */
+export const ActiveEnvTab = ({
+  env,
+  restoreTitle,
+  onRestore,
+  children,
+}: {
+  env: EnvironmentType
+  /** What a click on its name does: shows every env, or those shown before */
+  restoreTitle: string
+  onRestore: () => void
+  /** Its tools: syncs, reveal, settings and its menu */
+  children?: ReactNode
+}) => (
+  <div className="relative flex shrink-0 items-center gap-0.5 self-stretch border-x border-neutral-500/20 pl-1 pr-0.5">
     {/* The env's color along the top. Not an inset shadow: Firefox bleeds those at the other
         edges when the tab sits at a fractional position */}
     <span
@@ -69,8 +82,21 @@ export const ActiveEnvTab = ({ env }: { env: EnvironmentType }) => (
       className="absolute inset-x-0 top-0 h-0.5"
       style={{ backgroundColor: envColor(env) }}
     />
-    {env.name}
-  </span>
+    <button
+      type="button"
+      aria-current="true"
+      onClick={onRestore}
+      title={restoreTitle}
+      className="group/open flex items-center gap-1.5 whitespace-nowrap rounded px-2 py-0.5 text-xs font-semibold text-zinc-900 transition-colors hover:bg-zinc-300/60 dark:text-zinc-100 dark:hover:bg-zinc-700/60"
+    >
+      {env.name}
+      <TbColumns
+        aria-hidden
+        className="shrink-0 text-xs text-neutral-500 opacity-0 transition-opacity group-hover/open:opacity-100 group-focus-visible/open:opacity-100"
+      />
+    </button>
+    {children}
+  </div>
 )
 
 /** Closed tabs that don't fit, folded into one: a list to switch to or add from */
@@ -120,85 +146,110 @@ export const MoreEnvTabs = ({
   </Popover>
 )
 
-// Room kept for "+N more" when tabs don't fit, and the gap between tabs, in px
+// Room kept for "+N more" when tabs don't fit, in px
 const MORE_PX = 84
-const GAP_PX = 0
 
 /**
- * Every env as a tab, in column order, the one on show open. Those that don't fit fold into
- * "+N more", the open one always kept in view.
+ * Every env as a tab, in column order, the one on show open with its tools. Closed tabs that
+ * don't fit fold into "+N more"; the open one always shows.
  */
 export const EnvTabStrip = ({
   environments,
   activeId,
+  restoreTitle,
+  onRestore,
+  activeTools,
   onShowOnly,
   onToggle,
-}: TabActions & { environments: EnvironmentType[]; activeId: string }) => {
+}: TabActions & {
+  environments: EnvironmentType[]
+  activeId: string
+  restoreTitle: string
+  onRestore: () => void
+  activeTools?: ReactNode
+}) => {
   const rowRef = useRef<HTMLDivElement>(null)
+  const activeRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
   const [folded, setFolded] = useState<string[]>([])
+  const closed = environments.filter((env) => env.id !== activeId)
 
   useLayoutEffect(() => {
     const row = rowRef.current
     const ruler = measureRef.current
     if (!row || !ruler) return
     const measure = () => {
-      const widths = Array.from(ruler.children).map((tab) => (tab as HTMLElement).offsetWidth)
-      const room = row.clientWidth
-      const total = widths.reduce((sum, width) => sum + width + GAP_PX, 0)
+      // The closed tabs at their own widths, from the copy; the open one from itself
+      const widths = new Map(
+        Array.from(ruler.children).map((tab) => [
+          (tab as HTMLElement).dataset.envId,
+          (tab as HTMLElement).offsetWidth,
+        ])
+      )
+      const room = row.clientWidth - (activeRef.current?.offsetWidth ?? 0)
+      const others = environments.filter((env) => env.id !== activeId)
+      const total = others.reduce((sum, env) => sum + (widths.get(env.id) ?? 0), 0)
       let next: string[] = []
       if (total > room) {
-        // In order while they fit beside "+N more"; then the open one, in place of the last that did
-        const shown: number[] = []
-        let used = 0
-        environments.forEach((_, i) => {
-          if (used + widths[i] + GAP_PX <= room - MORE_PX && shown.length === i) {
-            shown.push(i)
-            used += widths[i] + GAP_PX
-          }
-        })
-        const active = environments.findIndex((env) => env.id === activeId)
-        if (active !== -1 && !shown.includes(active)) {
-          while (shown.length > 0 && used + widths[active] + GAP_PX > room - MORE_PX)
-            used -= widths[shown.pop()!] + GAP_PX
-          shown.push(active)
-        }
-        next = environments.filter((_, i) => !shown.includes(i)).map((env) => env.id)
+        // In order, while they fit beside "+N more"
+        let budget = room - MORE_PX
+        const fits = others.findIndex((env) => (budget -= widths.get(env.id) ?? 0) < 0)
+        next = others.slice(fits === -1 ? others.length : fits).map((env) => env.id)
       }
       setFolded((prev) => (prev.join() === next.join() ? prev : next))
     }
     measure()
     if (typeof ResizeObserver === 'undefined') return
+    // The open tab's tools can change its width (syncs arrive later)
     const observer = new ResizeObserver(measure)
     observer.observe(row)
+    if (activeRef.current) observer.observe(activeRef.current)
     return () => observer.disconnect()
   }, [environments, activeId])
 
-  const tab = (env: EnvironmentType) =>
-    env.id === activeId ? (
-      <ActiveEnvTab key={env.id} env={env} />
-    ) : (
-      <InactiveEnvTab key={env.id} env={env} onShowOnly={onShowOnly} onToggle={onToggle} />
-    )
-
   return (
-    <div ref={rowRef} className="relative flex h-9 min-w-0 flex-1 items-center">
-      {environments.filter((env) => !folded.includes(env.id)).map(tab)}
+    <div ref={rowRef} className="relative flex h-9 min-w-0 flex-1 items-stretch">
+      {environments
+        .filter((env) => !folded.includes(env.id))
+        .map((env) =>
+          env.id === activeId ? (
+            // First in the strip, its left edge is the key column's
+            <div
+              key={env.id}
+              ref={activeRef}
+              className="flex shrink-0 [&:first-child>div]:border-l-0"
+            >
+              <ActiveEnvTab env={env} restoreTitle={restoreTitle} onRestore={onRestore}>
+                {activeTools}
+              </ActiveEnvTab>
+            </div>
+          ) : (
+            <div key={env.id} className="flex shrink-0 items-center">
+              <InactiveEnvTab env={env} onShowOnly={onShowOnly} onToggle={onToggle} />
+            </div>
+          )
+        )}
       {folded.length > 0 && (
-        <MoreEnvTabs
-          environments={environments.filter((env) => folded.includes(env.id))}
-          onShowOnly={onShowOnly}
-          onToggle={onToggle}
-        />
+        <div className="flex shrink-0 items-center">
+          <MoreEnvTabs
+            environments={closed.filter((env) => folded.includes(env.id))}
+            onShowOnly={onShowOnly}
+            onToggle={onToggle}
+          />
+        </div>
       )}
-      {/* Every tab at its own width, out of sight, to work out which fit */}
+      {/* The closed tabs at their own widths, out of sight, to work out which fit */}
       <div
         ref={measureRef}
         aria-hidden
         inert
         className="pointer-events-none invisible absolute left-0 top-0 flex h-9 items-center"
       >
-        {environments.map(tab)}
+        {closed.map((env) => (
+          <div key={env.id} data-env-id={env.id} className="flex shrink-0">
+            <InactiveEnvTab env={env} onShowOnly={onShowOnly} onToggle={onToggle} />
+          </div>
+        ))}
       </div>
     </div>
   )

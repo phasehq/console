@@ -515,6 +515,51 @@ const SecretsGridHeaderBase = ({
               ? `Deploy or discard the changes in ${env.name} before hiding it`
               : undefined
 
+          // The env's tools: in its column's header, or beside its name as the open tab
+          const syncs = syncsHref && (syncsByEnvId?.get(env.id)?.length ?? 0) > 0 && (
+            <EnvSyncsMenu
+              envName={env.name}
+              syncs={syncsByEnvId!.get(env.id)!}
+              manageHref={syncsHref}
+            />
+          )
+          const reveal = (
+            <Button
+              type="button"
+              variant="ghost"
+              classString="h-7"
+              icon={revealed ? FaEyeSlash : FaEye}
+              title={`${revealed ? 'Mask' : 'Reveal'} ${env.name}'s values`}
+              aria-label={`${revealed ? 'Mask' : 'Reveal'} ${env.name}'s values`}
+              aria-pressed={revealed}
+              onClick={() => onToggleReveal(env.id)}
+            />
+          )
+          // For everyone, as its members list is: the dialog gates rename, colour and delete itself
+          const manage = <ManageEnvironmentDialog environment={env} buttonVariant="ghost" />
+          // Always shown: it's where the column's options (move, export, clone) live
+          const menu = (
+            <EnvColumnMenu
+              env={env}
+              isolated={isolated}
+              canIsolate={canIsolate}
+              restore={restoreLabel(restoreCount, envCount)}
+              hideLock={hideLock}
+              onSolo={onSolo}
+              onHide={onToggle}
+              allowReordering={allowReordering}
+              canMoveLeft={canMoveColumn(columns, index, 'left')}
+              canMoveRight={canMoveColumn(columns, index, 'right')}
+              onMove={onMove}
+              onExport={onExport}
+              onClone={
+                canCreateEnvironments
+                  ? (envId) => newEnvironmentRef.current?.openModal({ cloneFromId: envId })
+                  : undefined
+              }
+            />
+          )
+
           return (
             <th
               key={env.id}
@@ -553,88 +598,54 @@ const SecretsGridHeaderBase = ({
                   <EnvTabStrip
                     environments={environments}
                     activeId={env.id}
+                    restoreTitle={restoreLabel(restoreCount, envCount)}
+                    onRestore={() => onSolo(env.id)}
+                    activeTools={
+                      <>
+                        {syncs}
+                        {reveal}
+                        {manage}
+                        {menu}
+                      </>
+                    }
                     onShowOnly={onSolo}
                     onToggle={onToggle}
                   />
-                ) : !isolated ? (
-                  <button
-                    type="button"
-                    onClick={(e) =>
-                      // A shift-click hides it, as it shows a closed tab alongside
-                      e.shiftKey || e.metaKey || e.ctrlKey ? onToggle(env.id) : onSolo(env.id)
-                    }
-                    title={`Show only ${env.name} · Shift-click to hide it`}
-                    className="group/name flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:bg-zinc-300/60 dark:hover:bg-zinc-700/60"
-                  >
-                    <span className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                      {env.name}
-                    </span>
-                    <TbFocusCentered className="shrink-0 text-xs text-neutral-500 opacity-0 transition-opacity group-hover/name:opacity-100 group-focus-visible/name:opacity-100" />
-                  </button>
                 ) : (
-                  <span className="truncate px-1 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                    {env.name}
-                  </span>
-                )}
-                {syncsHref && (syncsByEnvId?.get(env.id)?.length ?? 0) > 0 && (
-                  <EnvSyncsMenu
-                    envName={env.name}
-                    syncs={syncsByEnvId!.get(env.id)!}
-                    manageHref={syncsHref}
-                  />
-                )}
-                <div className="ml-auto flex shrink-0 items-center">
-                  {/* Beside a tab strip they stay in view: appearing on hover, they'd push the tabs */}
-                  <div
-                    className={clsx(
-                      'flex items-center transition-opacity',
-                      !tabStrip && 'opacity-0 focus-within:opacity-100 group-hover/env:opacity-100'
-                    )}
-                  >
-                    {/* Takes room only while shown, and none in a column too narrow for it and the menu.
-                        Beside a tab strip, none: with one env shown, "Reveal all" reveals it */}
-                    <div
-                      className={clsx(
-                        tabStrip
-                          ? 'hidden'
-                          : 'hidden w-0 overflow-hidden focus-within:w-auto group-hover/env:w-auto [@container_(min-width:8.5rem)]:block'
-                      )}
-                    >
-                      <Button
+                  <>
+                    {!isolated ? (
+                      <button
                         type="button"
-                        variant="ghost"
-                        classString="h-7"
-                        icon={revealed ? FaEyeSlash : FaEye}
-                        title={`${revealed ? 'Mask' : 'Reveal'} ${env.name}'s values`}
-                        aria-label={`${revealed ? 'Mask' : 'Reveal'} ${env.name}'s values`}
-                        aria-pressed={revealed}
-                        onClick={() => onToggleReveal(env.id)}
-                      />
+                        onClick={(e) =>
+                          // A shift-click hides it, as it shows a closed tab alongside
+                          e.shiftKey || e.metaKey || e.ctrlKey ? onToggle(env.id) : onSolo(env.id)
+                        }
+                        title={`Show only ${env.name} · Shift-click to hide it`}
+                        className="group/name flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:bg-zinc-300/60 dark:hover:bg-zinc-700/60"
+                      >
+                        <span className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                          {env.name}
+                        </span>
+                        <TbFocusCentered className="shrink-0 text-xs text-neutral-500 opacity-0 transition-opacity group-hover/name:opacity-100 group-focus-visible/name:opacity-100" />
+                      </button>
+                    ) : (
+                      <span className="truncate px-1 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                        {env.name}
+                      </span>
+                    )}
+                    {syncs}
+                    <div className="ml-auto flex shrink-0 items-center">
+                      <div className="flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/env:opacity-100">
+                        {/* Takes room only while shown, and none in a column too narrow for it and the menu */}
+                        <div className="hidden w-0 overflow-hidden focus-within:w-auto group-hover/env:w-auto [@container_(min-width:8.5rem)]:block">
+                          {reveal}
+                        </div>
+                        {manage}
+                      </div>
+                      {menu}
                     </div>
-                    {/* For everyone, as its members list is: the dialog gates rename, colour and delete itself */}
-                    <ManageEnvironmentDialog environment={env} buttonVariant="ghost" />
-                  </div>
-                  {/* Always shown: it's where the column's options (move, export) live */}
-                  <EnvColumnMenu
-                    env={env}
-                    isolated={isolated}
-                    canIsolate={canIsolate}
-                    restore={restoreLabel(restoreCount, envCount)}
-                    hideLock={hideLock}
-                    onSolo={onSolo}
-                    onHide={onToggle}
-                    allowReordering={allowReordering}
-                    canMoveLeft={canMoveColumn(columns, index, 'left')}
-                    canMoveRight={canMoveColumn(columns, index, 'right')}
-                    onMove={onMove}
-                    onExport={onExport}
-                    onClone={
-                      canCreateEnvironments
-                        ? (envId) => newEnvironmentRef.current?.openModal({ cloneFromId: envId })
-                        : undefined
-                    }
-                  />
-                </div>
+                  </>
+                )}
               </div>
             </th>
           )
