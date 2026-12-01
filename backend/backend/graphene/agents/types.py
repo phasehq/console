@@ -122,12 +122,6 @@ def _connection_view(connection, info):
     return cached
 
 
-def _iso_datetime(value):
-    """Return a JSON-safe GraphQL GenericScalar datetime value."""
-
-    return value.isoformat() if value is not None else None
-
-
 class AgentTokenType(DjangoObjectType):
     class Meta:
         model = AgentToken
@@ -586,7 +580,6 @@ class AgentResourceRefType(graphene.ObjectType):
 class AppAgentAccessType(graphene.ObjectType):
     """One Agent Workflow's access to an app, through one app Connection."""
 
-    # The grant's id.
     id = graphene.ID(required=True)
     agent = graphene.Field(AgentResourceRefType, required=True)
     workflow = graphene.Field(AgentResourceRefType, required=True)
@@ -873,15 +866,8 @@ class AgentServiceTemplateType(graphene.ObjectType):
     display_name = graphene.String(required=True)
     protocol = graphene.String(required=True)
     provider = graphene.String()
-    proxy_only = graphene.Boolean(required=True)
     hosts = GenericScalar(required=True)
     host_rules_mode = graphene.String(required=True)
-    config_schema = GenericScalar(required=True)
-    injection = GenericScalar(required=True)
-    fields = GenericScalar(required=True)
-    environment_bindings = GenericScalar(required=True)
-    decoy_format = GenericScalar(required=True)
-    credential_providers = graphene.List(graphene.String, required=True)
 
 
 class AgentSettingsType(graphene.ObjectType):
@@ -922,4 +908,3 @@ class AgentConnectionPresetType(graphene.ObjectType):
 class MintedAgentTokenType(graphene.ObjectType):
     token = graphene.Field(AgentTokenType, required=True)
     full_token = graphene.String(required=True)
-    bearer_token = graphene.String(required=True)

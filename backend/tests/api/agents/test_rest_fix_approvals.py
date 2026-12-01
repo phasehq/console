@@ -12,7 +12,10 @@ from graphql import GraphQLError
 from api.models import AgentRequest, AgentWorkflowGrant
 from api.utils.agent_access import end_connection_access
 from api.utils.agent_app_access import set_connection_environments
-from backend.graphene.agents.mutations import UpdateCustomAgentConnectionMutation
+from backend.graphene.agents.mutations import (
+    ResolveAgentRequestMutation,
+    UpdateCustomAgentConnectionMutation,
+)
 
 from .app_secrets import app_connection, grant_app, lab  # noqa: F401
 from .custom_connections import (
@@ -24,6 +27,7 @@ from .custom_connections import (
     filed,
     for_workflow,
     grant,
+    info,
     seal,
     use_test_server_keypair,
     workspace,
@@ -184,3 +188,37 @@ def test_a_renewal_still_gives_back_access_that_ran_out_after_it_was_asked(space
     assert AgentWorkflowGrant.objects.active().filter(
         workflow=space.workflow, connection=connection
     ).exists()
+
+
+def _outsider():
+    return info(workspace("rest-fix-approvals-elsewhere").member)
+
+
+def test_a_member_of_another_organisation_cannot_approve_a_request(space):
+    connection = custom_connection(space)
+    grant(space, connection)
+    agent_request = _renewal(space, connection)
+
+    with pytest.raises(GraphQLError, match="access to this organisation"):
+        approve(space, agent_request, _outsider())
+
+    agent_request.refresh_from_db()
+    assert agent_request.status == AgentRequest.PENDING
+
+
+def test_a_member_of_another_organisation_cannot_deny_a_request(space):
+    connection = custom_connection(space)
+    grant(space, connection)
+    agent_request = _renewal(space, connection)
+
+    with pytest.raises(GraphQLError, match="access to this organisation"):
+        ResolveAgentRequestMutation.mutate(
+            None,
+            _outsider(),
+            request_id=agent_request.id,
+            expected_revision=str(agent_request.revision),
+            approved=False,
+        )
+
+    agent_request.refresh_from_db()
+    assert agent_request.status == AgentRequest.PENDING

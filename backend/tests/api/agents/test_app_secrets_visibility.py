@@ -30,12 +30,12 @@ from .custom_connections import agent_client, approve, ask, filed, for_workflow,
 
 
 APP = "orders-service"
-QUERY = """query($org: ID!, $workflow: ID!) {
+QUERY = """query($org: ID!, $agent: ID!) {
   agentConnections(organisationId: $org) {
     id name appRestricted hiddenEnvironmentCount
     app { name } environments { name }
   }
-  agentWorkflows(organisationId: $org, workflowId: $workflow) {
+  agentWorkflows(organisationId: $org, agentId: $agent) {
     expiredConnections
     grants {
       appRestricted hiddenEnvironmentCount
@@ -123,7 +123,7 @@ def _screens(scene, viewer):
         QUERY,
         member=scene.viewers[viewer],
         org=str(lab.organisation.id),
-        workflow=str(lab.workflow.id),
+        agent=str(lab.workflow.agent_id),
     )
     assert result.errors is None, result.errors
     return result.data

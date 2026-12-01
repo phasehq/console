@@ -816,26 +816,21 @@ class Query(graphene.ObjectType):
         AgentWorkflowType,
         organisation_id=graphene.ID(required=True),
         agent_id=graphene.ID(required=False),
-        workflow_id=graphene.ID(required=False),
     )
     agent_memberships = graphene.List(
         AgentMembershipType,
         organisation_id=graphene.ID(required=True),
         agent_id=graphene.ID(required=True),
-        membership_id=graphene.ID(required=False),
-        member_id=graphene.ID(required=False),
     )
     agent_connections = graphene.List(
         AgentConnectionType,
         organisation_id=graphene.ID(required=True),
-        connection_id=graphene.ID(required=False),
     )
     agent_requests = graphene.List(
         AgentRequestType,
         organisation_id=graphene.ID(required=True),
         request_id=graphene.ID(required=False),
         agent_id=graphene.ID(required=False),
-        workflow_id=graphene.ID(required=False),
         status=graphene.String(required=False),
         limit=graphene.Int(required=False),
         # "all" (the default), "mine" or "review_requested".
@@ -871,12 +866,10 @@ class Query(graphene.ObjectType):
     agent_service_templates = graphene.List(
         AgentServiceTemplateType,
         organisation_id=graphene.ID(required=True),
-        service_type=graphene.String(required=False),
     )
     agent_connection_presets = graphene.List(
         graphene.NonNull(AgentConnectionPresetType),
         organisation_id=graphene.ID(required=True),
-        preset_id=graphene.ID(required=False),
         required=True,
     )
     agent_settings = graphene.Field(

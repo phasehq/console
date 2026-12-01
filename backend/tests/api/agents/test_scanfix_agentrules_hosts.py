@@ -5,10 +5,6 @@ reach only the root and one segment below it."""
 import pytest
 from graphql import GraphQLError
 
-from api.utils.agent_credentials import (
-    CredentialResolutionError,
-    resolve_connection_config,
-)
 from api.utils.crypto import encrypt_asymmetric
 from backend.graphene.mutations.syncing import UpdateProviderCredentials
 
@@ -41,17 +37,6 @@ def space(db):
 
 def _gitlab_material(gitlab_host):
     return {"gitlab_host": gitlab_host, "gitlab_token": "live-gitlab-token"}
-
-
-@pytest.mark.django_db
-def test_a_gitlab_credential_served_two_segments_down_backs_no_connection(space):
-    credential = provider_credential(
-        space, "gitlab", _gitlab_material("https://code.example.com/tools/gitlab")
-    )
-
-    with pytest.raises(CredentialResolutionError, match="at most one path segment") as error:
-        resolve_connection_config(credential)
-    assert "live-gitlab-token" not in str(error.value)
 
 
 @pytest.mark.django_db

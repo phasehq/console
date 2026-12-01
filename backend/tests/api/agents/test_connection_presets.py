@@ -237,8 +237,8 @@ def test_a_preset_whose_definition_does_not_validate_fails_at_load(tmp_path):
 
 
 _PRESETS_QUERY = """
-query Presets($organisationId: ID!, $presetId: ID) {
-  agentConnectionPresets(organisationId: $organisationId, presetId: $presetId) {
+query Presets($organisationId: ID!) {
+  agentConnectionPresets(organisationId: $organisationId) {
     id name description docsUrl category hosts hostsEditable labels definition
   }
 }
@@ -260,11 +260,6 @@ def test_the_console_lists_the_presets_in_full(space):
     assert datadog["hosts"] == datadog["definition"]["hosts"]
     assert datadog["hostsEditable"] is True
     assert datadog["category"] == "observability"
-
-    one = graphql(
-        space, _PRESETS_QUERY, organisationId=str(space.organisation.id), presetId="sentry"
-    )
-    assert [preset["id"] for preset in one.data["agentConnectionPresets"]] == ["sentry"]
 
 
 def test_listing_presets_takes_permission_to_read_connections(space):

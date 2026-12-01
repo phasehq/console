@@ -363,7 +363,7 @@ def test_a_provider_connection_reaches_the_proxy(space, provider):
     assert opened["configEnv"] == {}
 
     # A refresh keeps the decoy the Agent already holds, and everything else
-    # the CLI answers discover from.
+    # the CLI works from.
     refreshed = _only(runtime_post(client))
     for key in (
         "hosts",
@@ -481,7 +481,8 @@ def test_a_pasted_token_loses_its_surrounding_whitespace(space):
 
 
 def test_only_the_github_connection_carries_other_value_formats(space):
-    """In config and discover alike, and on no other packaged service."""
+    """In a config at start and at refresh alike, and on no other packaged
+    service."""
 
     from .custom_connections import AWS_MATERIAL
 
@@ -1060,8 +1061,7 @@ def test_the_console_lists_the_services_as_templates(space):
     result = graphql(
         space,
         "query($o: ID!) { agentServiceTemplates(organisationId: $o) {"
-        " serviceType displayName protocol provider hosts hostRulesMode injection"
-        " decoyFormat credentialProviders environmentBindings } }",
+        " serviceType displayName protocol provider hosts hostRulesMode } }",
         o=str(space.organisation.id),
     )
 
@@ -1071,7 +1071,6 @@ def test_the_console_lists_the_services_as_templates(space):
     for provider, expected in PROVIDERS.items():
         template = templates[provider]
         assert template["displayName"] == expected["display"]
-        assert template["credentialProviders"] == [provider]
+        assert template["protocol"] == "http"
         assert template["hosts"] == expected["hosts"]
         assert template["hostRulesMode"] == expected["mode"]
-        assert template["injection"]["when_absent"] == "attach"

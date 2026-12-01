@@ -2088,7 +2088,7 @@ class MintAgentTokenMutation(graphene.Mutation):
         require_workflow(member, workflow, "read")
         require_role(member, "create", "AgentTokens")
         try:
-            token, full_token, bearer_token = mint_agent_token(
+            token, full_token, _ = mint_agent_token(
                 agent=agent,
                 workflow=workflow,
                 name=_text(name, "name", maximum=64),
@@ -2110,9 +2110,7 @@ class MintAgentTokenMutation(graphene.Mutation):
             expires_at=token.expires_at.isoformat() if token.expires_at else None,
         )
         return cls(
-            minted=MintedAgentTokenType(
-                token=token, full_token=full_token, bearer_token=bearer_token
-            )
+            minted=MintedAgentTokenType(token=token, full_token=full_token)
         )
 
 

@@ -195,6 +195,15 @@ def test_granting_a_custom_connection_takes_no_integration_credentials(space):
     assert AgentWorkflowGrant.objects.active().filter(connection=connection).exists()
 
 
+def test_a_connection_of_another_organisation_cannot_be_granted(space):
+    elsewhere = custom_connection(workspace("scanfix-connections-elsewhere"))
+
+    with pytest.raises(GraphQLError, match="Active Agent Connection not found"):
+        _grant(space.member, space, elsewhere)
+
+    assert not AgentWorkflowGrant.objects.filter(connection=elsewhere).exists()
+
+
 def test_renewing_a_packaged_connection_takes_integration_credentials_read(space):
     client, _ = agent_client(space)
     # Opened before the grant: this Connection's credential holds no material.

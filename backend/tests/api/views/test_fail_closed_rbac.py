@@ -85,9 +85,7 @@ _EXEMPT = {
     # Agent views check their principal and Workflow access; see tests/api/agents.
     ("api.views.agents.app_secrets", "AgentAppAccessView"),
     ("api.views.agents.events", "AgentRuntimeEventsView"),
-    ("api.views.agents.management", "AgentCollectionView"),
     ("api.views.agents.management", "AgentRegistryView"),
-    ("api.views.agents.management", "AgentTokenCreateView"),
     ("api.views.agents.views", "AgentIdentityView"),
     ("api.views.agents.views", "AgentRequestCancelView"),
     ("api.views.agents.views", "AgentRequestCollectionView"),

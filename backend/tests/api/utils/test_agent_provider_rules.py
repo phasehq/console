@@ -257,12 +257,6 @@ def test_a_manifest_that_classes_calls_is_refused(tmp_path, filename, key):
     )
 
 
-def test_the_packaged_aws_manifest_has_its_guard():
-    service = REGISTRY.get_service("aws")
-    assert service["injection"]["action"] == "aws_sigv4"
-    assert service["secret_guard"]["operations"]
-
-
 # credential_fields (token providers)
 
 

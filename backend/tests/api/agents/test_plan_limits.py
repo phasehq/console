@@ -5,28 +5,30 @@ Enterprise unlimited.
 """
 
 import importlib.util
+from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 from django.test import RequestFactory, override_settings
-from rest_framework.test import APIClient
+from django.utils import timezone
 
 import backend.quotas as quotas
 from api.models import (
+    ActivatedPhaseLicense,
     Agent,
     AgentWorkflow,
     CustomUser,
     Organisation,
     OrganisationMember,
     Role,
-    UserToken,
 )
 from api.utils.agents import (
     AgentPlanLimitReached,
     create_agent_with_default_workflow,
     create_agent_workflow,
 )
-from api.utils.crypto import random_hex
 from backend.schema import schema
+from ee.licensing.utils import organisation_has_valid_license
 
 
 def _organisation(plan=Organisation.FREE_PLAN, name="Agent limits org"):
@@ -118,6 +120,34 @@ def test_free_cloud_organisation_is_limited_to_three_agents(free_cloud_limits):
     agents[1].delete()
     assert quotas.can_add_agent(organisation) is True
     _agent(organisation, owner, "Replacement")
+
+
+@pytest.mark.django_db
+def test_a_valid_licence_does_not_lift_the_free_cloud_agent_limit(free_cloud_limits):
+    organisation = _organisation()
+    owner = _owner(organisation)
+    for i in range(3):
+        _agent(organisation, owner, f"Agent {i}")
+    now = timezone.now()
+    ActivatedPhaseLicense.objects.create(
+        id=uuid4().hex,
+        customer_name="Agent limits customer",
+        organisation=organisation,
+        metadata={},
+        environment="test",
+        license_type="test",
+        signature_date=now.date(),
+        issuing_authority="test",
+        issued_at=now,
+        expires_at=now + timedelta(days=30),
+    )
+    assert organisation_has_valid_license(organisation)
+
+    assert quotas.can_add_agent(organisation) is False
+    with pytest.raises(
+        AgentPlanLimitReached, match="The Free plan is limited to 3 Agents."
+    ):
+        _agent(organisation, owner, "Licensed extra")
 
 
 @pytest.mark.django_db
@@ -235,33 +265,6 @@ def test_graphql_mutations_report_the_plan_limit(free_cloud_limits):
     assert [error.message for error in workflow.errors] == [
         "The Free plan is limited to 3 Workflows per Agent."
     ]
-    assert Agent.objects.filter(organisation=organisation).count() == 3
-
-
-@pytest.mark.django_db
-def test_rest_agent_creation_reports_the_plan_limit(free_cloud_limits):
-    organisation = _organisation()
-    owner = _owner(organisation)
-    for i in range(3):
-        _agent(organisation, owner, f"Agent {i}")
-    token_value = random_hex(32)
-    UserToken.objects.create(
-        user=owner,
-        name="cli",
-        identity_key="00" * 32,
-        token=token_value,
-        wrapped_key_share="00",
-    )
-    client = APIClient()
-    client.credentials(HTTP_AUTHORIZATION=f"Bearer User {token_value}")
-
-    response = client.post(
-        "/v1/agents/", {"name": "Over", "harnessType": "other"}, format="json"
-    )
-
-    assert response.status_code == 403, response.content
-    assert response.json()["error"]["code"] == "agent_plan_limit_reached"
-    assert response.json()["error"]["message"] == "The Free plan is limited to 3 Agents."
     assert Agent.objects.filter(organisation=organisation).count() == 3
 
 

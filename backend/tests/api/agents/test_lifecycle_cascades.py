@@ -117,37 +117,6 @@ def test_an_agents_events_survive_its_token_and_its_member_being_deleted(lifecyc
 
 
 @pytest.mark.django_db
-def test_organisation_purge_removes_workflow_grants(lifecycle):
-    organisation = lifecycle["organisation"]
-    retired = AgentWorkflowGrant.objects.create(
-        organisation=organisation,
-        workflow=lifecycle["workflow"],
-        connection=lifecycle["connection"],
-        created_by=lifecycle["member"],
-    )
-    retired.delete()
-    assert retired.deleted_at is not None
-    grant = AgentWorkflowGrant.objects.create(
-        organisation=organisation,
-        workflow=lifecycle["workflow"],
-        connection=lifecycle["connection"],
-        created_by=lifecycle["member"],
-    )
-    organisation.deleted_at = timezone.now() - timedelta(days=8)
-    organisation.save(update_fields=["deleted_at"])
-
-    _delete_organisation(organisation)
-
-    assert not Organisation.objects.filter(id=organisation.id).exists()
-    assert not AgentWorkflowGrant.objects.filter(
-        id__in=[grant.id, retired.id]
-    ).exists()
-    assert not AgentConnection.objects.filter(
-        id=lifecycle["connection"].id
-    ).exists()
-
-
-@pytest.mark.django_db
 def test_connections_with_grants_still_cannot_be_hard_deleted(lifecycle):
     AgentWorkflowGrant.objects.create(
         organisation=lifecycle["organisation"],
@@ -206,15 +175,14 @@ def test_organisation_purge_batches_agent_runtime_rows(lifecycle, monkeypatch):
 
 @pytest.mark.django_db
 def test_the_rows_batched_ahead_of_a_purge_are_models_that_exist():
-    assert jobs.AGENT_RUNTIME_MODELS == ("AgentEvent", "AgentDecoy")
     for name in jobs.AGENT_RUNTIME_MODELS:
         assert apps.get_model("api", name) in _agent_models()
 
 
 @pytest.mark.django_db
 def test_organisation_purge_leaves_no_agent_row_of_any_kind(lifecycle):
-    """Whatever an Agent, a Workflow, a token, a request, a grant, a decoy or
-    an event left behind goes with its organisation."""
+    """Whatever an Agent, a Workflow, a token, a request, a grant (an ended one
+    too), a decoy or an event left behind goes with its organisation."""
 
     organisation = lifecycle["organisation"]
     mint_agent_token(
@@ -223,6 +191,14 @@ def test_organisation_purge_leaves_no_agent_row_of_any_kind(lifecycle):
         name="setup",
         created_by=lifecycle["member"],
     )
+    retired = AgentWorkflowGrant.objects.create(
+        organisation=organisation,
+        workflow=lifecycle["workflow"],
+        connection=lifecycle["connection"],
+        created_by=lifecycle["member"],
+    )
+    retired.delete()
+    assert retired.deleted_at is not None
     grant = AgentWorkflowGrant.objects.create(
         organisation=organisation,
         workflow=lifecycle["workflow"],
@@ -268,6 +244,7 @@ def test_organisation_purge_leaves_no_agent_row_of_any_kind(lifecycle):
     _delete_organisation(organisation)
 
     assert not Organisation.objects.filter(id=organisation.id).exists()
+    assert not AgentWorkflowGrant.objects.filter(id=retired.id).exists()
     left = {
         model.__name__: model._base_manager.count()
         for model in _agent_models()

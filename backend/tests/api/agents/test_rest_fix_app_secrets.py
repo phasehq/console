@@ -1,11 +1,13 @@
-"""A reference an Agent writes, or moves to another path, is followed to its
-end before the write is accepted."""
+"""A reference an Agent writes, moves to another path or renames is followed to
+its end before the write is accepted."""
+
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from api.models import AgentEvent, Secret
 from api.utils.crypto import decrypt_asymmetric
-from api.utils.secrets import get_environment_keys
+from api.utils.secrets import compute_key_digest, get_environment_keys
 
 from .app_secrets import (
     SERVER_KEYPAIR,
@@ -165,44 +167,111 @@ def test_a_chain_becomes_writable_once_the_workflow_can_read_its_end(writer):
     assert _synced(writer.dev)["CHAINED"] == "prod-value"
 
 
-# --- Moving a stored value to another path -------------------------------------
+# --- Moving a stored value to another path, or renaming it --------------------
+# A sync that skips or treats some names specially reads a renamed value anew,
+# so a rename is checked as a move is.
 
 
-def _move(lab, secret, **members):
+CHANGES = {"move": {"path": "/synced"}, "rename": {"key": "RENAMED"}}
+
+
+def _change(lab, secret, **members):
     return lab.client.put(
         lab.url, {"secrets": [{"id": str(secret.id), **members}]}, format="json"
     )
 
 
+def _key_digest(secret):
+    return Secret.objects.get(pk=secret.pk).key_digest
+
+
+def _unchanged(lab, secret, key="OLD"):
+    secret.refresh_from_db()
+    return secret.path == "/unsynced" and secret.key_digest == compute_key_digest(
+        key, lab.dev.id
+    )
+
+
+def _supabase_payload(environment):
+    """What a Supabase sync of this environment would send, with every outside
+    call it makes replaced before it runs."""
+
+    from api.utils.syncing.secrets import get_environment_secrets
+    from api.utils.syncing.supabase.main import sync_supabase_secrets
+
+    ok = MagicMock(status_code=200)
+    ok.json.return_value = []
+    with patch(
+        "api.utils.syncing.supabase.main.get_credentials",
+        return_value={"access_token": "test-token"},
+    ), patch("api.utils.syncing.supabase.main.requests.get", return_value=ok), patch(
+        "api.utils.syncing.supabase.main.requests.delete", return_value=ok
+    ), patch(
+        "api.utils.syncing.supabase.main.requests.post", return_value=ok
+    ) as post:
+        sync_supabase_secrets(
+            [tuple(item) for item in get_environment_secrets(environment, "/")],
+            "credential-id",
+            "project-ref",
+        )
+    return {
+        item["name"]: item["value"]
+        for call in post.call_args_list
+        for item in call.kwargs["json"]
+    }
+
+
 @pytest.mark.django_db
+@pytest.mark.parametrize("change", CHANGES)
 @pytest.mark.parametrize(
     "stored",
     ["${Production.SHARED}", "${Staging.VIA}", "${billing::Production.TOKEN}"],
 )
-def test_moving_a_stored_reference_that_leads_out_of_reach_is_refused(writer, stored):
+def test_changing_a_stored_reference_that_leads_out_of_reach_is_refused(
+    writer, change, stored
+):
     put_secret(writer.staging, "VIA", "${Production.SHARED}")
     secret = put_secret(writer.dev, "OLD", stored, path="/unsynced")
 
-    response = _move(writer, secret, path="/synced")
+    response = _change(writer, secret, **CHANGES[change])
 
     refusal(response, 403, REFUSED)
-    secret.refresh_from_db()
-    assert secret.path == "/unsynced"
+    assert _unchanged(writer, secret)
     assert _synced(writer.dev, "/synced") == {}
 
 
 @pytest.mark.django_db
-def test_a_sealed_secret_keeps_its_stored_value_so_a_move_checks_it(writer):
-    secret = put_secret(writer.dev, "OLD", "${Production.SHARED}", path="/unsynced")
-    Secret.objects.filter(id=secret.id).update(type="sealed")
+def test_a_rename_never_starts_a_sync_sending_a_value_out_of_reach(writer):
+    # Supabase skips its own SUPABASE_ names, so this value is not sent today.
+    secret = put_secret(writer.dev, "SUPABASE_SERVICE_KEY", "${Production.SHARED}")
+    assert "prod-value" not in _supabase_payload(writer.dev).values()
 
-    refusal(_move(writer, secret, path="/synced", value="plain"), 403, REFUSED)
-    secret.refresh_from_db()
-    assert secret.path == "/unsynced"
+    refusal(_change(writer, secret, key="RENAMED"), 403, REFUSED)
+
+    assert "prod-value" not in _supabase_payload(writer.dev).values()
+    assert _key_digest(secret) == compute_key_digest(
+        "SUPABASE_SERVICE_KEY", writer.dev.id
+    )
 
 
 @pytest.mark.django_db
-def test_one_refused_move_refuses_the_whole_update(writer):
+@pytest.mark.parametrize("change", CHANGES)
+def test_a_sealed_secret_keeps_its_stored_value_so_a_change_checks_it(writer, change):
+    secret = put_secret(writer.dev, "OLD", "${Production.SHARED}", path="/unsynced")
+    Secret.objects.filter(id=secret.id).update(type="sealed")
+
+    refusal(
+        _change(writer, secret, value="plain", **CHANGES[change]), 403, REFUSED
+    )
+    assert _unchanged(writer, secret)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "plain_change", [{"value": "after"}, {"key": "PLAIN_RENAMED"}], ids=CHANGES
+)
+@pytest.mark.parametrize("change", CHANGES)
+def test_one_refused_change_refuses_the_whole_update(writer, change, plain_change):
     refused = put_secret(writer.dev, "OLD", "${Production.SHARED}", path="/unsynced")
     plain = put_secret(writer.dev, "PLAIN", "before", path="/unsynced")
 
@@ -210,8 +279,8 @@ def test_one_refused_move_refuses_the_whole_update(writer):
         writer.url,
         {
             "secrets": [
-                {"id": str(plain.id), "value": "after"},
-                {"id": str(refused.id), "path": "/synced"},
+                {"id": str(plain.id), **plain_change},
+                {"id": str(refused.id), **CHANGES[change]},
             ]
         },
         format="json",
@@ -219,18 +288,26 @@ def test_one_refused_move_refuses_the_whole_update(writer):
 
     refusal(response, 403, REFUSED)
     assert _stored(plain) == "before"
+    assert _unchanged(writer, plain, key="PLAIN")
+    assert _unchanged(writer, refused)
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("change", CHANGES)
 @pytest.mark.parametrize("stored", ["plain", "${LOCAL}", "${Staging.SHARED}"])
-def test_a_value_the_workflow_can_read_to_its_end_moves(writer, stored):
+def test_a_value_the_workflow_can_read_to_its_end_is_moved_or_renamed(
+    writer, change, stored
+):
     secret = put_secret(writer.dev, "OLD", stored, path="/unsynced")
 
-    response = _move(writer, secret, path="/synced")
+    response = _change(writer, secret, **CHANGES[change])
 
     assert response.status_code == 200, response.content
     secret.refresh_from_db()
-    assert secret.path == "/synced"
+    if change == "move":
+        assert secret.path == "/synced"
+    else:
+        assert secret.key_digest == compute_key_digest("RENAMED", writer.dev.id)
 
 
 @pytest.mark.django_db
@@ -242,7 +319,7 @@ def test_a_value_the_workflow_can_read_to_its_end_moves(writer, stored):
 def test_an_update_that_moves_nothing_leaves_a_stored_reference_alone(writer, members):
     secret = put_secret(writer.dev, "OLD", "${Production.SHARED}", path="/unsynced")
 
-    response = _move(writer, secret, **members)
+    response = _change(writer, secret, **members)
 
     assert response.status_code == 200, response.content
     assert _stored(secret) == "${Production.SHARED}"

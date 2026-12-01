@@ -269,27 +269,6 @@ def test_a_refresh_and_another_start_rebuild_the_same_environment(runtime):
 
 
 @pytest.mark.django_db
-def test_there_is_no_discover_route(runtime):
-    """The CLI answers discover from the config it holds."""
-
-    for path in ("/v1/agents/runtime/discover/", "/v1/agents/sessions/"):
-        assert _post_to(runtime, path).status_code == 404
-
-
-def _post_to(runtime, path):
-    return runtime["client"].post(
-        path,
-        {
-            "schemaVersion": 1,
-            "workflowId": str(runtime["workflow"].id),
-            "run": "runtime-environment-contract",
-            "client": _CLIENT,
-        },
-        format="json",
-    )
-
-
-@pytest.mark.django_db
 def test_decoys_replace_live_secrets_in_the_agent_environment(runtime):
     """The agent plane must never receive a value the proxy will accept."""
 

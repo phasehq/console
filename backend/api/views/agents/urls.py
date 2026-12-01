@@ -9,25 +9,15 @@ from api.views.agents.views import (
     AgentRuntimeConfigView,
     AgentRuntimeContextView,
 )
-from api.views.agents.management import (
-    AgentCollectionView,
-    AgentRegistryView,
-    AgentTokenCreateView,
-)
+from api.views.agents.management import AgentRegistryView
 from api.views.agents.events import AgentRuntimeEventsView
 from api.views.agents.app_secrets import AgentAppAccessView
 
 
 urlpatterns = [
-    path("", AgentCollectionView.as_view(), name="agents"),
     path("identity/", AgentIdentityView.as_view(), name="agent-identity"),
     path("app-access/", AgentAppAccessView.as_view(), name="agent-app-access"),
     path("registry/", AgentRegistryView.as_view(), name="agent-registry"),
-    path(
-        "<str:agent_id>/tokens/",
-        AgentTokenCreateView.as_view(),
-        name="agent-token-create",
-    ),
     path(
         "runtime/config/",
         AgentRuntimeConfigView.as_view(),

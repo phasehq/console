@@ -154,21 +154,6 @@ def _schema_names():
     return names
 
 
-def test_the_schema_has_nothing_left_of_an_agents_sessions():
-    names = _schema_names()
-    # The walk reaches what it has to: fields, and the arguments of fields.
-    assert "Query.agentEvents(workflowId)" in names
-    assert "AgentType.tokens" in names
-
-    left = sorted(
-        name
-        for name in names
-        if "session" in name.lower() and "agent" in name.lower()
-    )
-
-    assert left == []
-
-
 def test_an_event_carries_the_run_that_reported_it_and_no_decision_nothing_records():
     types = schema.graphql_schema.type_map
 

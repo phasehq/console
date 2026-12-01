@@ -424,7 +424,7 @@ class PublicMemberDetailView(APIView):
                     )
                 scim_user.delete()
         else:
-            member.delete() # Soft delete org member
+            member.delete()
 
         if CLOUD_HOSTED:
             from ee.billing.stripe import update_stripe_subscription_seats

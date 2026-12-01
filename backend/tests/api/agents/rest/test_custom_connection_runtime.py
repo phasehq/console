@@ -394,8 +394,8 @@ def test_plain_http_is_carried_on_the_connection_when_the_definition_allows_it(d
         connection = _only(payload)
         assert connection["allowPlainHttp"] is True
         assert connection["connectionConfig"]["allowPlainHttp"] is True
-    # The CLI answers discover from the config it holds, so a refresh has to
-    # carry what the start did.
+    # The CLI works from the config it holds, so a refresh has to carry what
+    # the start did.
     for key in ("injection", "injections", "allowPlainHttp"):
         assert _only(refreshed)[key] == _only(started)[key]
 

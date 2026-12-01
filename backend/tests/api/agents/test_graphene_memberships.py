@@ -36,6 +36,11 @@ def _info(member):
     return SimpleNamespace(context=request)
 
 
+def _bearer(minted):
+    token_value = minted.full_token.split(":")[2]
+    return f"Bearer Agent {token_value}"
+
+
 def _member(organisation, role, suffix):
     user = CustomUser.objects.create_user(
         username=f"agent-graphql-{suffix}",
@@ -219,9 +224,7 @@ def test_owner_manages_exact_workflow_scope_and_removal(management):
     second_token.refresh_from_db()
     assert first_token.deleted_at is not None
     assert second_token.deleted_at is None
-    assert get_agent_token(
-        f"Bearer {first_minted.bearer_token}"
-    ) is None
+    assert get_agent_token(_bearer(first_minted)) is None
     assert list(
         resolve_agent_workflows(
             None,
@@ -261,12 +264,8 @@ def test_owner_manages_exact_workflow_scope_and_removal(management):
     second_token.refresh_from_db()
     assert first_token.deleted_at is not None
     assert second_token.deleted_at is not None
-    assert get_agent_token(
-        f"Bearer {first_minted.bearer_token}"
-    ) is None
-    assert get_agent_token(
-        f"Bearer {second_minted.bearer_token}"
-    ) is None
+    assert get_agent_token(_bearer(first_minted)) is None
+    assert get_agent_token(_bearer(second_minted)) is None
 
 
 @pytest.mark.django_db

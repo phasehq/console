@@ -4,7 +4,6 @@ token clients that authenticate the way the CLI does."""
 
 from copy import deepcopy
 from datetime import timedelta
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -233,7 +232,3 @@ def refusal(response, status, code):
     assert body["code"] == code, body
     assert isinstance(body["error"], str) and body["error"]
     return body
-
-
-def as_namespace(**values):
-    return SimpleNamespace(**values)

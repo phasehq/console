@@ -950,13 +950,13 @@ def test_graphql_exposes_app_connections_and_their_grants(lab):
 
     result = graphql(
         lab,
-        """query($org: ID!, $workflow: ID!) {
+        """query($org: ID!, $agent: ID!) {
             agentConnections(organisationId: $org) {
                 id serviceType takesPolicy managedPolicies policy
                 app { id name sseEnabled }
                 environments { id name envType }
             }
-            agentWorkflows(organisationId: $org, workflowId: $workflow) {
+            agentWorkflows(organisationId: $org, agentId: $agent) {
                 grants {
                     id temporaryAllows access
                     app { name } environments { name }
@@ -965,7 +965,7 @@ def test_graphql_exposes_app_connections_and_their_grants(lab):
         }""",
         member=lab.approver,
         org=str(lab.organisation.id),
-        workflow=str(lab.workflow.id),
+        agent=str(lab.workflow.agent_id),
     )
 
     assert result.errors is None, result.errors

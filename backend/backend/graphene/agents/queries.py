@@ -122,9 +122,7 @@ def resolve_agents(root, info, organisation_id, agent_id=None):
     return _visible_agents(member, queryset)
 
 
-def resolve_agent_workflows(
-    root, info, organisation_id, agent_id=None, workflow_id=None
-):
+def resolve_agent_workflows(root, info, organisation_id, agent_id=None):
     member = organisation_member(info, organisation_id)
     organisation = member.organisation
     accessible_ids = _accessible_workflow_ids(member, organisation)
@@ -152,19 +150,10 @@ def resolve_agent_workflows(
     )
     if agent_id:
         queryset = queryset.filter(agent_id=agent_id)
-    if workflow_id:
-        queryset = queryset.filter(id=workflow_id)
     return queryset
 
 
-def resolve_agent_memberships(
-    root,
-    info,
-    organisation_id,
-    agent_id,
-    membership_id=None,
-    member_id=None,
-):
+def resolve_agent_memberships(root, info, organisation_id, agent_id):
     member = organisation_member(info, organisation_id)
     require_role(member, "read", "AgentMemberships")
     try:
@@ -187,22 +176,16 @@ def resolve_agent_memberships(
         member__deleted_at__isnull=True,
         deleted_at__isnull=True,
     )
-    if membership_id:
-        queryset = queryset.filter(id=membership_id)
-    if member_id:
-        queryset = queryset.filter(member_id=member_id)
     return queryset.order_by("created_at", "id")
 
 
-def resolve_agent_connections(root, info, organisation_id, connection_id=None):
+def resolve_agent_connections(root, info, organisation_id):
     organisation, _ = organisation_for(
         info, organisation_id, "read", "AgentConnections"
     )
     queryset = AgentConnection.objects.select_related(
         "authentication", "value_updated_by"
     ).filter(organisation=organisation, deleted_at__isnull=True)
-    if connection_id:
-        queryset = queryset.filter(id=connection_id)
     return queryset.order_by("name", "id")
 
 
@@ -212,7 +195,6 @@ def resolve_agent_requests(
     organisation_id,
     request_id=None,
     agent_id=None,
-    workflow_id=None,
     status=None,
     limit=None,
     scope=None,
@@ -246,8 +228,6 @@ def resolve_agent_requests(
         queryset = queryset.filter(id=request_id)
     if agent_id:
         queryset = queryset.filter(workflow__agent_id=agent_id)
-    if workflow_id:
-        queryset = queryset.filter(workflow_id=workflow_id)
     if status:
         status = status.lower()
         if status not in dict(AgentRequest.STATUS_CHOICES):
@@ -457,53 +437,23 @@ def resolve_agent_events(
 
 
 def _service_type(template):
-    # GenericScalar does not recursively apply Graphene's camel-case naming.
-    # Build the public, value-free wire shape explicitly so Console previews
-    # and runtime clients see the same stable contract without exposing an
-    # accidentally added registry key in the future.
-    environment_bindings = []
-    for binding in template["environment_bindings"]:
-        public_binding = {
-            "name": binding["name"],
-            "action": binding["action"],
-            "source": binding["source"],
-            "sensitive": binding["sensitive"],
-            "systemManaged": binding["system_managed"],
-        }
-        if "source_field" in binding:
-            public_binding["sourceField"] = binding["source_field"]
-        environment_bindings.append(public_binding)
     return AgentServiceTemplateType(
         service_type=template["service_type"],
         display_name=template["display_name"],
         protocol=template["protocol"],
         provider=template.get("provider"),
-        proxy_only=template["proxy_only"],
         hosts=template["hosts"],
         host_rules_mode=template["host_rules_mode"],
-        config_schema=template["config_schema"],
-        injection=template["injection"],
-        fields=template["fields"],
-        environment_bindings=environment_bindings,
-        # Decoy formats are value-free pattern strings (e.g. "PHX{rand:base64:37}")
-        # used by the Console to preview what an Agent will see in place of the
-        # real secret material.
-        decoy_format=template.get("decoy_format", {}),
-        credential_providers=template["credential_providers"],
     )
 
 
-def resolve_agent_service_templates(root, info, organisation_id, service_type=None):
+def resolve_agent_service_templates(root, info, organisation_id):
     organisation_for(info, organisation_id, "read", "AgentConnections")
     services = {
         key: value
         for key, value in get_config_registry().services.items()
         if value["credential_providers"]
     }
-    if service_type:
-        service_type = service_type.lower()
-        template = services.get(service_type)
-        return [_service_type(template)] if template else []
     return [_service_type(services[key]) for key in sorted(services)]
 
 
@@ -514,7 +464,7 @@ def resolve_agent_settings(root, info, organisation_id):
     return AgentOrganisationSettings.for_organisation(organisation)
 
 
-def resolve_agent_connection_presets(root, info, organisation_id, preset_id=None):
+def resolve_agent_connection_presets(root, info, organisation_id):
     organisation_for(info, organisation_id, "read", "AgentConnections")
     return [
         AgentConnectionPresetType(
@@ -529,7 +479,6 @@ def resolve_agent_connection_presets(root, info, organisation_id, preset_id=None
             definition=preset["definition"],
         )
         for preset in list_presets()
-        if preset_id in (None, preset["id"])
     ]
 
 

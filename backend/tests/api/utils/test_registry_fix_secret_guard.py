@@ -164,12 +164,6 @@ def test_every_guard_path_rule_names_its_method_and_what_it_stops():
             assert rule["operation"].startswith(service["display_name"])
 
 
-@pytest.mark.parametrize("service_type", ["railway", "render", "postgres"])
-def test_a_service_with_no_call_to_stop_has_no_guard(service_type):
-    assert "secret_guard" not in REGISTRY.get_service(service_type)
-    assert service_type not in REGISTRY.guarded_service_types
-
-
 # AWS
 
 

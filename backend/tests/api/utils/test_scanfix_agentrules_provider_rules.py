@@ -174,8 +174,13 @@ def test_a_gitlab_host_at_the_root_or_one_segment_down_is_taken(gitlab_host, pat
     ],
 )
 def test_a_gitlab_host_two_or_more_segments_down_is_refused(gitlab_host):
-    with pytest.raises(CredentialResolutionError, match="at most one path segment"):
-        _gitlab_config({"gitlab_host": gitlab_host})
+    material = {"gitlab_host": gitlab_host, "gitlab_token": "live-gitlab-token"}
+
+    with pytest.raises(
+        CredentialResolutionError, match="at most one path segment"
+    ) as error:
+        _gitlab_config(material)
+    assert "live-gitlab-token" not in str(error.value)
 
 
 @pytest.mark.parametrize(

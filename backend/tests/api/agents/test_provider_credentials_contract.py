@@ -319,36 +319,32 @@ def _blocked_host_event(contract, *, protocol="http", port=443):
     )
 
 
-def test_graphql_surface_binds_connections_to_provider_credentials():
-    graphql_schema = schema.graphql_schema
-    provider_fields = graphql_schema.get_type("ProviderCredentialsType").fields
-    connection_fields = graphql_schema.get_type("AgentConnectionType").fields
-    grant_fields = graphql_schema.get_type("AgentWorkflowGrantType").fields
-    request_fields = graphql_schema.get_type("AgentRequestType").fields
+@pytest.mark.django_db
+def test_a_saved_credential_counts_the_live_connections_it_backs(contract):
+    connection = _granted_aws_connection(contract)
+    retired = AgentConnection.objects.create(
+        organisation=contract["organisation"],
+        name="AWS retired",
+        service_type="aws",
+        config=connection.config,
+        authentication=connection.authentication,
+        state=AgentConnection.ACTIVE,
+        created_by=contract["member"],
+        updated_by=contract["member"],
+    )
+    retired.deleted_at = timezone.now()
+    retired.save(update_fields=["deleted_at"])
 
-    assert {"revision", "agentConnectionCount"} <= set(provider_fields)
-    assert "authentication" in connection_fields
-    assert set(grant_fields) == {
-        "id",
-        "workflow",
-        "connection",
-        "createdAt",
-        "updatedAt",
-        # Time-limited access, and this Workflow's exceptions to the
-        # Connection's access policy.
-        "createdBy",
-        "expiresAt",
-        "temporaryAllows",
-        # App Connections: the app, its environments and the access by class,
-        # with what the viewer may not see withheld.
-        "app",
-        "environments",
-        "appRestricted",
-        "hiddenEnvironmentCount",
-        "access",
-    }
-    assert {"policy", "managedPolicies", "takesPolicy"} <= set(connection_fields)
-    assert {"credential", "credentialName", "credentialProvider"} <= set(request_fields)
+    result = schema.execute(
+        "query($orgId: ID!) { savedCredentials(orgId: $orgId) { id agentConnectionCount } }",
+        variables={"orgId": str(contract["organisation"].id)},
+        context_value=contract["info"].context,
+    )
+
+    assert result.errors is None, result.errors
+    assert result.data["savedCredentials"] == [
+        {"id": str(connection.authentication_id), "agentConnectionCount": 1}
+    ]
 
 
 @pytest.mark.django_db
@@ -1167,6 +1163,56 @@ def test_allowing_a_host_cannot_adopt_unreviewed_hosts(contract):
     assert str(connection.host_rules_authored_by_id) == str(reviewer.id)
     assert connection.host_rules_approved_by_id is None
     assert len(connection.config["hosts"]) == 3
+
+
+def _connection_elsewhere():
+    organisation = Organisation.objects.create(
+        name="Agent contract elsewhere", identity_key="22" * 32
+    )
+    member = _member(organisation, "elsewhere")
+    credential = ProviderCredentials.objects.create(
+        organisation=organisation, provider="aws", name="AWS", credentials={}
+    )
+    connection = AgentConnection.objects.create(
+        organisation=organisation,
+        name="AWS elsewhere",
+        service_type="aws",
+        config=get_config_registry().validate_service_config("aws", {}),
+        authentication=credential,
+        state=AgentConnection.ACTIVE,
+        created_by=member,
+        updated_by=member,
+    )
+    return member, connection
+
+
+@pytest.mark.django_db
+def test_a_blocked_host_cannot_be_added_to_a_connection_of_another_organisation(
+    contract,
+):
+    _, elsewhere = _connection_elsewhere()
+    config = dict(elsewhere.config)
+
+    with pytest.raises(GraphQLError, match="Agent Connection not found"):
+        _allow_host(contract["info"], _blocked_host_event(contract), elsewhere)
+
+    elsewhere.refresh_from_db()
+    assert elsewhere.config == config
+    assert elsewhere.host_rules_authored_by_id is None
+
+
+@pytest.mark.django_db
+def test_a_blocked_host_of_another_organisation_cannot_be_added_to_a_connection(
+    contract,
+):
+    outsider, connection = _connection_elsewhere()
+    config = dict(connection.config)
+
+    with pytest.raises(GraphQLError, match="access to this organisation"):
+        _allow_host(_info(outsider), _blocked_host_event(contract), connection)
+
+    connection.refresh_from_db()
+    assert connection.config == config
 
 
 def _audited(resource_type, event_type, description):

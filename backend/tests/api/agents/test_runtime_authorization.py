@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 from django.test import RequestFactory
 from django.utils import timezone
+from graphql import GraphQLError
 from rest_framework.test import APIClient
 
 from api.auth import AgentUser
@@ -13,6 +14,7 @@ from api.utils.access.middleware import IsIPAllowed
 from api.models import (
     Agent,
     AgentConnection,
+    AgentMembership,
     AgentRequest,
     AgentToken,
     AgentWorkflow,
@@ -402,25 +404,6 @@ def test_a_token_that_is_no_longer_active_fails_authentication_itself(ended):
 
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "agent_authentication_failed"
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "header",
-    ["HTTP_X_PHASE_SESSION_CREDENTIAL", "HTTP_X_PHASE_AGENT_SESSION_CREDENTIAL"],
-)
-def test_a_leftover_credential_header_changes_nothing(header):
-    runtime = _runtime("leftover-header", ["read"])
-    client = _client(runtime)
-
-    response = client.post(
-        "/v1/agents/runtime/config/",
-        _envelope(runtime),
-        format="json",
-        **{header: "psx_sess_anything"},
-    )
-
-    assert response.status_code == 200, response.content
 
 
 @pytest.mark.django_db
@@ -1060,3 +1043,97 @@ def test_graphql_token_revocation_rolls_back_if_the_generation_cannot_be_moved(
     runtime["token"].refresh_from_db()
     assert runtime["token"].deleted_at is None
     assert _generation(runtime) == 1
+
+
+def _token_holder(runtime, suffix, *, workflows, tokens, assigned=True):
+    """Another member of the runtime's organisation, with the given Workflow
+    and token permissions, assigned to its Workflow or not."""
+
+    role = Role.objects.create(
+        organisation=runtime["organisation"],
+        name=f"Agent token role {suffix}",
+        permissions={
+            "permissions": {"Agents": ["read"]},
+            "agent_permissions": {"AgentWorkflows": workflows, "AgentTokens": tokens},
+        },
+    )
+    user = CustomUser.objects.create_user(
+        username=f"agent-token-{suffix}", email=f"agent-token-{suffix}@example.com"
+    )
+    member = OrganisationMember.objects.create(
+        organisation=runtime["organisation"], user=user, role=role
+    )
+    if assigned:
+        membership = AgentMembership.objects.create(
+            agent=runtime["agent"], member=member, assigned_by=runtime["member"]
+        )
+        AgentWorkflowMembership.objects.create(
+            workflow=runtime["workflow"],
+            agent_membership=membership,
+            assigned_by=runtime["member"],
+        )
+    return member
+
+
+def _revoke(member, runtime):
+    return RevokeAgentTokenMutation.mutate(
+        None, _info(member), token_id=runtime["token"].id
+    )
+
+
+def _token_is_live(runtime):
+    runtime["token"].refresh_from_db()
+    return runtime["token"].deleted_at is None
+
+
+@pytest.mark.django_db
+def test_revoking_a_token_needs_permission_to_delete_tokens():
+    runtime = _runtime("revoke-no-delete", ["read"])
+    member = _token_holder(
+        runtime, "no-delete", workflows=["read"], tokens=["create", "read"]
+    )
+
+    with pytest.raises(GraphQLError, match="permission to delete AgentTokens"):
+        _revoke(member, runtime)
+
+    assert _token_is_live(runtime)
+
+
+@pytest.mark.django_db
+def test_revoking_a_token_needs_access_to_its_workflow():
+    runtime = _runtime("revoke-no-workflow", ["read"])
+    member = _token_holder(
+        runtime,
+        "no-workflow",
+        workflows=["read"],
+        tokens=["create", "read", "delete"],
+        assigned=False,
+    )
+
+    with pytest.raises(GraphQLError, match="permission to read this Workflow"):
+        _revoke(member, runtime)
+
+    assert _token_is_live(runtime)
+
+
+@pytest.mark.django_db
+def test_a_member_of_another_organisation_cannot_revoke_a_token():
+    runtime = _runtime("revoke-cross-org", ["read"])
+    other = _runtime("revoke-cross-org-other", ["read"])
+
+    with pytest.raises(GraphQLError, match="access to this organisation"):
+        _revoke(other["member"], runtime)
+
+    assert _token_is_live(runtime)
+
+
+@pytest.mark.django_db
+def test_reading_a_workflow_is_enough_to_revoke_its_tokens():
+    runtime = _runtime("revoke-read-only", ["read"])
+    member = _token_holder(
+        runtime, "read-only", workflows=["read"], tokens=["read", "delete"]
+    )
+
+    _revoke(member, runtime)
+
+    assert not _token_is_live(runtime)
