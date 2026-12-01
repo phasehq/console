@@ -94,15 +94,15 @@ type Query {
   logStreamProviders: [LogStreamProviderType]
   logStreamSources: [LogStreamSourceType]
   agents(organisationId: ID!, agentId: ID): [AgentType]
-  agentWorkflows(organisationId: ID!, agentId: ID, workflowId: ID): [AgentWorkflowType]
-  agentMemberships(organisationId: ID!, agentId: ID!, membershipId: ID, memberId: ID): [AgentMembershipType]
-  agentConnections(organisationId: ID!, connectionId: ID): [AgentConnectionType]
-  agentRequests(organisationId: ID!, requestId: ID, agentId: ID, workflowId: ID, status: String, limit: Int, scope: String): [AgentRequestType]
+  agentWorkflows(organisationId: ID!, agentId: ID): [AgentWorkflowType]
+  agentMemberships(organisationId: ID!, agentId: ID!): [AgentMembershipType]
+  agentConnections(organisationId: ID!): [AgentConnectionType]
+  agentRequests(organisationId: ID!, requestId: ID, agentId: ID, status: String, limit: Int, scope: String): [AgentRequestType]
   agentRequestReviewerCandidates(organisationId: ID!, requestId: ID!): [OrganisationMemberType!]!
   agentRequestQueue(organisationId: ID!, limit: Int): AgentRequestQueueType!
   agentEvents(organisationId: ID!, cursor: String, before: String, order: String, limit: Int = 100, agentId: ID, workflowId: ID, proxyDecision: String, eventType: String, provider: String, start: DateTime, end: DateTime): AgentEventPageType
-  agentServiceTemplates(organisationId: ID!, serviceType: String): [AgentServiceTemplateType]
-  agentConnectionPresets(organisationId: ID!, presetId: ID): [AgentConnectionPresetType!]!
+  agentServiceTemplates(organisationId: ID!): [AgentServiceTemplateType]
+  agentConnectionPresets(organisationId: ID!): [AgentConnectionPresetType!]!
   agentSettings(organisationId: ID!): AgentSettingsType!
   appAgentAccess(appId: ID!): [AppAgentAccessType!]!
 }
@@ -921,8 +921,28 @@ type AvailableOrgProviderType {
 
 type MfaStatusType {
   enabled: Boolean!
+  totpEnabled: Boolean!
   activatedAt: DateTime
   recoveryCodesRemaining: Int!
+  passkeys: [PasskeyType!]!
+  passkeyRpId: String!
+}
+
+type PasskeyType {
+  id: ID!
+  name: String!
+  credentialId: String!
+  createdAt: DateTime
+  lastUsedAt: DateTime
+  synced: Boolean!
+  kind: String!
+  aaguid: String
+  authenticatorName: String
+  transports: [String!]!
+  backedUp: Boolean!
+  prfEnabled: Boolean!
+  signCount: Float!
+  publicKey: JSONString
 }
 
 type PhaseLicenseType {
@@ -1993,15 +2013,8 @@ type AgentServiceTemplateType {
   displayName: String!
   protocol: String!
   provider: String
-  proxyOnly: Boolean!
   hosts: GenericScalar!
   hostRulesMode: String!
-  configSchema: GenericScalar!
-  injection: GenericScalar!
-  fields: GenericScalar!
-  environmentBindings: GenericScalar!
-  decoyFormat: GenericScalar!
-  credentialProviders: [String]!
 }
 
 """A provider preset that pre-fills the custom HTTP Connection form."""
@@ -2137,9 +2150,24 @@ type Mutation {
   Nothing is enabled until a code verifies via activateMfa.
   """
   enrollMfa: EnrollMfaMutation
-  activateMfa(code: String!): ActivateMfaMutation
-  disableMfa(code: String, recoveryCode: String): DisableMfaMutation
-  regenerateRecoveryCodes(code: String, recoveryCode: String): RegenerateRecoveryCodesMutation
+  activateMfa(code: String!, passkeyCredential: String, recoveryCode: String): ActivateMfaMutation
+
+  """Remove TOTP. Recovery codes go too only if no passkey remains."""
+  disableMfa(code: String, passkeyCredential: String, recoveryCode: String): DisableMfaMutation
+  regenerateRecoveryCodes(code: String, passkeyCredential: String, recoveryCode: String): RegenerateRecoveryCodesMutation
+
+  """Creation options for navigator.credentials.create()."""
+  beginPasskeyRegistration: BeginPasskeyRegistrationMutation
+
+  """Verify and describe a new passkey for review; stores nothing."""
+  inspectPasskeyRegistration(credential: String!): InspectPasskeyRegistrationMutation
+  finishPasskeyRegistration(code: String, credential: String!, name: String!, passkeyCredential: String, recoveryCode: String): FinishPasskeyRegistrationMutation
+
+  """Request options for a passkey proof (sent back as passkeyCredential)."""
+  beginPasskeyVerification: BeginPasskeyVerificationMutation
+
+  """Removing the last factor turns 2FA off and deletes recovery codes."""
+  deletePasskey(code: String, passkeyCredential: String, passkeyId: ID!, recoveryCode: String): DeletePasskeyMutation
   deleteInvitation(inviteId: ID!): DeleteInviteMutation
   createApp(appSeed: String @deprecated(reason: "Legacy KMS is retired; ignored."), appToken: String @deprecated(reason: "Legacy KMS is retired; ignored."), appVersion: Int @deprecated(reason: "Legacy KMS is retired; ignored."), id: ID!, identityKey: String @deprecated(reason: "Legacy KMS is retired; ignored."), name: String!, organisationId: ID!, wrappedKeyShare: String @deprecated(reason: "Legacy KMS is retired; ignored.")): CreateAppMutation
 
@@ -2583,12 +2611,51 @@ type ActivateMfaMutation {
   recoveryCodes: [String]
 }
 
+"""Remove TOTP. Recovery codes go too only if no passkey remains."""
 type DisableMfaMutation {
   ok: Boolean
 }
 
 type RegenerateRecoveryCodesMutation {
   recoveryCodes: [String]
+}
+
+"""Creation options for navigator.credentials.create()."""
+type BeginPasskeyRegistrationMutation {
+  options: JSONString
+}
+
+"""Verify and describe a new passkey for review; stores nothing."""
+type InspectPasskeyRegistrationMutation {
+  passkey: PasskeyCandidateType
+}
+
+"""A verified but not yet stored passkey, for the user to review."""
+type PasskeyCandidateType {
+  credentialId: String!
+  suggestedName: String!
+  kind: String!
+  aaguid: String
+  authenticatorName: String
+  transports: [String!]!
+  synced: Boolean!
+  prfEnabled: Boolean!
+  publicKey: JSONString
+}
+
+type FinishPasskeyRegistrationMutation {
+  passkey: PasskeyType
+  recoveryCodes: [String]
+}
+
+"""Request options for a passkey proof (sent back as passkeyCredential)."""
+type BeginPasskeyVerificationMutation {
+  options: JSONString
+}
+
+"""Removing the last factor turns 2FA off and deletes recovery codes."""
+type DeletePasskeyMutation {
+  ok: Boolean
 }
 
 type DeleteInviteMutation {
@@ -3398,7 +3465,6 @@ type MintAgentTokenMutation {
 type MintedAgentTokenType {
   token: AgentTokenType!
   fullToken: String!
-  bearerToken: String!
 }
 
 type RevokeAgentTokenMutation {
