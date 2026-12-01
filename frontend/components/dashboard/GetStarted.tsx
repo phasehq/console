@@ -18,7 +18,7 @@ import { Button } from '../common/Button'
 import { CliInstallCommands } from './CliInstallCommands'
 import Spinner from '../common/Spinner'
 import { CliCommand } from './CliCommand'
-import { HarnessRunTabs } from './HarnessRunTabs'
+import { PhaseAiGuide } from './PhaseAiGuide'
 import { userHasPermission } from '@/utils/access/permissions'
 
 /** Not started, partly done (amber) or done (green). */
@@ -294,7 +294,8 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
             defaultOpen={!cliDone}
             progress={cliProgress}
           >
-            <div className="space-y-4">
+            {/* Commands read better at a line's width than across the whole page. */}
+            <div className="max-w-4xl space-y-4">
               <div className="text-xs">
                 The Phase CLI brings Phase to your machine. With Phase AI turned on, your AI tools
                 reach your services through Phase, without holding the keys.
@@ -324,10 +325,7 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
                 </div>
               )}
 
-              <div className="space-y-3 text-xs">
-                <div>3. Turn on Phase AI for your AI tool</div>
-                <HarnessRunTabs />
-              </div>
+              <PhaseAiGuide />
 
               <div className="flex gap-3">
                 <Link href="https://docs.phase.dev/cli/install" target="_blank">

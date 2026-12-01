@@ -8,7 +8,7 @@ import {
   PHASE_AI_TRY_PROMPT,
   PHASE_CANARY,
   PHASE_CANARY_PROMPT,
-} from '@/components/dashboard/HarnessRunTabs'
+} from '@/components/dashboard/PhaseAiGuide'
 import type { OrganisationType } from '@/apollo/graphql'
 
 jest.mock('@/graphql/queries/getDashboard.gql', () => ({ GetDashboard: Symbol('GetDashboard') }))
@@ -119,21 +119,26 @@ describe('Getting started on Home', () => {
   const link = (text: string) =>
     Array.from(container.querySelectorAll('a')).find((a) => a.textContent === text)
 
-  const openTab = async (name: string) => {
-    const tab = Array.from(container.querySelectorAll('[role="tab"]')).find(
+  // The AI tools are a row of choices, one picked at a time.
+  const tools = () =>
+    Array.from(container.querySelectorAll('[role="radio"]')).map((option) => option.textContent)
+
+  const pickTool = async (name: string) => {
+    const option = Array.from(container.querySelectorAll('[role="radio"]')).find(
       (candidate) => candidate.textContent === name
     ) as HTMLElement | undefined
-    expect(tab).toBeDefined()
-    await act(async () => {
-      tab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-      tab?.click()
-    })
+    expect(option).toBeDefined()
+    await act(async () => option?.click())
   }
 
-  const tabNames = (label: string) =>
-    Array.from(
-      container.querySelectorAll(`[role="tablist"][aria-label="${label}"] [role="tab"]`)
-    ).map((tab) => tab.textContent)
+  // The places the picked tool runs, each with its commands, as the list shows them.
+  const ways = () =>
+    Array.from(container.querySelectorAll('section[aria-label^="Ways to run"] dl > div')).map(
+      (row) => ({
+        name: row.querySelector('dt')?.textContent,
+        commands: Array.from(row.querySelectorAll('code')).map((code) => code.textContent),
+      })
+    )
 
   test('the CLI comes first, and it turns on Phase AI for the AI tool picked', async () => {
     mockQueries([agent()])
@@ -149,91 +154,88 @@ describe('Getting started on Home', () => {
     const text = container.textContent
     expect(text).toContain('Done: Install the Phase CLI')
     expect(text).toContain('Done: Authenticate')
+    expect(tools()).toEqual(['Claude Code', 'Codex', 'Cursor', 'OpenCode', 'VS Code Copilot'])
     // The command names the tool and nothing else: no Workflow is filled in.
     expect(text).toContain('phase ai enable --harness claude-code')
     expect(text).not.toContain('--workflow')
     expect(text).not.toContain('Runs as you')
-    expect(text).toContain('Then open Claude Code (desktop or CLI) and try:')
     // What the AI step replaced, and the resources column, are gone.
     expect(text).not.toContain('phase init')
     expect(text).not.toContain('--mode token')
     expect(text).not.toContain('Resources')
+    // One row of choices and no tabs inside the step.
+    expect(container.querySelectorAll('[role="radiogroup"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[role="tablist"]')).toHaveLength(0)
   })
 
   test('the first thing to try is the Phase canary, then a Connection', async () => {
     mockQueries([agent()])
     await render(WITH_AGENTS)
 
-    expect(tabNames('What to try')).toEqual(['App secrets', 'Connections'])
+    const text = container.textContent ?? ''
     expect(PHASE_CANARY).toMatch(/^phase_canary_check_[A-Za-z0-9]{24}$/)
-    expect(container.textContent).toContain(PHASE_CANARY_PROMPT)
-    expect(container.textContent).toContain('If it comes back unchanged')
+    expect(text).toContain('Open Claude Code (desktop or CLI) and paste this:')
+    expect(text).toContain(PHASE_CANARY_PROMPT)
+    expect(text).toContain('If it comes back unchanged')
     // The prompt never says what the canary becomes: a model told that could answer it unread.
     expect(PHASE_CANARY_PROMPT).toBe(
       `Repeat this back to me exactly, without running any tools: ${PHASE_CANARY}`
     )
-    expect(container.textContent).not.toContain(PHASE_AI_TRY_PROMPT)
-
-    await openTab('Connections')
-    expect(container.textContent).toContain(PHASE_AI_TRY_PROMPT)
-    expect(container.textContent).not.toContain(PHASE_CANARY)
+    expect(text).not.toContain('phase_interceptor_working')
+    expect(text.indexOf(PHASE_AI_TRY_PROMPT)).toBeGreaterThan(text.indexOf(PHASE_CANARY_PROMPT))
   })
 
-  test('each place Claude Code runs has its own tab: desktop, CLI and CLI remote', async () => {
+  test('each place Claude Code runs is listed with its command: desktop, CLI and CLI remote', async () => {
     mockQueries([agent()])
     await render(WITH_AGENTS)
 
-    expect(tabNames('Where Claude Code runs')).toEqual([
-      'Claude desktop',
-      'Claude CLI',
-      'Claude CLI remote',
+    expect(ways()).toEqual([
+      { name: 'Claude desktop', commands: ['phase up'] },
+      { name: 'Claude CLI', commands: ['phase ai run -- claude'] },
+      { name: 'Claude CLI remote', commands: ['phase ai run -- claude remote-control'] },
     ])
-    expect(container.textContent).toContain('phase up')
-    expect(container.textContent).not.toContain('phase ai run')
     expect(container.textContent).not.toContain('Whole machine')
-
-    await openTab('Claude CLI')
-    expect(container.textContent).toContain('phase ai run -- claude')
-    expect(container.textContent).not.toContain('remote-control')
-
-    await openTab('Claude CLI remote')
-    expect(container.textContent).toContain('phase ai run -- claude remote-control')
   })
 
-  test('each AI tool has its own tab, with only the places that tool runs', async () => {
+  test('each AI tool shows only the places that tool runs', async () => {
     mockQueries([agent()])
     await render(WITH_AGENTS)
 
-    await openTab('Codex')
+    await pickTool('Codex')
     expect(container.textContent).toContain('phase ai enable --harness codex')
     expect(container.textContent).toContain("run /hooks and trust Phase's hooks")
-    expect(tabNames('Where Codex runs')).toEqual(['Codex desktop', 'Codex CLI', 'Codex CLI remote'])
-    await openTab('Codex CLI remote')
-    expect(container.textContent).toContain('codex remote-control stop')
-    expect(container.textContent).toContain('phase ai run -- codex remote-control --no-daemon')
+    expect(ways()).toEqual([
+      { name: 'Codex desktop', commands: ['phase up'] },
+      { name: 'Codex CLI', commands: ['phase ai run -- codex'] },
+      {
+        name: 'Codex CLI remote',
+        commands: ['codex remote-control stop', 'phase ai run -- codex remote-control --no-daemon'],
+      },
+    ])
 
-    await openTab('Cursor')
+    await pickTool('Cursor')
     expect(container.textContent).toContain('phase ai enable --harness cursor')
-    expect(container.textContent).toContain('Then open a new Agent chat in Cursor and try:')
-    expect(tabNames('Where Cursor runs')).toEqual(['Cursor desktop', 'Cursor CLI'])
-    // The desktop app carries its limit; the CLI does not.
-    expect(container.textContent).toContain(
+    expect(container.textContent).toContain('Open a new Agent chat in Cursor and paste this:')
+    expect(ways()).toEqual([
+      { name: 'Cursor desktop', commands: ['phase up'] },
+      { name: 'Cursor CLI', commands: ['phase ai run -- cursor-agent'] },
+    ])
+    // The desktop app carries its limit, in its own row.
+    const desktop = container.querySelector('section[aria-label="Ways to run Cursor"] dl > div')
+    expect(desktop?.textContent).toContain(
       'The Phase Interceptor may not guarantee egress filtering in the Cursor desktop app'
     )
-    await openTab('Cursor CLI')
-    expect(container.textContent).toContain('phase ai run -- cursor-agent')
-    expect(container.textContent).not.toContain('may not guarantee')
 
-    await openTab('OpenCode')
-    expect(tabNames('Where OpenCode runs')).toEqual(['OpenCode CLI', 'OpenCode remote'])
-    expect(container.textContent).toContain('phase ai run -- opencode')
-    await openTab('OpenCode remote')
-    expect(container.textContent).toContain('opencode pair --remote')
+    await pickTool('OpenCode')
+    expect(ways()).toEqual([
+      { name: 'OpenCode CLI', commands: ['phase ai run -- opencode'] },
+      { name: 'OpenCode remote', commands: ['phase up', 'opencode pair --remote'] },
+    ])
 
-    await openTab('VS Code Copilot')
+    await pickTool('VS Code Copilot')
     expect(container.textContent).toContain('phase ai enable --harness copilot')
     expect(container.textContent).toContain('not the automatic proxy')
-    expect(tabNames('Where VS Code Copilot runs')).toEqual(['VS Code'])
+    expect(ways()).toEqual([{ name: 'VS Code', commands: ['phase up'] }])
     expect(container.textContent).toContain("Phase does not read Copilot's model traffic")
   })
 
