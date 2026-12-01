@@ -24,6 +24,9 @@ export function initializePostHog() {
         maskInputOptions: {
           password: true, // Mask password inputs
         },
+        // Pinned client-side: bodies carry TOTP secrets, recovery codes and tokens.
+        recordBody: false,
+        recordHeaders: false,
       },
     })
   }
