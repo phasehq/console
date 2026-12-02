@@ -1,7 +1,6 @@
 /**
  * The credential formats the Phase Interceptor looks for while an Agent has known credential
- * formats on, as the Phase CLI's rule file lists them. Change both together. The CLI's rule
- * for another secrets manager's tokens is left out of this list on purpose.
+ * formats on, as the Phase CLI's rule file lists them. Change both together.
  */
 export const CREDENTIAL_FORMATS: { group: string; formats: string[] }[] = [
   {
