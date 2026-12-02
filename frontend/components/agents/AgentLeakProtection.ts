@@ -98,7 +98,7 @@ const TOOLS: Record<string, string> = {
   claude_code: 'Claude Code',
   codex: 'Codex',
   opencode: 'OpenCode',
-  cursor: 'Cursor',
+  cursor: 'Grok Build',
 }
 
 const CAPTURES: Record<string, string> = { proxy: 'Phase AI proxy', tunnel: 'phase up' }

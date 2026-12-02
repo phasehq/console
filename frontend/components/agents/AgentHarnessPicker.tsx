@@ -3,7 +3,7 @@
 import { RadioGroup } from '@headlessui/react'
 import clsx from 'clsx'
 import { FaCheckCircle } from 'react-icons/fa'
-import { AGENT_HARNESS_META } from '@/components/agents/AgentBrandIcons'
+import { agentHarnessOptions } from '@/components/agents/AgentBrandIcons'
 
 /**
  * Visual harness selector for the Agent dialogs. Values are the lowercase harness
@@ -20,7 +20,7 @@ export function AgentHarnessPicker({
     <RadioGroup value={value.toLowerCase()} onChange={onChange}>
       <RadioGroup.Label className="sr-only">Harness</RadioGroup.Label>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {AGENT_HARNESS_META.map((harness) => (
+        {agentHarnessOptions(value).map((harness) => (
           <RadioGroup.Option
             key={harness.value}
             value={harness.value}

@@ -81,9 +81,10 @@ export const GENERIC_MARK = 'text-neutral-500'
 export const AGENT_HARNESS_META: AgentBrandMeta[] = [
   { value: 'claude_code', label: 'Claude Code', Icon: SiClaude, iconClass: 'text-[#D97757]' },
   { value: 'codex', label: 'Codex', Icon: SiOpenai, iconClass: MONOCHROME_MARK },
+  // Cursor is now named Grok Build. It keeps its value and its mark.
   {
     value: 'cursor',
-    label: 'Cursor',
+    label: 'Grok Build',
     Icon: SiCursor,
     iconClass: MONOCHROME_MARK,
   },
@@ -97,6 +98,18 @@ export const AGENT_HARNESS_META: AgentBrandMeta[] = [
 ]
 
 const FALLBACK_HARNESS = AGENT_HARNESS_META[AGENT_HARNESS_META.length - 1]
+
+/**
+ * Harnesses that are no longer offered for a new Agent. Phase does not read Grok
+ * Build's model traffic, so it is not offered: an Agent that already has it keeps it.
+ */
+const HARNESSES_NOT_OFFERED = ['cursor']
+
+/** What a harness picker offers: every harness still offered, and the one already chosen. */
+export const agentHarnessOptions = (current: string): AgentBrandMeta[] =>
+  AGENT_HARNESS_META.filter(
+    (meta) => !HARNESSES_NOT_OFFERED.includes(meta.value) || meta.value === current.toLowerCase()
+  )
 
 export const agentHarnessMeta = (harnessType: string): AgentBrandMeta =>
   AGENT_HARNESS_META.find((meta) => meta.value === harnessType.toLowerCase()) || FALLBACK_HARNESS

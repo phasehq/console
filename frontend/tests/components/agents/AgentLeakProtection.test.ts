@@ -1,4 +1,4 @@
-import { agentHarnessMeta } from '@/components/agents/AgentBrandIcons'
+import { agentHarnessMeta, agentHarnessOptions } from '@/components/agents/AgentBrandIcons'
 import type { AgentEventRow } from '@/components/agents/AgentEventLogUtils'
 import { describeLeakProtection, leakSecretPath } from '@/components/agents/AgentLeakProtection'
 
@@ -376,12 +376,23 @@ describe('leak protection tone and severity', () => {
   })
 })
 
+describe('harnesses offered for an Agent', () => {
+  test('Grok Build is not offered for a new Agent, and an Agent that has it keeps it', () => {
+    const offered = (current: string) => agentHarnessOptions(current).map((meta) => meta.label)
+    expect(offered('other')).toEqual(['Claude Code', 'Codex', 'OpenCode', 'Other'])
+    expect(offered('claude_code')).toEqual(['Claude Code', 'Codex', 'OpenCode', 'Other'])
+    expect(offered('CURSOR')).toEqual(['Claude Code', 'Codex', 'Grok Build', 'OpenCode', 'Other'])
+    // It is still named wherever an Agent that has it is shown.
+    expect(agentHarnessMeta('cursor').label).toBe('Grok Build')
+  })
+})
+
 describe('leak protection detail rows', () => {
   test('names the tool and how its request reached Phase', () => {
     const tools = ['claude', 'codex', 'opencode', 'cursor'].map(
       (harness) => described({}, { harness }).tool
     )
-    expect(tools).toEqual(['Claude Code', 'Codex', 'OpenCode', 'Cursor'])
+    expect(tools).toEqual(['Claude Code', 'Codex', 'OpenCode', 'Grok Build'])
     // The same names the Agents screens use.
     expect(tools).toEqual(
       ['claude_code', 'codex', 'opencode', 'cursor'].map((type) => agentHarnessMeta(type).label)

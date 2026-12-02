@@ -201,17 +201,10 @@ describe('Getting started on Home', () => {
     expect(container.textContent).toContain('codex remote-control stop')
     expect(container.textContent).toContain('phase ai run -- codex remote-control --no-daemon')
 
-    await openTab('Cursor')
-    expect(container.textContent).toContain('phase ai enable --harness cursor')
-    expect(container.textContent).toContain('Then open a new Agent chat in Cursor and try:')
-    expect(tabNames('Where Cursor runs')).toEqual(['Cursor desktop', 'Cursor CLI'])
-    // The desktop app carries its limit; the CLI does not.
-    expect(container.textContent).toContain(
-      'The Phase Interceptor may not guarantee egress filtering in the Cursor desktop app'
-    )
-    await openTab('Cursor CLI')
-    expect(container.textContent).toContain('phase ai run -- cursor-agent')
-    expect(container.textContent).not.toContain('may not guarantee')
+    // Grok Build, which was Cursor, has no tab: Phase does not read its model traffic.
+    expect(tabNames('AI tools')).toEqual(['Claude Code', 'Codex', 'OpenCode', 'VS Code Copilot'])
+    expect(container.textContent).not.toContain('Cursor')
+    expect(container.textContent).not.toContain('Grok')
 
     await openTab('OpenCode')
     expect(tabNames('Where OpenCode runs')).toEqual(['OpenCode CLI', 'OpenCode remote'])

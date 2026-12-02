@@ -87,25 +87,6 @@ export const HARNESSES: Harness[] = [
     ],
   },
   {
-    id: 'cursor',
-    name: 'Cursor',
-    open: 'open a new Agent chat in Cursor',
-    ways: [
-      {
-        name: 'Cursor desktop',
-        description: "Phase's tunnel reads the Cursor desktop app's traffic. macOS and Linux.",
-        warning:
-          'The Phase Interceptor may not guarantee egress filtering in the Cursor desktop app at the moment. The Cursor CLI is covered.',
-        commands: [{ command: 'up' }],
-      },
-      {
-        name: 'Cursor CLI',
-        description: PROXY_SESSION,
-        commands: [{ command: 'ai run -- cursor-agent' }],
-      },
-    ],
-  },
-  {
     id: 'opencode',
     name: 'OpenCode',
     open: 'start a new OpenCode session',
