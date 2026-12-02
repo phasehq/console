@@ -21,20 +21,23 @@ const withCommands = (text: string) =>
     )
   )
 
-/** The frame of a prompt's code box, and the strip its tabs or title and Copy button sit in. */
+/** The frame of a prompt's code box, and the strip its tabs or title sit in. */
 export const TRY_PROMPT_BOX = 'overflow-hidden rounded-lg border border-neutral-500/30'
 export const TRY_PROMPT_STRIP =
-  'flex items-center justify-between gap-2 border-b border-neutral-500/30 bg-zinc-200/70 pr-1.5 dark:bg-zinc-800/80'
+  'flex items-center border-b border-neutral-500/30 bg-zinc-200/70 dark:bg-zinc-800/80'
 
-/** One prompt, then what should happen when it is sent. */
+/** One prompt with its Copy button, then what should happen when it is sent. */
 export function TryPromptBody({ item, logsHref }: { item: TryPrompt; logsHref: string }) {
   return (
     <>
-      <div className="flex gap-2.5 bg-white/70 px-4 py-3.5 font-mono text-xs leading-6 text-zinc-900 dark:bg-zinc-950/40 dark:text-zinc-100">
+      <div className="flex items-start gap-2.5 bg-white/70 py-3.5 pl-4 pr-2 font-mono text-xs leading-6 text-zinc-900 dark:bg-zinc-950/40 dark:text-zinc-100">
         <span aria-hidden="true" className="select-none text-emerald-600 dark:text-emerald-400">
           ›
         </span>
-        <p className="min-w-0 whitespace-pre-wrap break-words">{item.prompt}</p>
+        <p className="min-w-0 flex-1 whitespace-pre-wrap break-words">{item.prompt}</p>
+        <div className="-my-1.5 shrink-0 font-sans">
+          <CopyButton value={item.prompt} buttonVariant="ghost" title="Copy prompt" />
+        </div>
       </div>
       <div className="flex gap-2.5 border-t border-neutral-500/20 px-4 py-3 text-xs leading-5 text-neutral-500">
         <FaCheckCircle
@@ -67,7 +70,6 @@ export function TryPromptBody({ item, logsHref }: { item: TryPrompt; logsHref: s
  */
 export function AgentTryPrompts({ logsHref }: { logsHref: string }) {
   const [selected, setSelected] = useState(0)
-  const current = AGENT_TRY_PROMPTS[selected]
 
   return (
     <section aria-label="Try this in your Agent" className={clsx(agentCardSurface(), 'p-4')}>
@@ -84,13 +86,18 @@ export function AgentTryPrompts({ logsHref }: { logsHref: string }) {
       <Tab.Group selectedIndex={selected} onChange={setSelected}>
         <div className={clsx(TRY_PROMPT_BOX, 'mt-3')}>
           <div className={TRY_PROMPT_STRIP}>
-            <Tab.List aria-label="Prompts" className="flex min-w-0 overflow-x-auto">
+            {/* No negative margin on a tab: a strip that scrolls sideways would then
+                scroll down by that pixel too. */}
+            <Tab.List
+              aria-label="Prompts"
+              className="scrollbar-hide flex min-w-0 overflow-x-auto overflow-y-hidden"
+            >
               {AGENT_TRY_PROMPTS.map((item) => (
                 <Tab as={Fragment} key={item.name}>
                   {({ selected: active }) => (
                     <button
                       className={clsx(
-                        'ease -mb-px flex shrink-0 items-center gap-2 border-b-2 px-3.5 py-2.5 text-xs font-medium outline-none transition focus:outline-none',
+                        'ease flex shrink-0 items-center gap-2 border-b-2 px-3.5 py-2.5 text-xs font-medium outline-none transition focus:outline-none',
                         active
                           ? 'border-emerald-500 text-zinc-900 dark:text-zinc-100'
                           : 'border-transparent text-neutral-500 hover:text-zinc-900 dark:hover:text-zinc-100'
@@ -107,9 +114,6 @@ export function AgentTryPrompts({ logsHref }: { logsHref: string }) {
                 </Tab>
               ))}
             </Tab.List>
-            <div className="shrink-0">
-              <CopyButton value={current.prompt} buttonVariant="ghost" title="Copy prompt" />
-            </div>
           </div>
 
           <Tab.Panels>

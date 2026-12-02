@@ -209,11 +209,6 @@ export function AgentSettings({
             <div className={clsx(TRY_PROMPT_BOX, 'mt-4')}>
               <div className={TRY_PROMPT_STRIP}>
                 <span className="px-3.5 py-2.5 text-xs font-medium">{FORMAT_CANARY_TRY.name}</span>
-                <CopyButton
-                  value={FORMAT_CANARY_TRY.prompt}
-                  buttonVariant="ghost"
-                  title="Copy prompt"
-                />
               </div>
               <TryPromptBody item={FORMAT_CANARY_TRY} logsHref={logsHref} />
             </div>
