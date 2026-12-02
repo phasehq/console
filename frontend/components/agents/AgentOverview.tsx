@@ -18,6 +18,7 @@ import { Button } from '@/components/common/Button'
 import { GetAgentMemberships } from '@/graphql/queries/agents/getAgentMemberships.gql'
 import { agentRequestKindLabel } from '@/components/agents/AgentEnums'
 import type { MeshRequestChip } from '@/components/agents/AgentMeshUtils'
+import { AgentTryPrompts } from '@/components/agents/AgentTryPrompts'
 import {
   AgentRequestDeadline,
   AgentRequestKindIcon,
@@ -186,6 +187,7 @@ export function AgentOverview({
   canReadTokens,
   canReadMembers,
   globalAccessMembers = [],
+  seen = false,
   now,
   onOpenTab,
 }: {
@@ -199,6 +201,8 @@ export function AgentOverview({
   canReadMembers: boolean
   /** Owners and admins, as the Members tab counts them beside the assigned members. */
   globalAccessMembers?: OverviewGlobalMember[]
+  /** Whether the Agent has ever connected. Until then the prompts to try come first. */
+  seen?: boolean
   now: number
   onOpenTab: (tab: AgentOverviewTab) => void
 }) {
@@ -268,6 +272,8 @@ export function AgentOverview({
           onViewAll={() => onOpenTab('Workflows')}
         />
       )}
+
+      {!seen && <AgentTryPrompts />}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <SummaryCard
@@ -356,6 +362,8 @@ export function AgentOverview({
           )}
         </SummaryCard>
       </div>
+
+      {seen && <AgentTryPrompts />}
     </div>
   )
 }

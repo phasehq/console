@@ -3,6 +3,12 @@ import { createRoot, type Root } from 'react-dom/client'
 import { useQuery } from '@apollo/client'
 import { AgentOverview } from '@/components/agents/AgentOverview'
 import type { MeshRequestChip } from '@/components/agents/AgentMeshUtils'
+import {
+  PHASE_APP_PROMPT,
+  PHASE_CANARY,
+  PHASE_CANARY_PROMPT,
+  THIRD_PARTY_PROMPT,
+} from '@/utils/agents/tryPrompts'
 
 jest.mock('@/graphql/queries/agents/getAgentMemberships.gql', () => ({
   GetAgentMemberships: Symbol('GetAgentMemberships'),
@@ -10,6 +16,10 @@ jest.mock('@/graphql/queries/agents/getAgentMemberships.gql', () => ({
 jest.mock('@apollo/client', () => ({
   ...jest.requireActual('@apollo/client'),
   useQuery: jest.fn(),
+}))
+jest.mock('@/components/common/CopyButton', () => ({
+  __esModule: true,
+  default: ({ value }: { value: string }) => <button type="button">stub-copy:{value}</button>,
 }))
 jest.mock('next/link', () => ({
   __esModule: true,
@@ -223,6 +233,64 @@ describe('AgentOverview', () => {
     await render()
 
     expect(container.querySelector('section[aria-label="Pending requests"]')).toBeNull()
+  })
+
+  describe('prompts to try', () => {
+    const box = () => card('Try this in your Agent')
+    const tabs = () => Array.from(box().querySelectorAll<HTMLElement>('[role="tab"]'))
+    // The panels of the other tabs stay in the page, empty.
+    const panel = () =>
+      Array.from(box().querySelectorAll('[role="tabpanel"]')).find((item) => item.textContent)!
+    const open = async (name: string) =>
+      act(async () =>
+        tabs()
+          .find((tab) => tab.textContent!.startsWith(name))!
+          .click()
+      )
+
+    test('opens on the canary check, marked as the one to try first', async () => {
+      await render()
+
+      expect(tabs().map((tab) => tab.textContent)).toEqual([
+        'Canary testTry this first',
+        'Connect Phase apps',
+        'Connect third-party services',
+      ])
+      expect(tabs()[0].getAttribute('aria-selected')).toBe('true')
+      expect(panel().textContent).toContain(PHASE_CANARY_PROMPT)
+    })
+
+    test('never says what the canary is replaced with', async () => {
+      await render()
+
+      expect(box().textContent).not.toContain('phase_interceptor_working')
+      expect(box().textContent).not.toMatch(/decoy/i)
+    })
+
+    test('shows one prompt at a time, and copies the one on show', async () => {
+      await render()
+      await open('Connect Phase apps')
+
+      expect(panel().textContent).toContain(PHASE_APP_PROMPT)
+      expect(panel().textContent).not.toContain(PHASE_CANARY)
+      expect(box().textContent).toContain(`stub-copy:${PHASE_APP_PROMPT}`)
+
+      await open('Connect third-party services')
+      expect(box().textContent).toContain(`stub-copy:${THIRD_PARTY_PROMPT}`)
+    })
+
+    test('comes before the summary until the Agent has connected, after it from then on', async () => {
+      const order = () =>
+        Array.from(container.querySelectorAll('section[aria-label]')).map((section) =>
+          section.getAttribute('aria-label')
+        )
+
+      await render()
+      expect(order()).toEqual(['Try this in your Agent', 'Workflows', 'Tokens', 'Members'])
+
+      await render({ seen: true })
+      expect(order()).toEqual(['Workflows', 'Tokens', 'Members', 'Try this in your Agent'])
+    })
   })
 
   test('says when tokens and members are restricted, without querying members', async () => {

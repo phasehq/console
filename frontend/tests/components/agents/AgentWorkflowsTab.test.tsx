@@ -272,10 +272,9 @@ describe('Agent page', () => {
     expect(section('Default').textContent).toContain('default-')
     expect(section('Incident response').querySelectorAll('li')).toHaveLength(2)
 
-    // A Workflow without grants offers the setup prompt inline; the full panel is for first runs.
+    // A Workflow without grants offers the setup prompt inline.
     expect(section('Cost reports').textContent).toContain('No Connections granted')
     expect(section('Cost reports').textContent).toContain('Copy setup prompt')
-    expect(container.textContent).not.toContain('Try this in your Agent')
   })
 
   test('an app grant names the app and environments, when it ends and until when it may write', async () => {
@@ -362,7 +361,7 @@ describe('Agent page', () => {
     expect(some.textContent).toContain("orders · Development+1 more you can't access")
   })
 
-  test('shows the setup prompt panel once while no Workflow has a Connection', async () => {
+  test('offers the setup prompt in every Workflow that has no Connection', async () => {
     mockDetail([
       workflow('default-workflow', 'Default', '2026-09-01T00:00:00Z', []),
       workflow('releases', 'Releases', '2026-09-02T00:00:00Z', []),
@@ -370,8 +369,9 @@ describe('Agent page', () => {
 
     await render('workflows')
 
-    expect(container.textContent?.match(/Try this in your Agent/g)).toHaveLength(1)
-    expect(container.textContent).not.toContain('Copy setup prompt')
+    expect(container.textContent?.match(/Copy setup prompt/g)).toHaveLength(2)
+    // The prompts to try live on the Overview tab.
+    expect(container.textContent).not.toContain('Try this in your Agent')
   })
 
   test('lists each pending request in its Workflow, above the grants', async () => {

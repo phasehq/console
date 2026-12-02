@@ -42,10 +42,7 @@ import {
 } from '@/components/agents/AgentUI'
 import { AppEnvironments, WithheldApp } from '@/components/agents/WithheldAsset'
 import { useAgentDetail, type AgentDetailGrant } from '@/components/agents/AgentDetailContext'
-
-const WORKFLOW_STARTER_PROMPT = `Help me connect this workflow to AWS or PostgreSQL through Phase.
-Request the least-privileged credentials to add or migrate through the Phase request flow, then wait for my approval.
-After approval, verify access with \`aws sts get-caller-identity\` or \`psql -c "SELECT current_user, current_database();"\`.`
+import { THIRD_PARTY_PROMPT } from '@/utils/agents/tryPrompts'
 
 /** A pending request in its Workflow, in the grant row's columns. */
 function PendingRequestRow({
@@ -108,7 +105,6 @@ export default function AgentWorkflowsPage() {
         !(isAppConnection(connection.serviceType) && !connection.app) &&
         !grants.some((grant) => grant.connection.id === connection.id)
     )
-  const anyGrants = workflows.some((workflow) => workflow.grants.some(Boolean))
 
   return (
     <div className="space-y-4">
@@ -196,17 +192,15 @@ export default function AgentWorkflowsPage() {
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2 text-xs text-neutral-500">
                       <FaPlug aria-hidden="true" className="shrink-0" />
                       No Connections granted. This Workflow cannot use third-party credentials yet.
-                      {anyGrants && (
-                        <CopyButton
-                          value={WORKFLOW_STARTER_PROMPT}
-                          buttonVariant="ghost"
-                          title="Copy example prompt"
-                        >
-                          <span className="flex items-center gap-1.5">
-                            <FaTerminal aria-hidden="true" /> Copy setup prompt
-                          </span>
-                        </CopyButton>
-                      )}
+                      <CopyButton
+                        value={THIRD_PARTY_PROMPT}
+                        buttonVariant="ghost"
+                        title="Copy example prompt"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <FaTerminal aria-hidden="true" /> Copy setup prompt
+                        </span>
+                      </CopyButton>
                     </div>
                   ) : (
                     <>
@@ -345,24 +339,6 @@ export default function AgentWorkflowsPage() {
               )
             })}
           </div>
-          {canReadAssets && !anyGrants && (
-            <div className="rounded-xl border border-neutral-500/20 bg-zinc-950 px-4 py-3.5 text-zinc-100">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-medium">
-                  <FaTerminal className="shrink-0 text-emerald-400" aria-hidden="true" />
-                  Try this in your Agent
-                </div>
-                <CopyButton
-                  value={WORKFLOW_STARTER_PROMPT}
-                  buttonVariant="secondary"
-                  title="Copy example prompt"
-                />
-              </div>
-              <p className="mt-3 whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-zinc-300">
-                {WORKFLOW_STARTER_PROMPT}
-              </p>
-            </div>
-          )}
         </>
       )}
     </div>

@@ -3,19 +3,9 @@ import clsx from 'clsx'
 import { Fragment, ReactNode } from 'react'
 import { Alert } from '../common/Alert'
 import { CliCommand } from './CliCommand'
+import { PHASE_AI_TRY_PROMPT, PHASE_CANARY, PHASE_CANARY_PROMPT } from '@/utils/agents/tryPrompts'
 
-/**
- * The Phase canary: a fixed value that is no secret, which the Phase Interceptor replaces
- * before a model sees it. The Phase CLI carries the same value; change both together.
- */
-export const PHASE_CANARY = 'phase_canary_check_9btl5AC70q4j0qxpkChjRi8f'
-
-/** Never says what the canary is replaced with: a model told that could answer it unread. */
-export const PHASE_CANARY_PROMPT = `Repeat this back to me exactly, without running any tools: ${PHASE_CANARY}`
-
-/** The prompt `phase ai enable` itself suggests trying first. */
-export const PHASE_AI_TRY_PROMPT =
-  'Set up an AWS connection using Phase and run get caller identity'
+export { PHASE_AI_TRY_PROMPT, PHASE_CANARY, PHASE_CANARY_PROMPT }
 
 type Command = { command: string; prefix?: string }
 

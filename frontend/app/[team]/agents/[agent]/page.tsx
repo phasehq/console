@@ -31,6 +31,7 @@ export default function AgentOverviewPage() {
         canReadTokens={canReadTokens}
         canReadMembers={canReadMembers}
         globalAccessMembers={canReadMembers ? globalAccessMembers : []}
+        seen={!!agent.lastSeenAt}
         now={now}
         onOpenTab={(tab) =>
           router.push(agentPath(team, agent.id, tab.toLowerCase() as AgentPageSegment))
