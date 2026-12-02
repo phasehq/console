@@ -847,6 +847,32 @@ describe('AgentEventLog leak protection', () => {
     expect(container.textContent).not.toContain('Allow host')
   })
 
+  test('shows a replaced canary as Working, in green', async () => {
+    await renderLog([
+      leak('canary', 6, {
+        outcome: 'canary',
+        reason: 'canary_replaced',
+        detail: {
+          mode: 'censor',
+          harness: 'claude',
+          capture: 'proxy',
+          labels: 'phase_interceptor_working',
+        },
+      }),
+    ])
+
+    expect(cells('canary').slice(3, 6)).toEqual([
+      'Replaced the Phase canary in a request to api.anthropic.comClaude Code · Phase AI proxy',
+      'Allow',
+      'Working',
+    ])
+    expect(headline('canary').className).toContain('text-emerald-700')
+    const working = Array.from(row('canary').querySelectorAll('span')).find(
+      (element) => element.textContent === 'Working'
+    )!
+    expect(working.className).toContain('bg-emerald-500/10')
+  })
+
   test('colours a row by its tone and marks its severity', async () => {
     await renderLog([
       CENSORED,

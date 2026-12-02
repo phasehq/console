@@ -233,6 +233,8 @@ def _without_later_additions(text):
     # The caller's own ids; test_caller_identity checks their values.
     assert set(body.pop("organisation")) == {"id"}
     assert body.pop("principal")["type"] in {"agent", "user"}
+    # Known credential formats are off until a member turns them on.
+    assert body.pop("leakProtection") == {"credentialFormats": False}
     for connection in body["connections"]:
         if connection["protocol"] == "http":
             assert connection.pop("policy") == _UNRESTRICTED_POLICY

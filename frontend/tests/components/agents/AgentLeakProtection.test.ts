@@ -726,6 +726,45 @@ describe('leak protection placeholders', () => {
   })
 })
 
+describe('a replaced canary', () => {
+  const CANARY = { outcome: 'canary', reason: 'canary_replaced' }
+  const detail = { mode: 'censor', harness: 'claude', capture: 'proxy' }
+
+  test('reads as working, in the tone of good news, and counts no secret', () => {
+    const leak = described(CANARY, { ...detail, labels: 'phase_interceptor_working' })
+
+    expect(leak.headline).toBe('Replaced the Phase canary in a request to api.anthropic.com')
+    expect(leak.outcome).toBe('Working')
+    expect(leak.tone).toBe('success')
+    expect(leak.severity).toBeNull()
+    expect(leak.placeholders).toEqual([])
+    expect(leak.rows).toEqual([
+      { label: 'Tool', lines: ['Claude Code'] },
+      { label: 'Captured by', lines: ['Phase AI proxy'] },
+      { label: 'Mode', lines: ['Censor'] },
+      { label: 'Shows', lines: ["Phase is reading this tool's model traffic"] },
+    ])
+  })
+
+  test('names the formats canary as its own check, and both when a request held both', () => {
+    expect(headline(CANARY, { labels: 'phase_formats_working' })).toBe(
+      'Replaced the credential formats canary in a request to api.anthropic.com'
+    )
+    expect(row('Shows', CANARY, { labels: 'phase_formats_working' })).toEqual([
+      'Known credential formats are being looked for',
+    ])
+    expect(headline(CANARY, { labels: 'phase_interceptor_working,phase_formats_working' })).toBe(
+      'Replaced the Phase canary and the credential formats canary in a request to api.anthropic.com'
+    )
+  })
+
+  test('a canary this Console has no name for still reads as one', () => {
+    expect(headline(CANARY, { labels: 'phase_later_working' })).toBe(
+      'Replaced a canary in a request to api.anthropic.com'
+    )
+  })
+})
+
 describe('other events', () => {
   test('an event of another type is not described here', () => {
     for (const eventType of [

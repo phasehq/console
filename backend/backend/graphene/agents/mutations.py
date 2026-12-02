@@ -374,6 +374,7 @@ class UpdateAgentMutation(graphene.Mutation):
         name = graphene.String()
         harness_type = graphene.String()
         status = graphene.String()
+        detect_credential_formats = graphene.Boolean()
 
     agent = graphene.Field(AgentType, required=True)
 
@@ -400,6 +401,8 @@ class UpdateAgentMutation(graphene.Mutation):
             if state not in dict(Agent.STATUS_CHOICES):
                 raise GraphQLError("Unsupported Agent status")
             fields["status"] = state
+        if changes.get("detect_credential_formats") is not None:
+            fields["detect_credential_formats"] = changes["detect_credential_formats"]
         with transaction.atomic():
             # Locked and saved by field, so an Agent deleted since the check
             # above stays deleted.
@@ -407,8 +410,12 @@ class UpdateAgentMutation(graphene.Mutation):
             for name, value in fields.items():
                 setattr(agent, name, value)
             _clean_save(agent, update_fields=[*fields, "updated_at"])
-        if agent.status == Agent.DISABLED:
+        # A running proxy takes what it looks for from its next config.
+        if agent.status == Agent.DISABLED or "detect_credential_formats" in fields:
             move_config_generation(agent.workflows.values_list("id", flat=True))
+        changed = {}
+        if "detect_credential_formats" in fields:
+            changed["detect_credential_formats"] = agent.detect_credential_formats
         _audit(
             info,
             agent.organisation,
@@ -417,6 +424,7 @@ class UpdateAgentMutation(graphene.Mutation):
             agent,
             f"Updated Agent '{agent.name}'",
             name=agent.name,
+            **changed,
         )
         return cls(agent=agent)
 

@@ -19,6 +19,7 @@ import { GetAgentMemberships } from '@/graphql/queries/agents/getAgentMembership
 import { agentRequestKindLabel } from '@/components/agents/AgentEnums'
 import type { MeshRequestChip } from '@/components/agents/AgentMeshUtils'
 import { AgentTryPrompts } from '@/components/agents/AgentTryPrompts'
+import { agentPath } from '@/utils/agents/routes'
 import {
   AgentRequestDeadline,
   AgentRequestKindIcon,
@@ -273,7 +274,7 @@ export function AgentOverview({
         />
       )}
 
-      {!seen && <AgentTryPrompts />}
+      {!seen && <AgentTryPrompts logsHref={agentPath(team, agentId, 'logs')} />}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <SummaryCard
@@ -363,7 +364,7 @@ export function AgentOverview({
         </SummaryCard>
       </div>
 
-      {seen && <AgentTryPrompts />}
+      {seen && <AgentTryPrompts logsHref={agentPath(team, agentId, 'logs')} />}
     </div>
   )
 }

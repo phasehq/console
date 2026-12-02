@@ -33,7 +33,10 @@ from api.utils.agent_credentials import (
 from api.utils.agents import create_agent_with_default_workflow, mint_agent_token
 from api.utils.rest import get_agent_token
 from api.views.agents.base import AgentCaller
-from backend.graphene.agents.mutations import RevokeAgentTokenMutation
+from backend.graphene.agents.mutations import (
+    RevokeAgentTokenMutation,
+    UpdateAgentMutation,
+)
 
 
 CLIENT = {
@@ -1003,6 +1006,31 @@ def test_credential_resolution_locks_the_workflow_the_token_and_the_grant():
 
 def _generation(runtime):
     return AgentWorkflow.objects.get(pk=runtime["workflow"].pk).config_generation
+
+
+@pytest.mark.django_db
+def test_config_says_whether_known_credential_formats_are_looked_for():
+    runtime = _runtime("credential-formats", ["read"])
+    client = _client(runtime)
+
+    def sent():
+        response = client.post(
+            "/v1/agents/runtime/config/", _envelope(runtime), format="json"
+        )
+        assert response.status_code == 200, response.content
+        return response.json()["leakProtection"]
+
+    # Off until a member turns it on: only secrets stored in Phase are looked for.
+    assert sent() == {"credentialFormats": False}
+
+    UpdateAgentMutation.mutate(
+        None,
+        _info(runtime["member"]),
+        agent_id=runtime["agent"].id,
+        detect_credential_formats=True,
+    )
+
+    assert sent() == {"credentialFormats": True}
 
 
 @pytest.mark.django_db

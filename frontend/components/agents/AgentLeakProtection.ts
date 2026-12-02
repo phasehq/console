@@ -11,7 +11,7 @@ import { listWords } from '@/utils/agents/appAccess'
 
 export const LEAK_PROTECTION_EVENT = 'leak_protection'
 
-export type LeakTone = 'danger' | 'warning' | 'neutral'
+export type LeakTone = 'danger' | 'warning' | 'neutral' | 'success'
 
 export type LeakDetailRow = { label: string; lines: string[] }
 
@@ -110,6 +110,22 @@ const OUTCOMES: Record<string, string> = {
   denied: 'Blocked',
   unread: 'Not read',
   bypass: 'Reading paused',
+  canary: 'Working',
+}
+
+/**
+ * The canaries, by the label an event names them with: fixed values that are no secret,
+ * which a person sends through an AI tool to see that Phase replaces them.
+ */
+const CANARIES: Record<string, { name: string; shows: string }> = {
+  phase_interceptor_working: {
+    name: 'the Phase canary',
+    shows: "Phase is reading this tool's model traffic",
+  },
+  phase_formats_working: {
+    name: 'the credential formats canary',
+    shows: 'Known credential formats are being looked for',
+  },
 }
 
 const SEVERITY_TONES: Record<string, LeakTone> = {
@@ -356,7 +372,12 @@ export const describeLeakProtection = (event: AgentEventRow): LeakProtection | n
   ).some((key) => given(detail, key) !== null)
   const replaced = given(detail, 'replacedCount') ?? (counts ? inventory + redactions : null)
 
+  const canaries = outcome === 'canary' ? list(detail, 'labels').map(lower) : []
+  const sent = canaries.flatMap((label) => (CANARIES[label] ? [CANARIES[label]] : []))
+
   const headline = (() => {
+    if (outcome === 'canary')
+      return `Replaced ${listWords(sent.map(({ name }) => name)) || 'a canary'} in ${to}`
     if (outcome === 'denied') {
       const where = listWords(places.map((place) => BLOCKED_PLACES[place] ?? `its ${words(place)}`))
       return `Blocked ${to} with ${someSecrets(found)} in ${where || 'it'}`
@@ -419,12 +440,14 @@ export const describeLeakProtection = (event: AgentEventRow): LeakProtection | n
         }`
       : ''
   )
-  add(
-    'Token formats',
-    list(detail, 'labels')
-      .map((label) => LABELS[label.toLowerCase()] ?? sentence(label))
-      .join(', ')
-  )
+  add('Shows', ...sent.map(({ shows }) => shows))
+  if (outcome !== 'canary')
+    add(
+      'Token formats',
+      list(detail, 'labels')
+        .map((label) => LABELS[label.toLowerCase()] ?? sentence(label))
+        .join(', ')
+    )
   add('Not reading for', window ? pause(window) : '')
   // The other headlines say the reason themselves.
   if (['denied', 'censored', 'observed', 'reported'].includes(outcome))
@@ -444,11 +467,13 @@ export const describeLeakProtection = (event: AgentEventRow): LeakProtection | n
   return {
     headline,
     tone:
-      outcome === 'denied' || severity === 'high'
-        ? 'danger'
-        : outcome === 'unread' || outcome === 'bypass'
-          ? 'warning'
-          : 'neutral',
+      outcome === 'canary'
+        ? 'success'
+        : outcome === 'denied' || severity === 'high'
+          ? 'danger'
+          : outcome === 'unread' || outcome === 'bypass'
+            ? 'warning'
+            : 'neutral',
     severity: severity
       ? {
           label: `${sentence(severity)} severity`,

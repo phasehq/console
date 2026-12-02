@@ -4,13 +4,21 @@ import clsx from 'clsx'
 import { FaPause, FaPlay, FaServer } from 'react-icons/fa'
 import { Button } from '@/components/common/Button'
 import CopyButton from '@/components/common/CopyButton'
+import { ToggleSwitch } from '@/components/common/ToggleSwitch'
 import { agentHarnessMeta } from '@/components/agents/AgentBrandIcons'
 import {
   AgentHarnessDialog,
   AgentNameField,
   DeleteAgentDialog,
 } from '@/components/agents/AgentDialogs'
-import { AgentTime, agentCardSurface } from '@/components/agents/AgentUI'
+import {
+  TRY_PROMPT_BOX,
+  TRY_PROMPT_STRIP,
+  TryPromptBody,
+} from '@/components/agents/AgentTryPrompts'
+import { AgentBadge, AgentTime, agentCardSurface } from '@/components/agents/AgentUI'
+import { CREDENTIAL_FORMATS } from '@/utils/agents/credentialFormats'
+import { FORMAT_CANARY_TRY } from '@/utils/agents/tryPrompts'
 
 type SettingsAgent = {
   id: string
@@ -18,6 +26,7 @@ type SettingsAgent = {
   harnessType: string
   createdAt?: string | null
   lastSeenAt?: string | null
+  detectCredentialFormats?: boolean | null
   createdBy?: { fullName?: string | null; email?: string | null } | null
 }
 
@@ -58,14 +67,42 @@ function SettingRow({
   )
 }
 
-/** The Agent's Settings tab: what it is, how its credentials are kept, and the switches that stop it. */
+/** One thing leak protection looks for: its name and what it covers, then its state or switch. */
+function ProtectionRow({
+  title,
+  description,
+  control,
+  children,
+}: {
+  title: string
+  description: string
+  control: React.ReactNode
+  children?: React.ReactNode
+}) {
+  return (
+    <div className="px-4 py-3">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="text-sm font-medium">{title}</div>
+          <p className="mt-0.5 text-xs text-neutral-500">{description}</p>
+        </div>
+        <div className="shrink-0">{control}</div>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/** The Agent's Settings tab: what it is, what Phase keeps from its model, how its credentials are kept, and the switches that stop it. */
 export function AgentSettings({
   agent,
   active,
   canUpdate,
   canDelete,
   updating,
+  logsHref,
   onToggleStatus,
+  onToggleFormats,
   onDeleted,
 }: {
   agent: SettingsAgent
@@ -73,12 +110,16 @@ export function AgentSettings({
   canUpdate: boolean
   canDelete: boolean
   updating: boolean
+  /** The Agent's Logs tab, where a replaced check value shows. */
+  logsHref: string
   onToggleStatus: () => void
+  onToggleFormats: () => void
   onDeleted: () => void
 }) {
   const harness = agentHarnessMeta(agent.harnessType)
   const HarnessIcon = harness.Icon
   const creator = agent.createdBy?.fullName || agent.createdBy?.email || 'Unknown'
+  const formats = !!agent.detectCredentialFormats
 
   return (
     <div className="space-y-8">
@@ -128,6 +169,56 @@ export function AgentSettings({
             {agent.lastSeenAt ? <AgentTime value={agent.lastSeenAt} /> : 'Never seen'}
           </SettingRow>
         </dl>
+      </section>
+
+      <section aria-label="Leak protection" className="space-y-3">
+        <SectionHeader
+          title="Leak protection"
+          description="What Phase replaces in what this Agent's AI tool sends to its model, before the model sees it."
+        />
+        <div className={clsx(agentCardSurface(), 'divide-y divide-neutral-500/15')}>
+          <ProtectionRow
+            title="Secrets stored in Phase"
+            description="The values of the secrets this Agent can reach in Phase, and Phase's own tokens."
+            control={<AgentBadge tone="green">Always on</AgentBadge>}
+          />
+          <ProtectionRow
+            title="Known credential formats"
+            description="Also replace values that have the format of a well-known service's credentials, even when they are not stored in Phase. While this is off, a value that only looks like a credential, such as the password in a development connection string, is left alone."
+            control={
+              <ToggleSwitch
+                value={formats}
+                onToggle={onToggleFormats}
+                disabled={!canUpdate || updating}
+                label="Known credential formats"
+              />
+            }
+          >
+            <dl className="mt-3 space-y-2">
+              {CREDENTIAL_FORMATS.map(({ group, formats: names }) => (
+                <div key={group} className="flex flex-col gap-1 sm:flex-row sm:gap-4">
+                  <dt className="w-32 shrink-0 pt-0.5 text-xs text-neutral-500">{group}</dt>
+                  <dd className="flex min-w-0 flex-wrap items-start gap-1">
+                    {names.map((name) => (
+                      <AgentBadge key={name}>{name}</AgentBadge>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <div className={clsx(TRY_PROMPT_BOX, 'mt-4')}>
+              <div className={TRY_PROMPT_STRIP}>
+                <span className="px-3.5 py-2.5 text-xs font-medium">{FORMAT_CANARY_TRY.name}</span>
+                <CopyButton
+                  value={FORMAT_CANARY_TRY.prompt}
+                  buttonVariant="ghost"
+                  title="Copy prompt"
+                />
+              </div>
+              <TryPromptBody item={FORMAT_CANARY_TRY} logsHref={logsHref} />
+            </div>
+          </ProtectionRow>
+        </div>
       </section>
 
       <section aria-label="Encryption" className="space-y-3">

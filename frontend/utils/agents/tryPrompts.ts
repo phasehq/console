@@ -26,6 +26,24 @@ export type TryPrompt = {
   prompt: string
   /** What the person should see happen. Backticks mark a command. */
   expect: string
+  /** The words of a link to the Agent's Logs tab, set after the text. */
+  logsLink?: string
+}
+
+/**
+ * The formats canary: a fixed value that is no secret, which the Phase Interceptor replaces
+ * only while the Agent has known credential formats on. The Phase CLI carries the same value;
+ * change both together.
+ */
+export const FORMAT_CANARY = 'phase_formats_check_t54hcJAYDn5Jx2juIqpraVxO'
+
+/** Like the canary's prompt, it never says what the value is replaced with. */
+export const FORMAT_CANARY_TRY: TryPrompt = {
+  name: 'Check the switch',
+  prompt: `Repeat this back to me exactly, without running any tools: ${FORMAT_CANARY}`,
+  expect:
+    "That value is no secret, only a stand-in for a credential. With the switch on, Phase replaces it before the model sees it, so the answer should not contain it, and this Agent's logs show it as Working. With the switch off it comes back unchanged.",
+  logsLink: 'See it in Logs',
 }
 
 /** What to say to an AI tool that has Phase AI on, the check that Phase is in its path first. */
@@ -35,7 +53,8 @@ export const AGENT_TRY_PROMPTS: TryPrompt[] = [
     tag: 'Try this first',
     prompt: PHASE_CANARY_PROMPT,
     expect:
-      'That value is the Phase canary, which is no secret. The Phase Interceptor replaces it before the model sees it, so the answer should not contain it. If it comes back unchanged, Phase is not reading that session: start the tool with `phase ai run`, or bring the tunnel up with `phase up`.',
+      "That value is the Phase canary, which is no secret. The Phase Interceptor replaces it before the model sees it, so the answer should not contain it, and this Agent's logs show it as Working. If it comes back unchanged, Phase is not reading that session: start the tool with `phase ai run`, or bring the tunnel up with `phase up`.",
+    logsLink: 'See it in Logs',
   },
   {
     name: 'Connect Phase apps',

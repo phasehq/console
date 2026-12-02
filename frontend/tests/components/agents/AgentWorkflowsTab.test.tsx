@@ -582,7 +582,7 @@ describe('Agent page', () => {
     expect(tab('Settings').getAttribute('aria-selected')).toBe('true')
     expect(
       within(container, 'section[aria-label]').map((element) => element.getAttribute('aria-label'))
-    ).toEqual(['Agent', 'Encryption', 'Danger Zone'])
+    ).toEqual(['Agent', 'Leak protection', 'Encryption', 'Danger Zone'])
     const agentSection = container.querySelector<HTMLElement>('section[aria-label="Agent"]')!
     expect(agentSection.textContent).toContain('by Rohan')
     expect(agentSection.textContent).toContain('Never seen')
@@ -657,7 +657,7 @@ describe('Agent page', () => {
 
     expect(
       within(container, 'section[aria-label]').map((element) => element.getAttribute('aria-label'))
-    ).toEqual(['Agent', 'Encryption'])
+    ).toEqual(['Agent', 'Leak protection', 'Encryption'])
     expect(button(container, 'Change')).toBeUndefined()
   })
 

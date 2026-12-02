@@ -2100,6 +2100,10 @@ class Agent(models.Model):
     )
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=ACTIVE)
     last_seen_at = models.DateTimeField(null=True, blank=True)
+    # Whether the proxy also replaces values that have the format of a
+    # well-known service's credentials. Off, it looks only for the secrets
+    # stored in Phase.
+    detect_credential_formats = models.BooleanField(default=False)
     # Ed25519 public key. The Agent is the cryptographic principal: every
     # Workflow's tokens carry shares of this one key, so Workflow isolation is
     # enforced by the server, not by keys. The keyring is server-managed, as for

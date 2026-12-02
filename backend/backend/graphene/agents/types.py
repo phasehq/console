@@ -311,6 +311,7 @@ class AgentType(DjangoObjectType):
             "harness_type",
             "status",
             "last_seen_at",
+            "detect_credential_formats",
             "created_at",
             "updated_at",
             "workflows",

@@ -260,6 +260,21 @@ describe('AgentOverview', () => {
       expect(panel().textContent).toContain(PHASE_CANARY_PROMPT)
     })
 
+    test("ends the canary check with a link to this Agent's logs, and no other prompt with one", async () => {
+      await render()
+
+      const links = () =>
+        Array.from(panel().querySelectorAll('a')).map((link) => [
+          link.textContent,
+          link.getAttribute('href'),
+        ])
+      expect(links()).toEqual([['See it in Logs', '/acme/agents/agent-1/logs']])
+      expect(panel().textContent!.endsWith('See it in Logs')).toBe(true)
+
+      await open('Connect Phase apps')
+      expect(links()).toEqual([])
+    })
+
     test('never says what the canary is replaced with', async () => {
       await render()
 

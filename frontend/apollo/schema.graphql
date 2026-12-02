@@ -1763,6 +1763,7 @@ type AgentType {
   harnessType: ApiAgentHarnessTypeChoices!
   status: ApiAgentStatusChoices!
   lastSeenAt: DateTime
+  detectCredentialFormats: Boolean!
   createdBy: OrganisationMemberType
   createdAt: DateTime!
   updatedAt: DateTime!
@@ -2362,7 +2363,7 @@ type Mutation {
   testLogStreamConnection(credentialId: ID!, gzip: Boolean, organisationId: ID!, provider: String!, service: String, tags: String): TestLogStreamConnectionMutation
   retryLogStreamDelivery(deliveryEventId: ID!): RetryLogStreamDeliveryMutation
   createAgent(defaultWorkflowName: String, harnessType: String!, name: String!, organisationId: ID!): CreateAgentMutation
-  updateAgent(agentId: ID!, harnessType: String, name: String, status: String): UpdateAgentMutation
+  updateAgent(agentId: ID!, detectCredentialFormats: Boolean, harnessType: String, name: String, status: String): UpdateAgentMutation
   deleteAgent(agentId: ID!): DeleteAgentMutation
   assignAgentMember(agentId: ID!, memberId: ID!, workflowIds: [ID!]!): AssignAgentMemberMutation
   updateAgentMemberWorkflows(membershipId: ID!, workflowIds: [ID!]!): UpdateAgentMemberWorkflowsMutation

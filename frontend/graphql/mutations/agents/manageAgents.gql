@@ -24,13 +24,26 @@ mutation CreateAgentOp(
   }
 }
 
-mutation UpdateAgentOp($agentId: ID!, $name: String, $harnessType: String, $status: String) {
-  updateAgent(agentId: $agentId, name: $name, harnessType: $harnessType, status: $status) {
+mutation UpdateAgentOp(
+  $agentId: ID!
+  $name: String
+  $harnessType: String
+  $status: String
+  $detectCredentialFormats: Boolean
+) {
+  updateAgent(
+    agentId: $agentId
+    name: $name
+    harnessType: $harnessType
+    status: $status
+    detectCredentialFormats: $detectCredentialFormats
+  ) {
     agent {
       id
       name
       harnessType
       status
+      detectCredentialFormats
       updatedAt
     }
   }

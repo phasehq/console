@@ -129,6 +129,12 @@ _CHANGES = {
         ),
         True,
     ),
+    "the Agent's known credential formats are turned on": (
+        lambda space: UpdateAgentMutation.mutate(
+            None, space.info, agent_id=space.agent.id, detect_credential_formats=True
+        ),
+        True,
+    ),
     "the Agent is deleted": (
         lambda space: DeleteAgentMutation.mutate(
             None, space.info, agent_id=space.agent.id

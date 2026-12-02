@@ -706,6 +706,11 @@ def resolve_workflow_config(caller, prepared_grants):
         # What this Workflow lost to an expiry, so the proxy can tell the
         # Agent what to ask to renew.
         "expired_connections": expired_connections(caller.workflow),
+        # What the proxy looks for in the tool's model traffic besides the
+        # secrets stored in Phase, as the Agent's settings say.
+        "leak_protection": {
+            "credential_formats": caller.agent.detect_credential_formats
+        },
     }
     if key_shares:
         # The proxy rebuilds the Agent's key from its token and this share to

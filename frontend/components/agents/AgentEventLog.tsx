@@ -81,8 +81,14 @@ const LEAK_TONE_TEXT: Record<LeakTone, string> = {
   danger: 'text-red-700 dark:text-red-400',
   warning: 'text-amber-700 dark:text-amber-400',
   neutral: '',
+  success: 'text-emerald-700 dark:text-emerald-400',
 }
-const LEAK_TONE_BADGE = { danger: 'red', warning: 'amber', neutral: 'neutral' } as const
+const LEAK_TONE_BADGE = {
+  danger: 'red',
+  warning: 'amber',
+  neutral: 'neutral',
+  success: 'green',
+} as const
 
 const proxyDecision = (value?: string | null) =>
   [...PROXY_DECISIONS, ASK_DECISION].find((decision) => decision.value === value?.toLowerCase())
@@ -779,7 +785,11 @@ export function AgentEventLog({
                         <td className="whitespace-nowrap px-4 py-2 text-xs text-neutral-500">
                           {leak ? (
                             <>
-                              {leak.outcome}
+                              {leak.tone === 'success' ? (
+                                <AgentBadge tone="green">{leak.outcome}</AgentBadge>
+                              ) : (
+                                leak.outcome
+                              )}
                               <div className="text-2xs">
                                 {[
                                   event.statusCode ? `HTTP ${event.statusCode}` : '',

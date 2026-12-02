@@ -5,6 +5,7 @@ query GetAgentDetail($organisationId: ID!, $agentId: ID!, $includeRequests: Bool
     harnessType
     status
     lastSeenAt
+    detectCredentialFormats
     createdAt
     createdBy {
       id
