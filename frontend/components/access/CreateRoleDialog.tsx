@@ -3,21 +3,23 @@ import GenericDialog from '../common/GenericDialog'
 import {
   parsePermissions,
   PermissionPolicy,
+  customRolePolicyFromTemplate,
+  roleGrantViolations,
   togglePolicyResourcePermission,
   userCanGrantPermission,
   userHasPermission,
 } from '@/utils/access/permissions'
-import { FaChevronRight, FaPlus } from 'react-icons/fa'
+import { FaChevronDown, FaChevronRight, FaPlus } from 'react-icons/fa'
 import { camelCaseToSpaces, getRandomCuratedColor, stringContainsCharacters } from '@/utils/copy'
 import { GetRoles } from '@/graphql/queries/organisation/getRoles.gql'
 import { CreateRole } from '@/graphql/mutations/access/createRole.gql'
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { organisationContext } from '@/contexts/organisationContext'
 import { useMutation, useQuery } from '@apollo/client'
 import { Input } from '../common/Input'
 import { Button } from '../common/Button'
 import { toast } from 'react-toastify'
-import { Disclosure, Transition } from '@headlessui/react'
+import { Disclosure, Listbox, Transition } from '@headlessui/react'
 import clsx from 'clsx'
 import { RoleLabel } from '../users/RoleLabel'
 import { Textarea } from '../common/TextArea'
@@ -26,6 +28,17 @@ import { PermissionToggle } from './PermissionToggle'
 import { ColorPicker } from '../common/ColorPicker'
 import { UpsellDialog } from '../settings/organisation/UpsellDialog'
 import { PlanLabel } from '../settings/organisation/PlanLabel'
+
+// Canonical display order for the managed role templates
+const MANAGED_ROLE_ORDER = ['Owner', 'Admin', 'Manager', 'Developer', 'Service']
+
+type RoleTemplateOption = {
+  id: string
+  name: string
+  role?: RoleType
+}
+
+const EMPTY_TEMPLATE_OPTION: RoleTemplateOption = { id: '', name: 'Empty' }
 
 export const CreateRoleDialog = () => {
   const { activeOrganisation: organisation } = useContext(organisationContext)
@@ -47,6 +60,7 @@ export const CreateRoleDialog = () => {
   const [description, setDescription] = useState('')
   const [color, setColor] = useState(getRandomCuratedColor())
   const [rolePolicy, setRolePolicy] = useState<PermissionPolicy | null>(null)
+  const [templateOptionId, setTemplateOptionId] = useState('')
 
   const setEmptyPolicy = () => {
     const emptyPolicy = structuredClone(parsePermissions(ownerRole.permissions))!
@@ -65,6 +79,7 @@ export const CreateRoleDialog = () => {
     setEmptyPolicy()
     setName('')
     setDescription('')
+    setTemplateOptionId('')
   }
 
   useEffect(() => {
@@ -90,6 +105,48 @@ export const CreateRoleDialog = () => {
     ['read', 'create', 'update', 'delete'].filter((action) =>
       actionIsGrantable(resource, action, isAppResource)
     )
+
+  const managedRoles = useMemo(
+    () =>
+      ((roleData?.roles ?? []) as (RoleType | null)[])
+        .filter((role) => !!role?.isDefault)
+        .sort(
+          (a, b) =>
+            MANAGED_ROLE_ORDER.indexOf(a?.name ?? '') - MANAGED_ROLE_ORDER.indexOf(b?.name ?? '')
+        )
+        .map((role) => role as RoleType),
+    [roleData]
+  )
+
+  const templateOptions = useMemo<RoleTemplateOption[]>(
+    () => [
+      EMPTY_TEMPLATE_OPTION,
+      ...managedRoles.map((role) => ({ id: role.id, name: role.name ?? '', role })),
+    ],
+    [managedRoles]
+  )
+
+  const selectedTemplate =
+    templateOptions.find((option) => option.id === templateOptionId) ?? EMPTY_TEMPLATE_OPTION
+
+  // A template is only selectable when its policy fits inside the viewer's
+  // own grant ceiling; global_access is stripped for custom roles anyway.
+  const templateIsGrantable = (role: RoleType) => {
+    const policy = customRolePolicyFromTemplate(role.permissions)
+    return !!policy && roleGrantViolations(actorPolicy, policy).length === 0
+  }
+
+  const handleTemplateChange = (option: RoleTemplateOption) => {
+    setTemplateOptionId(option.id)
+
+    if (!option.role) {
+      setEmptyPolicy()
+      return
+    }
+
+    const policy = customRolePolicyFromTemplate(option.role.permissions)
+    if (policy) setRolePolicy(policy)
+  }
 
   const handleUpdateResourcePermission = (
     resource: string,
@@ -205,6 +262,62 @@ export const CreateRoleDialog = () => {
                 <RoleLabel role={{ name, color, id: '' }} />
               </div>
             )}
+          </div>
+
+          <div className="py-4">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-sm text-zinc-900 dark:text-zinc-100 font-medium">
+                  Start from
+                </div>
+                <div className="text-neutral-500 text-sm">
+                  Pre-fill the permission tables from a managed role, then adjust as needed
+                </div>
+              </div>
+              <Listbox value={selectedTemplate} onChange={handleTemplateChange}>
+                <div className="relative">
+                  <Listbox.Button className="px-3 py-1.5 flex items-center justify-between gap-3 text-sm rounded-md cursor-pointer w-48 bg-zinc-100 dark:bg-zinc-800 ring-1 ring-inset ring-neutral-500/40 text-zinc-700 dark:text-zinc-300">
+                    <span className="truncate">{selectedTemplate.name}</span>
+                    <FaChevronDown className="text-neutral-500 shrink-0" />
+                  </Listbox.Button>
+                  <Listbox.Options className="bg-zinc-200 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 p-2 w-56 rounded-md shadow-2xl absolute right-0 top-full mt-1 z-10 focus:outline-none">
+                    {templateOptions.map((option) => {
+                      const grantable = !option.role || templateIsGrantable(option.role)
+                      return (
+                        <Listbox.Option
+                          key={option.id || 'empty'}
+                          value={option}
+                          disabled={!grantable}
+                          as={Fragment}
+                        >
+                          {({ active, selected }) => (
+                            <div
+                              className={clsx(
+                                'flex items-center gap-2 px-2 py-1.5 rounded-md text-sm',
+                                active && grantable && 'bg-zinc-300 dark:bg-zinc-700',
+                                selected && 'font-semibold',
+                                grantable ? 'cursor-pointer' : 'opacity-40 cursor-not-allowed'
+                              )}
+                              title={
+                                grantable
+                                  ? undefined
+                                  : 'This role includes permissions your own role does not'
+                              }
+                            >
+                              {option.role ? (
+                                <RoleLabel role={option.role} />
+                              ) : (
+                                <span>{option.name}</span>
+                              )}
+                            </div>
+                          )}
+                        </Listbox.Option>
+                      )
+                    })}
+                  </Listbox.Options>
+                </div>
+              </Listbox>
+            </div>
           </div>
 
           <div>
