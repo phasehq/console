@@ -73,8 +73,11 @@ describe('AgentSettings leak protection', () => {
     await render()
 
     expect(section().textContent).toContain(
-      'Secrets stored in PhaseThe values of secrets the Phase CLI has fetched'
+      'Secrets stored in PhasePhase keeps an inventory of the secrets the Phase CLI fetches'
     )
+    expect(section().textContent).toContain("Phase's own tokens are always replaced too.")
+    const docs = section().querySelector<HTMLAnchorElement>('a[target="_blank"]')!
+    expect(docs.getAttribute('href')).toBe('https://docs.phase.dev/cli/ai#which-values-phase-knows')
     expect(section().textContent).toContain('Always on')
     // What is looked for, and what is left alone, is spelled out.
     expect(section().textContent).toContain('Secret typesSecretSealed')
@@ -120,6 +123,6 @@ describe('AgentSettings leak protection', () => {
     expect(FORMAT_CANARY_TRY.prompt).toContain(FORMAT_CANARY)
     // Never what the value is replaced with: a model told that could answer it unread.
     expect(section().textContent).not.toContain('phase_formats_working')
-    expect(section().querySelector('a')!.getAttribute('href')).toBe('/acme/agents/agent-1/logs')
+    expect(section().querySelector('a[href="/acme/agents/agent-1/logs"]')).not.toBeNull()
   })
 })

@@ -1,7 +1,8 @@
 'use client'
 
 import clsx from 'clsx'
-import { FaPause, FaPlay, FaServer } from 'react-icons/fa'
+import Link from 'next/link'
+import { FaExternalLinkAlt, FaPause, FaPlay, FaServer } from 'react-icons/fa'
 import { Button } from '@/components/common/Button'
 import CopyButton from '@/components/common/CopyButton'
 import { ToggleSwitch } from '@/components/common/ToggleSwitch'
@@ -30,6 +31,8 @@ type SettingsAgent = {
   detectCredentialFormats?: boolean | null
   createdBy?: { fullName?: string | null; email?: string | null } | null
 }
+
+const LEAK_PROTECTION_DOCS = 'https://docs.phase.dev/cli/ai#which-values-phase-knows'
 
 const readableDate = (value?: string | null) => {
   if (!value) return 'At an unknown time'
@@ -72,11 +75,14 @@ function SettingRow({
 function ProtectionRow({
   title,
   description,
+  docsHref,
   control,
   children,
 }: {
   title: string
   description: string
+  /** The docs page that says in full what this row covers. */
+  docsHref?: string
   control: React.ReactNode
   children?: React.ReactNode
 }) {
@@ -86,6 +92,17 @@ function ProtectionRow({
         <div className="min-w-0">
           <div className="text-sm font-medium">{title}</div>
           <p className="mt-0.5 text-xs text-neutral-500">{description}</p>
+          {docsHref && (
+            <Link
+              href={docsHref}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:text-emerald-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:text-emerald-400"
+            >
+              How Phase finds these values
+              <FaExternalLinkAlt aria-hidden="true" className="text-2xs" />
+            </Link>
+          )}
         </div>
         <div className="shrink-0">{control}</div>
       </div>
@@ -180,7 +197,8 @@ export function AgentSettings({
         <div className={clsx(agentCardSurface(), 'divide-y divide-neutral-500/15')}>
           <ProtectionRow
             title="Secrets stored in Phase"
-            description="The values of secrets the Phase CLI has fetched on the machine this Agent runs on, and Phase's own tokens."
+            description="Phase keeps an inventory of the secrets the Phase CLI fetches on the machine this Agent runs on, and automatically replaces their values before they reach the model. Phase's own tokens are always replaced too."
+            docsHref={LEAK_PROTECTION_DOCS}
             control={<AgentBadge tone="green">Always on</AgentBadge>}
           >
             <dl className="mt-3 space-y-2">
