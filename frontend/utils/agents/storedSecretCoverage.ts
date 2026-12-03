@@ -3,7 +3,7 @@
  * `internal/leakguard` and the Phase token rules of `pkg/censor/rules.yaml`). Change both together.
  */
 export const STORED_SECRET_COVERAGE: { label: string; badges?: string[]; text?: string }[] = [
-  { label: 'Secret types', badges: ['Secret', 'Sealed'] },
+  { label: 'Secret types', badges: ['Secret', 'Sealed', 'Dynamic'] },
   {
     label: 'Phase tokens',
     badges: ['Personal access token', 'Service account token', 'Agent token'],

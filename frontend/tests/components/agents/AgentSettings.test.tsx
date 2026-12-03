@@ -80,7 +80,7 @@ describe('AgentSettings leak protection', () => {
     expect(docs.getAttribute('href')).toBe('https://docs.phase.dev/cli/ai#which-values-phase-knows')
     expect(section().textContent).toContain('Always on')
     // What is looked for, and what is left alone, is spelled out.
-    expect(section().textContent).toContain('Secret typesSecretSealed')
+    expect(section().textContent).toContain('Secret typesSecretSealedDynamic')
     expect(section().textContent).toContain('Value length12 characters or more, up to 64 KB.')
     expect(section().textContent).toContain('Not replacedConfig values, values shorter than 12')
     // One switch only: nothing turns the secrets stored in Phase off.
