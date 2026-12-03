@@ -18,6 +18,7 @@ import {
 } from '@/components/agents/AgentTryPrompts'
 import { AgentBadge, AgentTime, agentCardSurface } from '@/components/agents/AgentUI'
 import { CREDENTIAL_FORMATS } from '@/utils/agents/credentialFormats'
+import { STORED_SECRET_COVERAGE } from '@/utils/agents/storedSecretCoverage'
 import { FORMAT_CANARY_TRY } from '@/utils/agents/tryPrompts'
 
 type SettingsAgent = {
@@ -179,9 +180,21 @@ export function AgentSettings({
         <div className={clsx(agentCardSurface(), 'divide-y divide-neutral-500/15')}>
           <ProtectionRow
             title="Secrets stored in Phase"
-            description="The values of the secrets this Agent can reach in Phase, and Phase's own tokens."
+            description="The values of secrets the Phase CLI has fetched on the machine this Agent runs on, and Phase's own tokens."
             control={<AgentBadge tone="green">Always on</AgentBadge>}
-          />
+          >
+            <dl className="mt-3 space-y-2">
+              {STORED_SECRET_COVERAGE.map(({ label, badges, text }) => (
+                <div key={label} className="flex flex-col gap-1 sm:flex-row sm:gap-4">
+                  <dt className="w-32 shrink-0 pt-0.5 text-xs text-neutral-500">{label}</dt>
+                  <dd className="flex min-w-0 flex-wrap items-start gap-1 text-xs">
+                    {badges?.map((name) => <AgentBadge key={name}>{name}</AgentBadge>)}
+                    {text}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </ProtectionRow>
           <ProtectionRow
             title="Known credential formats"
             description="Also replace values that have the format of a well-known service's credentials, even when they are not stored in Phase. While this is off, a value that only looks like a credential, such as the password in a development connection string, is left alone."

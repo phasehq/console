@@ -72,8 +72,14 @@ describe('AgentSettings leak protection', () => {
   test('secrets stored in Phase are always looked for; known credential formats start off', async () => {
     await render()
 
-    expect(section().textContent).toContain('Secrets stored in PhaseThe values of the secrets')
+    expect(section().textContent).toContain(
+      'Secrets stored in PhaseThe values of secrets the Phase CLI has fetched'
+    )
     expect(section().textContent).toContain('Always on')
+    // What is looked for, and what is left alone, is spelled out.
+    expect(section().textContent).toContain('Secret typesSecretSealed')
+    expect(section().textContent).toContain('Value length12 characters or more, up to 64 KB.')
+    expect(section().textContent).toContain('Not replacedConfig values, values shorter than 12')
     // One switch only: nothing turns the secrets stored in Phase off.
     expect(section().querySelectorAll('button[role="switch"]')).toHaveLength(1)
     expect(formatsSwitch().textContent).toBe('Known credential formats')
