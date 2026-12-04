@@ -34,8 +34,10 @@ from api.utils.agent_leak_events import LEAK_PROTECTION_EVENT, placeholder_secre
 from api.utils.asset_visibility import asset_visibility
 from api.utils.agent_config import (
     ConfigRegistryError,
+    get_config_registry,
     is_app_service,
     is_custom_service,
+    load_definition,
     upgrade_definition,
 )
 from api.utils.agent_config.access_policy import (
@@ -525,6 +527,15 @@ class AgentConnectionType(AppVisibilityFields, DjangoObjectType):
         # The secret guard is the proxy's; app secrets never pass through it.
         if is_app_service(self.service_type) or not connection_takes_policy(self):
             return []
+        if is_custom_service(self.service_type):
+            # A Connection a member defined is guarded on a packaged service's
+            # hosts, by that service's guard, and nowhere else.
+            try:
+                hosts = load_definition(self.config)["hosts"]
+            except ConfigRegistryError:
+                return []
+            guarded = get_config_registry().secret_guard_paths_for_hosts(hosts)
+            return managed_policies() if guarded else []
         return managed_policies(self.service_type)
 
 

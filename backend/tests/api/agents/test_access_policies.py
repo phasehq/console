@@ -454,6 +454,20 @@ def test_the_console_reads_a_connections_policy_and_its_locked_secret_guard(spac
     assert connections["postgres"]["takesPolicy"] is False
 
 
+def test_a_custom_connection_on_a_guarded_services_host_shows_the_secret_guard(space):
+    # The proxy holds it to GitHub's guard, so the Console lists the guard.
+    guarded = custom_connection(
+        space, bearer_definition(host="api.github.com"), name="GitHub by hand"
+    )
+
+    result = graphql(space, _GRANT_QUERY, organisationId=str(space.organisation.id))
+
+    assert result.errors is None, result.errors
+    listed = {item["id"]: item for item in result.data["agentConnections"]}
+    assert listed[str(guarded.id)]["managedPolicies"] == [SECRET_GUARD]
+    assert listed[str(space.connection.id)]["managedPolicies"] == []
+
+
 # Clients that do not enforce policies
 
 

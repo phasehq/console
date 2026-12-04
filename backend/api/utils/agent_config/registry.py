@@ -1416,6 +1416,23 @@ def host_rules_require_independent_approval(
     )
 
 
+def host_rules_overlap(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    """Whether some host name matches both host rules.
+
+    Ports and paths are not compared. A suffix rule takes its own name as well
+    as the names below it, as the proxy matches it.
+    """
+
+    first, second = left["value"].lower(), right["value"].lower()
+    if left["match"] == "suffix" and right["match"] == "suffix":
+        return first.endswith(second) or second.endswith(first)
+    if left["match"] == "suffix":
+        return f".{second}".endswith(first)
+    if right["match"] == "suffix":
+        return f".{first}".endswith(second)
+    return first == second
+
+
 def _load_documents(directory: Path) -> list[tuple[Path, Mapping[str, Any]]]:
     if not directory.is_dir():
         raise ConfigRegistryError(f"Missing service directory: {directory}")
@@ -1512,6 +1529,34 @@ class ConfigRegistry:
 
         service_type = self._token_services.get(provider)
         return self.get_service(service_type) if service_type else None
+
+    def secret_guard_paths_for_hosts(
+        self, hosts: Iterable[Mapping[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """The secret guard path rules of each packaged service these host
+        rules reach, for a Connection a member defined for such a host.
+
+        AWS's guard is left out: it names SigV4 operations, which a Connection
+        that sets a header cannot send, and customers serve their own APIs
+        under amazonaws.com.
+        """
+
+        hosts = list(hosts)
+        paths: list[dict[str, Any]] = []
+        for service_type in sorted(self.guarded_service_types):
+            service = self._services[service_type]
+            if service["injection"]["action"] == _AWS_INJECTION:
+                continue
+            if not any(
+                host_rules_overlap(own, rule)
+                for own in service["hosts"]
+                for rule in hosts
+            ):
+                continue
+            for rule in service["secret_guard"].get("paths", ()):
+                if rule not in paths:
+                    paths.append(deepcopy(rule))
+        return paths
 
     @property
     def capabilities(self) -> dict[str, Any]:
