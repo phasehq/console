@@ -3037,11 +3037,11 @@ export const AppSecrets = ({
               // Room to scroll the last row clear of a phone's floating deploy controls
               'max-md:pb-14',
               // A phone with several envs pages through them: a swipe comes to rest with one env
-              // beside the key column, or a slim column at the right edge. Firefox skips a snap
-              // area that's out of view up or down, and the header row sits in the top scroll
-              // padding: each header's area reaches down the grid
+              // beside the key column, or a slim column at the right edge, and a fast one passes
+              // no env by. Firefox skips a snap area that's out of view up or down, and the header
+              // row sits in the top scroll padding: each header's area reaches down the grid
               layout.envColumnWidth &&
-                'snap-x snap-mandatory [&_th[data-checked]]:snap-start [&_th[data-env-column]:not([data-checked])]:snap-end [&_th[data-env-column]]:scroll-mb-[100cqh]'
+                'snap-x snap-mandatory [&_th[data-checked]]:snap-start [&_th[data-checked]]:snap-always [&_th[data-env-column]:not([data-checked])]:snap-end [&_th[data-env-column]]:scroll-mb-[100cqh]'
             )}
             data-paged={layout.envColumnWidth ? '' : undefined}
             // Focus and scrollIntoView keep fields clear of the sticky header, the key
