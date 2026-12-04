@@ -21,6 +21,7 @@ from api.services import Providers
 
 from .access_policy import HTTP_METHODS, validate_path_glob
 from .errors import ConfigCompatibilityError, ConfigRegistryError
+from .public_suffix import holds_public_suffixes, is_public_suffix
 
 
 SCHEMA_VERSION = 1
@@ -286,7 +287,9 @@ def _validate_schema_version(document: Mapping[str, Any], location: str) -> None
         )
 
 
-def _validate_hostname(value: str, location: str, match: str) -> None:
+def _validate_hostname(
+    value: str, location: str, match: str, *, carries_secret: bool = True
+) -> None:
     if value != value.lower() or value.endswith("."):
         raise ConfigRegistryError(
             f"{location}: host values must be canonical lower-case names without "
@@ -339,9 +342,26 @@ def _validate_hostname(value: str, location: str, match: str) -> None:
             f"{location}: suffix host rules must name a domain below a top-level "
             "domain"
         )
+    if match != "suffix" or not carries_secret:
+        return
+    # A rule on a name such as .vercel.app would send the Connection's secret
+    # to hosts that anyone, the Agent included, can create.
+    if is_public_suffix(hostname):
+        raise ConfigRegistryError(
+            f"{location}: suffix host rules must name a domain you control: "
+            f"{value!r} is a public suffix that anyone can register names under"
+        )
+    if holds_public_suffixes(hostname):
+        raise ConfigRegistryError(
+            f"{location}: suffix host rules must name a domain you control: "
+            f"the names directly below {value!r} are public suffixes that anyone "
+            "can register names under"
+        )
 
 
-def _validate_host_rule(rule: Any, location: str, protocol: str) -> dict[str, Any]:
+def _validate_host_rule(
+    rule: Any, location: str, protocol: str, *, carries_secret: bool = True
+) -> dict[str, Any]:
     rule = _mapping(rule, location)
     _check_keys(
         rule,
@@ -355,7 +375,9 @@ def _validate_host_rule(rule: Any, location: str, protocol: str) -> dict[str, An
             f"{location}.match: expected 'exact' or 'suffix'"
         )
     value = _string(rule["value"], f"{location}.value")
-    _validate_hostname(value, f"{location}.value", match)
+    _validate_hostname(
+        value, f"{location}.value", match, carries_secret=carries_secret
+    )
 
     if "port" in rule:
         port = rule["port"]
@@ -381,9 +403,19 @@ def _validate_host_rule(rule: Any, location: str, protocol: str) -> dict[str, An
 
 
 def validate_host_rules(
-    rules: Any, *, protocol: str, location: str = "hosts", allow_empty: bool = False
+    rules: Any,
+    *,
+    protocol: str,
+    location: str = "hosts",
+    allow_empty: bool = False,
+    carries_secret: bool = True,
 ) -> list[dict[str, Any]]:
-    """Validate canonical structured host rules and return a safe copy."""
+    """Validate canonical structured host rules and return a safe copy.
+
+    ``carries_secret`` is false for a service whose requests are signed and
+    never carry the credential itself: its suffix rules may name a public
+    suffix, as ``.s3.amazonaws.com`` does to hold an AWS Connection to S3.
+    """
 
     rules = _list(rules, location)
     if not rules and not allow_empty:
@@ -391,7 +423,9 @@ def validate_host_rules(
     validated: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
     for index, rule in enumerate(rules):
-        checked = _validate_host_rule(rule, f"{location}[{index}]", protocol)
+        checked = _validate_host_rule(
+            rule, f"{location}[{index}]", protocol, carries_secret=carries_secret
+        )
         identity = (
             checked["match"],
             checked["value"],
@@ -921,6 +955,7 @@ def _validate_config_value(
     location: str,
     *,
     protocol: str | None,
+    carries_secret: bool = True,
 ) -> Any:
     input_type = field["input_type"]
     if input_type == "string":
@@ -968,7 +1003,12 @@ def _validate_config_value(
                     f"{location}: host_rules defaults cannot be protocol-agnostic"
                 )
             return []
-        return validate_host_rules(value, protocol=protocol, location=location)
+        return validate_host_rules(
+            value,
+            protocol=protocol,
+            location=location,
+            carries_secret=carries_secret,
+        )
     if input_type == "enum":
         if value not in field["options"]:
             raise ConfigRegistryError(
@@ -1492,6 +1532,7 @@ class ConfigRegistry:
             service["config_schema"],
             location=f"service[{service_type}].config",
             protocol=service["protocol"],
+            carries_secret=service["injection"]["action"] != _AWS_INJECTION,
         )
 
     def resolve_host_rules(
@@ -1517,6 +1558,7 @@ def _validate_config(
     *,
     location: str,
     protocol: str | None,
+    carries_secret: bool = True,
 ) -> dict[str, Any]:
     config = _mapping(config, location)
     fields = {field["id"]: field for field in schema}
@@ -1533,6 +1575,7 @@ def _validate_config(
                 field,
                 f"{location}.{field_id}",
                 protocol=protocol,
+                carries_secret=carries_secret,
             )
         elif "default" in field:
             result[field_id] = deepcopy(field["default"])
