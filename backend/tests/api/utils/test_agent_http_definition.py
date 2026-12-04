@@ -211,6 +211,19 @@ def test_field_names_survive_any_key_case_conversion(name):
     _refused(_edit(("fields", _TOKEN, "name"), name), "name")
 
 
+@pytest.mark.parametrize("field", [_TOKEN, _USERNAME])
+def test_a_field_cannot_take_a_name_every_javascript_object_already_has(field):
+    _refused(
+        _edit(("fields", field, "name"), "constructor"),
+        r"fields\[\d\]\.name: constructor is reserved",
+    )
+    # A name that only contains it is an ordinary name.
+    named = _definition()
+    named["fields"][_USERNAME]["name"] = "constructors"
+    named["injections"][_BASIC]["usernameField"] = "constructors"
+    assert validate_definition(named)["fields"][_USERNAME]["name"] == "constructors"
+
+
 def test_field_names_are_unique():
     _refused(_edit(("fields", _PASSWORD, "name"), "token"), "duplicate field")
 

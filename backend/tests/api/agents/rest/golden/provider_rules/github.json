@@ -141,6 +141,96 @@
         "method": "POST",
         "pattern": "/*/api/v3/user/keys",
         "operation": "GitHub user SSH key"
+      },
+      {
+        "method": "POST",
+        "pattern": "/repositories/*/actions/runners/registration-token",
+        "operation": "GitHub Actions runner registration token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v3/repositories/*/actions/runners/registration-token",
+        "operation": "GitHub Actions runner registration token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v3/repositories/*/actions/runners/registration-token",
+        "operation": "GitHub Actions runner registration token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/repositories/*/actions/runners/generate-jitconfig",
+        "operation": "GitHub Actions runner just-in-time configuration"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v3/repositories/*/actions/runners/generate-jitconfig",
+        "operation": "GitHub Actions runner just-in-time configuration"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v3/repositories/*/actions/runners/generate-jitconfig",
+        "operation": "GitHub Actions runner just-in-time configuration"
+      },
+      {
+        "method": "POST",
+        "pattern": "/organizations/*/actions/runners/registration-token",
+        "operation": "GitHub Actions runner registration token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v3/organizations/*/actions/runners/registration-token",
+        "operation": "GitHub Actions runner registration token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v3/organizations/*/actions/runners/registration-token",
+        "operation": "GitHub Actions runner registration token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/organizations/*/actions/runners/generate-jitconfig",
+        "operation": "GitHub Actions runner just-in-time configuration"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v3/organizations/*/actions/runners/generate-jitconfig",
+        "operation": "GitHub Actions runner just-in-time configuration"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v3/organizations/*/actions/runners/generate-jitconfig",
+        "operation": "GitHub Actions runner just-in-time configuration"
+      },
+      {
+        "method": "POST",
+        "pattern": "/repositories/*/keys",
+        "operation": "GitHub repository deploy key"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v3/repositories/*/keys",
+        "operation": "GitHub repository deploy key"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v3/repositories/*/keys",
+        "operation": "GitHub repository deploy key"
+      },
+      {
+        "method": "POST",
+        "pattern": "/admin/users/*/authorizations",
+        "operation": "GitHub Enterprise Server impersonation token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v3/admin/users/*/authorizations",
+        "operation": "GitHub Enterprise Server impersonation token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v3/admin/users/*/authorizations",
+        "operation": "GitHub Enterprise Server impersonation token"
       }
     ]
   }

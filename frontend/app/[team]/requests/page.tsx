@@ -21,6 +21,7 @@ import { agentPath, agentsPath } from '@/utils/agents/routes'
 import {
   REQUEST_ACTION_TYPES,
   requestActionPermission,
+  requestActionReadsCredentials,
   requestActionType,
 } from '@/utils/agents/requestActions'
 import { GetAgentRequests } from '@/graphql/queries/agents/getAgentRequests.gql'
@@ -331,11 +332,17 @@ export default function AgentRequestsPage(props: { params: Promise<{ team: strin
               canReadCredentials &&
               userHasPermission(permissions, 'AgentConnections', isUpdate ? 'update' : 'create')
             const actionPermission = actionType ? requestActionPermission(actionType) : null
+            // Mirrors the backend's approver check, short of access to an app's environments.
             const canApproveAction =
               canDeny &&
               !!actionType &&
               (!actionPermission ||
-                userHasPermission(permissions, 'AgentConnections', actionPermission))
+                userHasPermission(permissions, 'AgentConnections', actionPermission)) &&
+              (canReadCredentials ||
+                !requestActionReadsCredentials(
+                  actionType,
+                  request.connection?.serviceType ?? request.serviceType
+                ))
             const provider = request.credentialProvider || request.serviceType
             const timing = requestTiming(request)
             const pending = isAgentRequestPending(requestStatus)
@@ -504,14 +511,25 @@ export default function AgentRequestsPage(props: { params: Promise<{ team: strin
                               <dt className="text-neutral-500">Integration</dt>
                               <dd className="mt-1 font-medium">{humanizeAgentValue(provider)}</dd>
                             </div>
-                            <div>
-                              <dt className="text-neutral-500">Credential context</dt>
-                              <dd className="mt-1 font-medium">
-                                {request.credentialName ||
-                                  request.credential?.name ||
-                                  'Not specified'}
-                              </dd>
-                            </div>
+                            {/* Approving swaps the name the Agent sent for the credential that
+                                was connected. Until then the name is the Agent's own text. */}
+                            {requestStatus === 'APPROVED' ? (
+                              <div>
+                                <dt className="text-neutral-500">Credential</dt>
+                                <dd className="mt-1 font-medium">
+                                  {request.credential?.name ||
+                                    request.credentialName ||
+                                    'Not specified'}
+                                </dd>
+                              </div>
+                            ) : (
+                              <div>
+                                <dt className="text-neutral-500">Credential name from the Agent</dt>
+                                <dd className="mt-1 font-medium">
+                                  {request.credentialName || 'Not specified'}
+                                </dd>
+                              </div>
+                            )}
                           </>
                         )}
                         <div>

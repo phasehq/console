@@ -96,7 +96,12 @@ export function EditGrantExpiryDialog({
     event.preventDefault()
     setFailure('')
     const fresh = accessEndsValue(ends)
-    if (fresh.problem) return
+    if (fresh.problem) {
+      // A custom time that passed while the dialog was open: drawn again, the field says
+      // why and Save greys out.
+      setEnds({ ...ends })
+      return
+    }
     try {
       await save({
         // An explicit null removes the expiry; leaving the argument out would keep it.

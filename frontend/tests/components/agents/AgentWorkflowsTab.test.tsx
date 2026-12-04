@@ -246,6 +246,7 @@ describe('Agent page', () => {
   const within = (scope: Element, selector: string) => Array.from(scope.querySelectorAll(selector))
 
   test('lists Workflows Default first, one line per granted Connection', async () => {
+    setPermissions({ IntegrationCredentials: ['read'] })
     mockDetail([
       workflow('incident-response', 'Incident response', '2026-09-03T00:00:00Z', [
         production,
@@ -359,6 +360,62 @@ describe('Agent page', () => {
     expect(none.textContent).not.toContain('App deleted')
     expect(none.querySelector('[data-withheld]')).not.toBeNull()
     expect(some.textContent).toContain("orders · Development+1 more you can't access")
+  })
+
+  test('offers Expiry only on a grant the member could have given', async () => {
+    const row = (id: string, serviceType: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      expiresAt: null,
+      temporaryAllows: [],
+      connection: {
+        id: `connection-${id}`,
+        name: id,
+        serviceType,
+        state: 'active',
+        hostRulesVersion: '1',
+        authentication: null,
+      },
+      ...extra,
+    })
+    const app = { id: 'app-1', name: 'orders' }
+    const environments = [{ id: 'env-dev', name: 'Development' }]
+    const grants = [
+      row('packaged', 'aws'),
+      row('custom', 'http'),
+      row('app', 'phase_app', { app, environments, hiddenEnvironmentCount: 0 }),
+      row('app-partly-hidden', 'phase_app', { app, environments, hiddenEnvironmentCount: 1 }),
+      row('app-withheld', 'phase_app', { app: null, appRestricted: true, environments: [] }),
+      {
+        ...row('paused', 'http'),
+        connection: { ...row('paused', 'http').connection, state: 'pending' },
+      },
+    ]
+    const offered = async () => {
+      mockDetail([
+        { ...workflow('default-workflow', 'Default', '2026-09-01T00:00:00Z', []), grants } as any,
+      ])
+      await render('workflows')
+      return Object.fromEntries(
+        Array.from(section('Default').querySelectorAll('li')).map((item, index) => [
+          grants[index].id,
+          within(item, 'button').map((element) => element.textContent),
+        ])
+      )
+    }
+
+    // Without reading integration credentials, a packaged service's grant is not theirs to give.
+    const without = await offered()
+    expect(without.packaged).toEqual(['Revoke'])
+    expect(without.custom).toEqual(['Expiry', 'Revoke'])
+    expect(without.app).toEqual(['Expiry', 'Revoke'])
+    // Nor is an app's, without access to the app and every environment it covers.
+    expect(without['app-partly-hidden']).toEqual(['Revoke'])
+    expect(without['app-withheld']).toEqual(['Revoke'])
+    // A Connection that is not active cannot be granted, so its grant cannot be changed.
+    expect(without.paused).toEqual(['Revoke'])
+
+    setPermissions({ IntegrationCredentials: ['read'] })
+    expect((await offered()).packaged).toEqual(['Expiry', 'Revoke'])
   })
 
   test('offers the setup prompt in every Workflow that has no Connection', async () => {

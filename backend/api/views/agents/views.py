@@ -13,7 +13,6 @@ from urllib.parse import quote, urlencode
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
-from djangorestframework_camel_case.parser import CamelCaseJSONParser
 from djangorestframework_camel_case.render import CamelCaseJSONRenderer
 from djangorestframework_camel_case.util import camelize
 from nacl.encoding import RawEncoder
@@ -60,6 +59,7 @@ from api.utils.request_actions import (
     fit_title,
 )
 from api.views.agents.base import (
+    AgentJSONParser,
     AgentRuntimeError,
     SCHEMA_VERSION,
     authentication_error_response,
@@ -133,7 +133,7 @@ class AgentRuntimeAPIView(APIView):
     authentication_classes = [AgentAPIAuthentication]
     permission_classes = [IsAuthenticated, IsIPAllowed]
     throttle_classes = [PlanBasedRateThrottle]
-    parser_classes = [CamelCaseJSONParser]
+    parser_classes = [AgentJSONParser]
     renderer_classes = [CamelCaseJSONRenderer]
 
     def handle_exception(self, exc):
@@ -713,7 +713,10 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
             raise AgentRuntimeError(
                 "action_required", f"A {kind} request must carry an action."
             )
-        elif kind not in {AgentRequest.SETUP, AgentRequest.CREDENTIAL_UPDATE}:
+        elif not isinstance(kind, str) or kind not in {
+            AgentRequest.SETUP,
+            AgentRequest.CREDENTIAL_UPDATE,
+        }:
             raise AgentRuntimeError(
                 "invalid_request_kind",
                 "kind must be setup or credential_update.",
@@ -802,6 +805,13 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
         credential_name = request.data.get("credential_name", "")
         credential_id = request.data.get("credential_id")
         connection_id = request.data.get("connection_id")
+        if credential_provider is not None and not isinstance(
+            credential_provider, str
+        ):
+            raise AgentRuntimeError(
+                "credential_provider_not_supported",
+                "credentialProvider must be a string.",
+            )
 
         connection = None
         grant = None
@@ -931,13 +941,13 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
             if named:
                 refuse_credential_name(credential_name)
             if credential_id is not None:
-                requested_credential = ProviderCredentials.objects.filter(
-                    id=credential_id,
-                    organisation=caller.organisation,
-                    deleted_at__isnull=True,
-                ).first()
+                # An Agent knows one credential, the one its Connection uses,
+                # and may name only that one: which credential replaces it is
+                # for the member who answers to choose.
+                requested_credential = connection.authentication
                 if (
-                    requested_credential is None
+                    str(credential_id) != str(requested_credential.id)
+                    or requested_credential.deleted_at is not None
                     or requested_credential.provider not in compatible_providers
                 ):
                     raise AgentRuntimeError(
@@ -971,7 +981,16 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                     refuse_duration()
                 draft.duration_seconds = duration_seconds
                 action = handler.validate(draft, action, author)
-                title = title or handler.describe(draft, action, author)["title"]
+                # A request with an action is headed by what approving it
+                # does, in the Console's words. A title the Agent gave it is
+                # kept beside it, for the audit record.
+                derived_title = handler.describe(draft, action, author)["title"]
+                if title and title != derived_title:
+                    draft.progress = {
+                        **(draft.progress or {}),
+                        "requested_title": title,
+                    }
+                title = derived_title
             except ActionError as exc:
                 raise AgentRuntimeError(
                     exc.code,
@@ -1107,6 +1126,16 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                     "credential_provider": credential_provider,
                     "credential_name": credential_name,
                 }
+                # Headed in the Console's words, as a request with an action
+                # is; a title the Agent gave it is kept beside it.
+                derived_title = _packaged_request_title(
+                    kind,
+                    connection.name
+                    if kind == AgentRequest.CREDENTIAL_UPDATE
+                    else credential_name or service_type,
+                )
+                if title and title != derived_title:
+                    progress["requested_title"] = title
                 if kind == AgentRequest.CREDENTIAL_UPDATE:
                     progress.update(
                         {
@@ -1126,10 +1155,7 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                     service_type=service_type,
                     credential_provider=credential_provider,
                     credential_name=credential_name,
-                    title=title
-                    or _packaged_request_title(
-                        kind, credential_name or service_type
-                    ),
+                    title=derived_title,
                     markdown=markdown.strip(),
                     dedup_key=dedup_key,
                     related_request=related_request,

@@ -1,0 +1,62 @@
+"""Public suffixes: names such as ``co.uk`` or ``vercel.app`` that anyone can
+register a name under.
+
+The data is the Public Suffix List (publicsuffix.org), kept beside this module
+so that reading it needs no network and no extra package.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+
+PUBLIC_SUFFIX_LIST = Path(__file__).with_name("public_suffix_list.txt")
+
+
+@lru_cache(maxsize=1)
+def public_suffix_rules() -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """The list's rules, read once: the plain names, the parents of its
+    ``*.`` rules, and the names its ``!`` rules take back out."""
+
+    plain: set[str] = set()
+    wildcards: set[str] = set()
+    exceptions: set[str] = set()
+    for line in PUBLIC_SUFFIX_LIST.read_text(encoding="ascii").splitlines():
+        rule = line.strip()
+        if not rule or rule.startswith("//"):
+            continue
+        if rule.startswith("!"):
+            exceptions.add(rule[1:])
+        elif rule.startswith("*."):
+            wildcards.add(rule[2:])
+        else:
+            plain.add(rule)
+    return frozenset(plain), frozenset(wildcards), frozenset(exceptions)
+
+
+def is_public_suffix(name: str) -> bool:
+    """Whether ``name`` is itself a public suffix.
+
+    ``name`` is a lower-case ASCII host name without a leading or trailing dot.
+    """
+
+    plain, wildcards, exceptions = public_suffix_rules()
+    if name in exceptions:
+        return False
+    if name in plain:
+        return True
+    _, dot, parent = name.partition(".")
+    if not dot:
+        # Under no rule at all, the last label alone is the public suffix.
+        return True
+    # ``*.ck`` makes every name one label below ``ck`` a public suffix.
+    return parent in wildcards
+
+
+def holds_public_suffixes(name: str) -> bool:
+    """Whether the names one label below ``name`` are public suffixes, as below
+    ``elb.amazonaws.com`` under the list's rule ``*.elb.amazonaws.com``."""
+
+    _, wildcards, _ = public_suffix_rules()
+    return name in wildcards

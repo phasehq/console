@@ -37,7 +37,10 @@
         "GetClusterSessionCredentials"
       ],
       "gamelift": [
-        "GetComputeAuthToken"
+        "GetComputeAuthToken",
+        "GetInstanceAccess",
+        "GetComputeAccess",
+        "RequestUploadCredentials"
       ],
       "iam": [
         "CreateAccessKey",
@@ -52,7 +55,9 @@
         "GetInstanceAccessDetails",
         "CreateKeyPair",
         "DownloadDefaultKeyPair",
-        "CreateBucketAccessKey"
+        "CreateBucketAccessKey",
+        "GetRelationalDatabaseMasterUserPassword",
+        "CreateContainerServiceRegistryLogin"
       ],
       "redshift": [
         "GetClusterCredentials",

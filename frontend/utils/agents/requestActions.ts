@@ -3,7 +3,11 @@
  * wrote or the server derived, so each reader checks shapes.
  */
 
-import { parseHttpDefinition, type HttpDefinition } from '@/utils/agents/httpDefinition'
+import {
+  isCustomConnection,
+  parseHttpDefinition,
+  type HttpDefinition,
+} from '@/utils/agents/httpDefinition'
 import {
   HTTP_METHODS,
   OPERATION_CLASSES,
@@ -17,6 +21,7 @@ import {
 } from '@/utils/agents/accessPolicy'
 import {
   APP_CLASSES,
+  isAppConnection,
   readAppRef,
   readAppVisibility,
   readEnvironmentRefs,
@@ -92,6 +97,11 @@ export type RenewReview = {
   state: 'active' | 'expired' | 'revoked' | 'none'
   expiresAt: string | null
   durationSeconds: number | null
+  /** On an app Connection: the app and the environments the renewed access reaches. */
+  app: AppRef | null
+  environments: EnvironmentRef[]
+  /** What of the app the viewer may not see; `app` is null when it is restricted. */
+  visibility: AppVisibility
 }
 
 export type ContextReview = { current: string; requested: string }
@@ -205,6 +215,9 @@ const readRenewReview = (value: Record<string, unknown>): RenewReview => {
       : 'none',
     expiresAt: current && typeof current.expiresAt === 'string' ? current.expiresAt : null,
     durationSeconds: seconds(requested.durationSeconds),
+    app: current ? readAppRef(current.app) : null,
+    environments: current ? readEnvironmentRefs(current.environments) : [],
+    visibility: readAppVisibility(current),
   }
 }
 
@@ -277,9 +290,10 @@ export const requestActionPermission = (
   switch (type) {
     case REQUEST_ACTION_TYPES.create:
       return 'create'
-    case REQUEST_ACTION_TYPES.remove:
     case REQUEST_ACTION_TYPES.contextUpdate:
       return null
+    // Ending a grant takes what revoking it directly does.
+    case REQUEST_ACTION_TYPES.remove:
     case REQUEST_ACTION_TYPES.allow:
     case REQUEST_ACTION_TYPES.renew:
     // Approval creates a Connection only when none covers exactly these environments.
@@ -289,6 +303,16 @@ export const requestActionPermission = (
       return 'update'
   }
 }
+
+/** Whether approving the action also takes reading integration credentials. Renewing access to a
+ * packaged service does: its Connection is built on one. */
+export const requestActionReadsCredentials = (
+  type: RequestActionType,
+  serviceType?: string | null
+): boolean =>
+  type === REQUEST_ACTION_TYPES.renew &&
+  !isAppConnection(serviceType) &&
+  !isCustomConnection(serviceType)
 
 /** Whether an approval for this action may be left without an end. A temporary allow always ends. */
 export const actionAllowsUntilRevoked = (type: RequestActionType | null | undefined): boolean =>

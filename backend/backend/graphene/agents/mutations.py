@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from contextlib import contextmanager
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timezone as datetime_timezone
 import hmac
 from uuid import uuid4
 
@@ -81,6 +81,7 @@ from api.utils.agents import (
     create_agent_with_default_workflow,
     create_agent_workflow,
     mint_agent_token,
+    retire_unusable_agent_tokens,
     retire_unused_setup_connection,
 )
 from api.utils.agent_request_reviewers import (
@@ -173,10 +174,13 @@ def _parse_expiry(value):
         raise GraphQLError("expiresAt must be an ISO-8601 timestamp")
     try:
         result = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
+        if timezone.is_naive(result):
+            result = timezone.make_aware(result)
+        # Stored in UTC: a time whose offset carries it past the last year a
+        # timestamp can hold would be saved and then never read back.
+        result = result.astimezone(datetime_timezone.utc)
+    except (ValueError, OverflowError) as exc:
         raise GraphQLError("expiresAt must be an ISO-8601 timestamp") from exc
-    if timezone.is_naive(result):
-        result = timezone.make_aware(result)
     if result <= timezone.now():
         raise GraphQLError("expiresAt must be in the future")
     return result
@@ -264,20 +268,23 @@ def _audit(info, organisation, event_type, resource_type, instance, description,
 def _audited_title(agent_request, member):
     """The title an audit entry names a request by, and the metadata to add.
 
-    A request with an action is named by its handler's title; the Agent's free text goes in ``requested_title``.
+    A request with an action is named by its handler's title; a title the
+    Agent gave a request goes in ``requested_title``.
     """
 
+    requested = (agent_request.progress or {}).get("requested_title")
+    extra = {"requested_title": requested} if requested else {}
     if agent_request.action:
         try:
-            title = action_handler(agent_request.action).describe(
-                agent_request, agent_request.action, member
-            )["title"]
+            return (
+                action_handler(agent_request.action).describe(
+                    agent_request, agent_request.action, member
+                )["title"],
+                extra,
+            )
         except ActionError:
-            return agent_request.title, {}
-        if title != agent_request.title:
-            return title, {"requested_title": agent_request.title}
-        return title, {}
-    return agent_request.title, {}
+            pass
+    return agent_request.title, extra
 
 
 def _require_connection_editor(member):
@@ -624,6 +631,12 @@ def _membership_workflows(agent, workflow_ids, actor, *, held=(), lock=False):
 
 
 def _set_membership_workflows(membership, workflows, assigned_by):
+    # A token the member minted here and cannot use as things stand (minted
+    # under a role with access to every Agent, since changed) is retired before
+    # any Workflow is added: being assigned gives access, never an old token.
+    retire_unusable_agent_tokens(
+        member=membership.member, agent_id=membership.agent_id
+    )
     selected_ids = {str(workflow.id) for workflow in workflows}
     existing = list(
         AgentWorkflowMembership.objects.select_for_update().filter(
@@ -1310,6 +1323,17 @@ class UpdateAgentAppConnectionMutation(graphene.Mutation):
                         str(environment.id) for environment in environments
                     ]
             if name is not None and name != connection.name:
+                if connection.app is not None:
+                    # Naming it takes access to what it covers: a name reads
+                    # back withheld when it names the app or an environment,
+                    # which would tell a member who cannot see them what they
+                    # are called.
+                    require_member_can_release(
+                        member,
+                        connection.app,
+                        connection_environments(connection),
+                        (),
+                    )
                 connection.name = name
                 changes["name"] = name
             if changes:
@@ -1740,6 +1764,12 @@ class GrantAgentWorkflowMutation(graphene.Mutation):
         except (AgentWorkflow.DoesNotExist, ValueError) as exc:
             raise GraphQLError("Agent Workflow not found") from exc
         member = organisation_member(info, workflow.organisation_id)
+        # Attaching a Connection takes update on the Workflow and read on
+        # Connections, never update on Connections: that is the permission to
+        # change what a Connection is. A member who may attach one and run the
+        # Workflow has its credential used on their own machine, so a role
+        # that should not reach a Connection's credential holds no read on
+        # Connections, as the Developer role does not.
         require_workflow(member, workflow, "update")
         require_role(member, "read", "AgentConnections")
         with transaction.atomic():

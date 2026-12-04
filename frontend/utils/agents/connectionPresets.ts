@@ -10,6 +10,7 @@ import {
   type CustomConnectionForm,
 } from '@/utils/agents/customConnectionForm'
 import { parseHttpDefinition, type HttpDefinition } from '@/utils/agents/httpDefinition'
+import { ownValue } from '@/utils/agents/ownValue'
 
 export type ConnectionPreset = {
   id: string
@@ -65,7 +66,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 }
 
 export const presetCategoryLabel = (category: string): string =>
-  CATEGORY_LABELS[category] ??
+  ownValue(CATEGORY_LABELS, category) ??
   `${category.charAt(0).toUpperCase()}${category.slice(1).replace(/-/g, ' ')}`
 
 /** Presets matching a search, by name, description or category. */

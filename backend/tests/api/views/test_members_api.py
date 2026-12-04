@@ -14,6 +14,14 @@ from api.views.members import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_agent_tokens():
+    """These tests stand mocks in for the database, where there is no Agent
+    token to retire."""
+    with patch("api.views.members.retire_unusable_agent_tokens", return_value=0):
+        yield
+
+
 # ────────────────────────────────────────────────────────────────────
 # Shared test helpers
 # ────────────────────────────────────────────────────────────────────

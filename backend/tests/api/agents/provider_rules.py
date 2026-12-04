@@ -1,7 +1,7 @@
 """Provider rules each packaged manifest carries, and their wire form.
 
 ``wire`` converts only the documented key table, so data map keys such as
-``kms:CreateGrant`` stay as written.
+``kms:CreateGrant`` stay as written. A ``graphql`` rule has no key to convert.
 """
 
 import json

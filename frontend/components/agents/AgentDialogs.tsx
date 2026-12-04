@@ -27,9 +27,15 @@ import { agentHarnessMeta, agentServiceMeta } from '@/components/agents/AgentBra
 import { AgentHarnessPicker } from '@/components/agents/AgentHarnessPicker'
 import { AgentSelect } from '@/components/agents/AgentSelect'
 import { AccessEndsField } from '@/components/agents/AgentAccessControls'
-import { UNTIL_REVOKED, accessEndsValue, type AccessEnds } from '@/utils/agents/accessDuration'
+import {
+  UNTIL_REVOKED,
+  accessEndsGrantArgs,
+  accessEndsValue,
+  type AccessEnds,
+} from '@/utils/agents/accessDuration'
 import { generateAgentName } from '@/utils/agents/names'
 import { isAppConnection, TOKEN_HOLDERS_LINE } from '@/utils/agents/appAccess'
+import { ownValue } from '@/utils/agents/ownValue'
 import { getHostname } from '@/utils/appConfig'
 import { toastUnhandledError } from '@/utils/errors'
 import { organisationContext } from '@/contexts/organisationContext'
@@ -80,7 +86,7 @@ const CLI_HARNESS_FLAGS: Record<string, string> = {
 }
 
 const aiEnableCommand = (harnessType?: string) => {
-  const harness = harnessType ? CLI_HARNESS_FLAGS[harnessType.toLowerCase()] : undefined
+  const harness = harnessType ? ownValue(CLI_HARNESS_FLAGS, harnessType.toLowerCase()) : undefined
   return harness ? `phase ai enable --harness ${harness}` : 'phase ai enable'
 }
 
@@ -924,17 +930,28 @@ export function GrantWorkflowDialog({
       setConnectionId('')
     } else if (!connectionId && !cleared.current && startId) setConnectionId(startId)
   }, [connections, connectionId, startId])
-  const problem = accessEndsValue(ends).problem
-  const reset = () => setEnds(UNTIL_REVOKED)
+  // Why the last click was refused, until the choice changes.
+  const [refused, setRefused] = useState('')
+  const problem = accessEndsValue(ends).problem || refused
+  const changeEnds = (next: AccessEnds) => {
+    setRefused('')
+    setEnds(next)
+  }
+  const reset = () => changeEnds(UNTIL_REVOKED)
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (problem) return
-    // Worked out again now, so "1 hour" counts from the click.
-    const { expiresAt } = accessEndsValue(ends)
+    // Worked out again now, so "1 hour" counts from the click, and a custom time that has
+    // passed while the dialog was open is refused.
+    const fresh = accessEndsGrantArgs(ends)
+    if (!fresh.args) {
+      setRefused(fresh.problem)
+      return
+    }
     try {
       await grant({
-        // An expiry left out is left alone, which for a new grant means none.
-        variables: { workflowId, connectionId, ...(expiresAt ? { expiresAt } : {}) },
+        // An expiry left out is left alone, which for a new grant means none: only
+        // "until revoked" leaves it out.
+        variables: { workflowId, connectionId, ...fresh.args },
         refetchQueries: ['GetAgentDetail'],
         awaitRefetchQueries: true,
       })
@@ -974,7 +991,7 @@ export function GrantWorkflowDialog({
             required
           />
         </div>
-        <AccessEndsField id="workflow-grant-ends" value={ends} onChange={setEnds} />
+        <AccessEndsField id="workflow-grant-ends" value={ends} onChange={changeEnds} />
         <p className="text-xs text-neutral-500">
           {isAppConnection(
             connections.find((connection) => connection.id === connectionId)?.serviceType

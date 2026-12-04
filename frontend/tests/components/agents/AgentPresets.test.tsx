@@ -189,8 +189,8 @@ describe('provider presets in Create Connection', () => {
   })
 
   describe('the form a preset fills in', () => {
-    const form = async (id: string | null) => {
-      const preset = id ? readPresets(raw).find((candidate) => candidate.id === id)! : null
+    const form = async (id: string | null, source: unknown[] = raw) => {
+      const preset = id ? readPresets(source).find((candidate) => candidate.id === id)! : null
       await act(async () =>
         root.render(
           <CreateCustomConnectionForm
@@ -243,6 +243,23 @@ describe('provider presets in Create Connection', () => {
       )!
       expect(docs.rel).toContain('noopener')
       expect(docs.target).toBe('_blank')
+    })
+
+    test('a secret the preset gives no label keeps the usual one, whatever its field is called', async () => {
+      const definition = bearer('api.example.com')
+      await form('example', [
+        {
+          ...raw[1],
+          id: 'example',
+          labels: {},
+          definition: {
+            ...definition,
+            fields: [{ ...definition.fields[0], name: 'constructor' }],
+            injections: [{ ...definition.injections[0], field: 'constructor' }],
+          },
+        },
+      ])
+      expect(field(container, 'Token').type).toBe('password')
     })
 
     test('the member still names the Connection and enters the secret', async () => {

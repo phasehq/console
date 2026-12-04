@@ -13,6 +13,7 @@ from api.utils.access.roles import (
     OWNER_ROLE_KEY,
     role_has_managed_key,
 )
+from api.utils.agents import retire_unusable_agent_tokens
 from api.utils.audit_logging import log_audit_event, get_actor_info_from_graphql, get_member_display_name
 from api.utils.keys import provision_pending_team_keys
 from api.utils.reauth import relogin_preserving_session
@@ -783,6 +784,9 @@ class UpdateOrganisationMemberRole(graphene.Mutation):
 
         org_member.role = new_role
         org_member.save()
+        # Tokens the member minted under the old role and cannot use under the
+        # new one are retired now, so no later change brings them back.
+        retire_unusable_agent_tokens(member=org_member)
 
         actor_type, actor_id, actor_metadata = get_actor_info_from_graphql(info, organisation=org_member.organisation)
         ip_address, user_agent = get_resolver_request_meta(info.context)

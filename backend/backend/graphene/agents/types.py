@@ -34,8 +34,10 @@ from api.utils.agent_leak_events import LEAK_PROTECTION_EVENT, placeholder_secre
 from api.utils.asset_visibility import asset_visibility
 from api.utils.agent_config import (
     ConfigRegistryError,
+    get_config_registry,
     is_app_service,
     is_custom_service,
+    load_definition,
     upgrade_definition,
 )
 from api.utils.agent_config.access_policy import (
@@ -525,6 +527,15 @@ class AgentConnectionType(AppVisibilityFields, DjangoObjectType):
         # The secret guard is the proxy's; app secrets never pass through it.
         if is_app_service(self.service_type) or not connection_takes_policy(self):
             return []
+        if is_custom_service(self.service_type):
+            # A Connection a member defined is guarded on a packaged service's
+            # hosts, by that service's guard, and nowhere else.
+            try:
+                hosts = load_definition(self.config)["hosts"]
+            except ConfigRegistryError:
+                return []
+            guarded = get_config_registry().secret_guard_for_hosts(hosts)
+            return managed_policies() if guarded else []
         return managed_policies(self.service_type)
 
 
@@ -686,6 +697,12 @@ class AgentRequestReviewerType(DjangoObjectType):
         return member if member is not None and member.deleted_at is None else None
 
 
+def _without_requested_title(stored):
+    if not isinstance(stored, dict):
+        return {}
+    return {key: value for key, value in stored.items() if key != "requested_title"}
+
+
 class AgentRequestType(DjangoObjectType):
     agent = graphene.Field(lambda: AgentType, required=True)
     # The members asked to review it who are still members, first asked first.
@@ -768,6 +785,13 @@ class AgentRequestType(DjangoObjectType):
             return None
         return self.grant
 
+    # The Integration Credential a request was fulfilled with, for those the
+    # savedCredentials query would list it to.
+    def resolve_credential(self, info):
+        if not _viewer_may_read(info, self.organisation_id, "IntegrationCredentials"):
+            return None
+        return self.credential
+
     def resolve_action(self, info):
         return self.action or None
 
@@ -811,6 +835,15 @@ class AgentRequestType(DjangoObjectType):
         if view is None or not self.resolution_note:
             return self.resolution_note
         return view.scrub(self.resolution_note, WITHHELD_TEXT)
+
+    # The Agent's own title is kept for the audit record and shown nowhere: the
+    # Console heads a request in its own words, and the Agent's may name an app
+    # the viewer cannot access.
+    def resolve_progress(self, info):
+        return _without_requested_title(self.progress)
+
+    def resolve_resolution(self, info):
+        return _without_requested_title(self.resolution)
 
 
 class AgentRequestQueueType(graphene.ObjectType):

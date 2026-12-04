@@ -28,6 +28,7 @@ import {
   type HostRow,
 } from '@/utils/agents/customConnectionForm'
 import { secretRequirement, secretsProblem } from '@/utils/agents/customConnectionSealing'
+import { ownValue } from '@/utils/agents/ownValue'
 
 /**
  * State for one custom Connection being created, edited or reviewed. Secrets live here
@@ -198,7 +199,7 @@ export function SecretFieldInputs({
                 ? `${field.name} · ${describeHttpInjection(injection, definition)}`
                 : field.name
             }
-            value={secrets[field.name] || ''}
+            value={ownValue(secrets, field.name) || ''}
             setValue={(value) => setSecrets({ ...secrets, [field.name]: value })}
             definition={definition}
             stored={stored}
@@ -264,7 +265,8 @@ export function CustomConnectionFields({
     })
   }
 
-  const labelFor = (row: CredentialRow, fallback: string) => secretLabels?.[row.field] ?? fallback
+  const labelFor = (row: CredentialRow, fallback: string) =>
+    ownValue(secretLabels, row.field) ?? fallback
   const rows = form.preset === 'headers' ? form.credentials : form.credentials.slice(0, 1)
   const [first] = rows
   const preset = HTTP_PRESETS.find((candidate) => candidate.value === form.preset)

@@ -57,7 +57,15 @@ def test_the_services_with_a_guard_are_known_and_none_classes_calls():
         for service_type, service in REGISTRY.services.items()
         if "secret_guard" in service
     }
-    assert guarded == {"aws", "cloudflare", "github", "gitlab", "supabase", "vercel"}
+    assert guarded == {
+        "aws",
+        "cloudflare",
+        "github",
+        "gitlab",
+        "railway",
+        "supabase",
+        "vercel",
+    }
     assert guarded == REGISTRY.guarded_service_types
     # Every call is classed by its HTTP method alone.
     for service in REGISTRY.services.values():
@@ -139,15 +147,15 @@ def test_a_secret_guard_path_rule_takes_every_documented_member(tmp_path):
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
-        (lambda d: d.update({"secret_guard": {}}), "operations, paths, or both"),
+        (lambda d: d.update({"secret_guard": {}}), "operations, paths or graphql rules"),
         (lambda d: d.update({"secret_guard": {"paths": []}}), "operations, paths"),
         (
             lambda d: d.update({"secret_guard": {"operations": {}, "paths": []}}),
-            "operations, paths, or both",
+            "operations, paths or graphql rules",
         ),
         (
             lambda d: d.update({"secret_guard": {"operations": None, "paths": None}}),
-            "operations, paths, or both",
+            "operations, paths or graphql rules",
         ),
         (
             lambda d: d.update(
@@ -219,9 +227,9 @@ def _aws_operations(operations):
         (lambda d: d["secret_guard"].pop("operations"), "needs operations"),
         (
             lambda d: d.update({"secret_guard": {"operations": {}, "paths": []}}),
-            "operations, paths, or both",
+            "operations, paths or graphql rules",
         ),
-        (lambda d: d.update({"secret_guard": {}}), "operations, paths, or both"),
+        (lambda d: d.update({"secret_guard": {}}), "operations, paths or graphql rules"),
         (
             lambda d: d["secret_guard"]["paths"][0].update({"services": ["Code Artifact"]}),
             "invalid value",

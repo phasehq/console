@@ -327,6 +327,16 @@ describe('reading a policy for display', () => {
     expect(describeTarget({ match: { methods: ['POST'], path: '/v1/x' } })).toBe('POST /v1/x')
   })
 
+  test('a match that leaves the methods or the path out says it covers every one', () => {
+    // The proxy reads a missing member as "all of them", so the words must too.
+    expect(describeTarget({ match: { path: '/v1/items/1' } })).toBe('any method /v1/items/1')
+    expect(describeTarget({ match: { methods: [], path: '/v1/items/1' } })).toBe(
+      'any method /v1/items/1'
+    )
+    expect(describeTarget({ match: { methods: ['GET', 'HEAD'] } })).toBe('GET, HEAD any path')
+    expect(describeTarget({ match: {} })).toBe('')
+  })
+
   test('the rows an HTTP rule falls under come from its methods alone', () => {
     const rows = (methods: string[]) => ruleRows({ methods })
     expect(rows(['GET', 'HEAD', 'OPTIONS'])).toEqual(['read'])
@@ -335,6 +345,9 @@ describe('reading a policy for display', () => {
     expect(rows(['DELETE', 'GET'])).toEqual(['read', 'delete'])
     // No method: every call on the path.
     expect(rows([])).toEqual(['read', 'create', 'update', 'delete'])
+    // A method not named here is an update, whatever it is called.
+    expect(rows(['PROPFIND'])).toEqual(['update'])
+    expect(rows(['constructor'])).toEqual(['update'])
   })
 
   test('an HTTP rule takes effect only where it is stricter than a row it falls under', () => {

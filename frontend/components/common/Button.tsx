@@ -102,7 +102,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   )
 
   return (
-    <button ref={ref} className={computedClassName} disabled={rest.disabled || isLoading} {...rest}>
+    // After the caller's props: a button that is loading is disabled whatever they pass, so a
+    // form cannot be sent a second time through it.
+    <button ref={ref} className={computedClassName} {...rest} disabled={rest.disabled || isLoading}>
       {!isLoading && Icon && iconPosition === 'left' && (
         <Icon className={clsx(sizeStyles[size].icon, 'shrink-0')} />
       )}

@@ -105,6 +105,20 @@ describe('provider presets', () => {
     ])
   })
 
+  test('a category with no label of its own is named by its id, whatever the id', () => {
+    const odd = readPresets([
+      { ...github, id: 'a', category: 'data-stores' },
+      { ...github, id: 'b', category: 'constructor' },
+      github,
+    ])
+    expect(groupPresets(odd).map((group) => group.label)).toEqual([
+      'Constructor',
+      'Data stores',
+      'Source control',
+    ])
+    expect(searchPresets(odd, 'constructor').map((preset) => preset.id)).toEqual(['b'])
+  })
+
   test('pre-fills the form from the definition, leaving the name and secrets to the member', () => {
     const form = presetForm(presets[0], 'my-github')!
     expect(form.name).toBe('my-github')

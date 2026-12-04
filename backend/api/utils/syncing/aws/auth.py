@@ -19,6 +19,7 @@ def assume_aws_role(
     *,
     role_session_name="phase-sync-session",
     client_config=None,
+    duration_seconds=None,
 ):
     """
     Assume an IAM role and return the temporary credentials STS issued.
@@ -29,6 +30,8 @@ def assume_aws_role(
         external_id (str, optional): External ID for cross-account access
         role_session_name (str, optional): Name CloudTrail records for the session
         client_config (botocore.config.Config, optional): STS client settings
+        duration_seconds (int, optional): How long the session lasts; AWS's own
+            default, an hour, when left out
 
     Returns:
         dict: The STS ``Credentials`` block (AccessKeyId, SecretAccessKey,
@@ -60,7 +63,9 @@ def assume_aws_role(
     
     if external_id:
         assume_role_params['ExternalId'] = external_id
-    
+    if duration_seconds is not None:
+        assume_role_params['DurationSeconds'] = duration_seconds
+
     # Assume the role
     response = sts_client.assume_role(**assume_role_params)
 

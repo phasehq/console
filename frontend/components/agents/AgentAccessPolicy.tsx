@@ -39,6 +39,7 @@ import {
   type RowChoice,
 } from '@/utils/agents/accessPolicy'
 import { APP_CLASS_HINT, isAppConnection, listWords, policySummary } from '@/utils/agents/appAccess'
+import { ownValue } from '@/utils/agents/ownValue'
 
 /** `app`: an app Connection, whose four classes are the secrets API's and which takes no HTTP rules. */
 export type PolicyVariant = 'http' | 'app'
@@ -91,6 +92,15 @@ const EFFECT_TEXT: Record<PolicyEffect, string> = {
   block: 'text-red-700 dark:text-red-400',
 }
 
+/**
+ * What the rows mean on AWS, where the method says little about what a call does. Shown
+ * wherever an AWS Connection's rules are read or changed.
+ */
+export const AWS_CLASS_NOTE =
+  'AWS sends most calls as POST, deletes included, so Create decides them. Delete covers only calls sent as DELETE, as S3 sends them, and a call that names an AWS action is a Create even when it is sent as a GET. To hold an Agent to reading, give this Connection a read-only IAM credential.'
+
+const isAwsConnection = (serviceType: string) => serviceType.toLowerCase() === 'aws'
+
 /** What a row covers: HTTP methods, or on an app Connection what it does with secrets. */
 const rowHint = (name: OperationClass, app: boolean) =>
   app ? APP_CLASS_HINT[name] : CLASS_LABEL[name].hint
@@ -111,7 +121,7 @@ const MANAGED_NAME: Record<string, string> = { secret_guard: 'Secret guard' }
 
 /** A policy Phase applies, by its name. */
 export const managedPolicyName = (entry: ManagedPolicy) =>
-  MANAGED_NAME[entry.id] ??
+  ownValue(MANAGED_NAME, entry.id) ??
   entry.id.replace(/_/g, ' ').replace(/^./, (letter) => letter.toUpperCase())
 
 const ALWAYS_ON = 'Always on and cannot be turned off.'
@@ -431,6 +441,9 @@ export function EditConnectionPolicyDialog({ connection }: { connection: PolicyC
           These rules apply to every Workflow granted <strong>{connection.name}</strong>. They can
           narrow what the Connection allows, never widen it.
         </p>
+        {isAwsConnection(connection.serviceType) && (
+          <p className="text-xs text-neutral-500">{AWS_CLASS_NOTE}</p>
+        )}
         <PolicyEditor draft={draft} onChange={setDraft} variant={variant} stored={opened.current} />
         {failure && (
           <div role="alert">
@@ -528,6 +541,9 @@ export function ConnectionPolicyBlocks({
           {canEdit && <EditConnectionPolicyDialog connection={connection} />}
         </div>
         <PolicyReadOnly policy={connection.policy} variant={app ? 'app' : 'http'} />
+        {isAwsConnection(connection.serviceType) && policyRestricts(connection.policy) && (
+          <p className="text-xs text-neutral-500">{AWS_CLASS_NOTE}</p>
+        )}
       </section>
       {!app && <ManagedPolicies entries={connection.managedPolicies} />}
     </div>

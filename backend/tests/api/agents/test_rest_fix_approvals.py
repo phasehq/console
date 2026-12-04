@@ -12,6 +12,7 @@ from graphql import GraphQLError
 from api.models import AgentRequest, AgentWorkflowGrant
 from api.utils.agent_access import end_connection_access
 from api.utils.agent_app_access import set_connection_environments
+from api.utils.request_actions import action_handler
 from backend.graphene.agents.mutations import (
     ResolveAgentRequestMutation,
     UpdateCustomAgentConnectionMutation,
@@ -139,6 +140,72 @@ def test_an_allow_is_still_given_when_the_connection_covers_the_same_or_less(lab
 
     granted.refresh_from_db()
     assert [allow["class"] for allow in granted.temporary_allows] == ["delete"]
+
+
+def _app_renewal(agent, connection):
+    return filed(
+        ask(
+            agent,
+            durationSeconds=900,
+            action={
+                "type": "agent_grant.renew",
+                "version": 1,
+                "connectionId": str(connection.id),
+            },
+        )
+    )
+
+
+def _lapsed(lab, connection):
+    return grant_app(
+        lab, connection, expires_at=timezone.now() - timedelta(minutes=1)
+    )
+
+
+def test_a_renewal_does_not_follow_an_environment_added_after_it_was_asked(lab, agent):
+    connection = app_connection(lab, [lab.dev])
+    _lapsed(lab, connection)
+    agent_request = _app_renewal(agent, connection)
+    set_connection_environments(connection, [lab.dev, lab.prod])
+
+    with pytest.raises(GraphQLError, match="covers environments it did not"):
+        approve(lab, agent_request, lab.approver_info)
+
+    agent_request.refresh_from_db()
+    assert agent_request.status == AgentRequest.PENDING
+    assert not AgentWorkflowGrant.objects.active().filter(
+        workflow=lab.workflow, connection=connection
+    ).exists()
+
+
+def test_a_renewal_is_still_given_when_the_connection_covers_the_same_or_less(lab, agent):
+    connection = app_connection(lab, [lab.dev, lab.staging])
+    _lapsed(lab, connection)
+    agent_request = _app_renewal(agent, connection)
+    set_connection_environments(connection, [lab.dev])
+
+    approve(lab, agent_request, lab.approver_info)
+
+    assert AgentWorkflowGrant.objects.active().filter(
+        workflow=lab.workflow, connection=connection
+    ).exists()
+
+
+def test_a_renewals_review_names_the_app_and_environments_it_would_reach(lab, agent):
+    connection = app_connection(lab, [lab.dev, lab.prod])
+    _lapsed(lab, connection)
+    agent_request = _app_renewal(agent, connection)
+
+    review = action_handler(agent_request.action).describe(
+        agent_request, agent_request.action, lab.approver
+    )
+
+    assert review["current"]["app"] == {"id": str(lab.app.id), "name": lab.app.name}
+    assert {environment["id"] for environment in review["current"]["environments"]} == {
+        str(lab.dev.id),
+        str(lab.prod.id),
+    }
+    assert review["current"]["state"] == "expired"
 
 
 def _renewal(space, connection, duration=3600):

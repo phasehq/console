@@ -5,6 +5,7 @@ only looks like a reference once it has been substituted stays text.
 """
 
 import random
+import re
 
 import pytest
 
@@ -12,9 +13,6 @@ from api.models import Secret
 from api.utils import secrets as resolver
 from api.utils.agent_app_access import AgentSecretsReader
 from api.utils.secrets import (
-    CROSS_APP_ENV_PATTERN,
-    CROSS_ENV_PATTERN,
-    LOCAL_REF_PATTERN,
     MAX_REFERENCE_DEPTH,
     SecretReferenceException,
     decrypt_secret_value,
@@ -329,6 +327,13 @@ def test_an_account_is_checked_at_every_step_of_a_chain(world, reader):
 
 
 # --- The three patterns and the one scan agree -------------------------------------
+
+# The patterns references were first found with, kept here as what the scan
+# is compared against. They backtrack, in cubic time on some values, so they
+# are run on short values only.
+CROSS_APP_ENV_PATTERN = re.compile(r"\$\{(?!\{)([^{}]+?)::([^{}]+?)\.([^{}]+?)\}")
+CROSS_ENV_PATTERN = re.compile(r"\$\{(?!\{)(?![^{}]*::)([^{}.]+?)\.([^{}]+?)\}")
+LOCAL_REF_PATTERN = re.compile(r"\$\{(?!\{)([^{}.]+?)\}")
 
 
 def _by_patterns(value):

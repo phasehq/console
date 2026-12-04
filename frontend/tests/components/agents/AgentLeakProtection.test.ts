@@ -776,6 +776,63 @@ describe('a replaced canary', () => {
   })
 })
 
+// An event's reason, outcome and detail are whatever the Agent's machine sent. A name every
+// object has is one more value not known here, never something read off the tables.
+describe.each([
+  ['constructor', 'constructor', 'Constructor'],
+  ['__proto__', 'proto', 'Proto'],
+])('an event that says %s where a known value belongs', (name, words, sentence) => {
+  test('reads the reason as words', () => {
+    expect(headline({ outcome: 'unread', reason: name })).toBe(
+      `Did not read a request to api.anthropic.com: ${words}`
+    )
+    expect(headline({ protocol: 'websocket', outcome: 'unread', reason: name })).toBe(
+      `Did not read a message to api.anthropic.com: ${words}`
+    )
+    expect(row('Reason', { reason: name }, { inventoryHits: 1 })).toEqual([sentence])
+    expect(headline({ ...BYPASS, reason: name }, { windowSeconds: 40 })).toBe(
+      `Not reading chatgpt.com for 40 seconds: ${words}`
+    )
+  })
+
+  test('reads the outcome, the tool, the capture and the severity as words', () => {
+    const leak = described(
+      { outcome: name },
+      { harness: name, capture: name, severity: name, mode: name }
+    )
+
+    expect(leak.headline).toBe(`Leak protection on a request to api.anthropic.com: ${words}`)
+    expect(leak.outcome).toBe(sentence)
+    expect(leak.tool).toBe(sentence)
+    expect(leak.capture).toBe(sentence)
+    expect(leak.severity).toEqual({ label: `${sentence} severity`, tone: 'neutral' })
+    expect(leak.tone).toBe('neutral')
+    expect(leak.rows).toEqual([
+      { label: 'Tool', lines: [sentence] },
+      { label: 'Captured by', lines: [sentence] },
+      { label: 'Mode', lines: [sentence] },
+      { label: 'Severity', lines: [sentence] },
+    ])
+  })
+
+  test('reads a place and a token format as words', () => {
+    expect(headline(BLOCKED, { where: name, inventoryHits: 1 })).toBe(
+      `Blocked a request to api.anthropic.com with a secret in its ${words}`
+    )
+    expect(headline({ outcome: 'reported' }, { where: name, ruleAlerts: 1 })).toBe(
+      `Found a secret in the ${words} sent to api.anthropic.com and left it`
+    )
+    expect(row('Found in', {}, { where: name })).toEqual([sentence])
+    expect(row('Token formats', {}, { labels: name })).toEqual([sentence])
+  })
+
+  test('is no canary', () => {
+    const leak = described({ outcome: 'canary', reason: 'canary_replaced' }, { labels: name })
+    expect(leak.headline).toBe('Replaced a canary in a request to api.anthropic.com')
+    expect(leak.rows.find(({ label }) => label === 'Shows')).toBeUndefined()
+  })
+})
+
 describe('other events', () => {
   test('an event of another type is not described here', () => {
     for (const eventType of [

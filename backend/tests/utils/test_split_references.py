@@ -1,12 +1,16 @@
 import random
+import re
 import time
 
-from api.utils.secrets import (
-    CROSS_APP_ENV_PATTERN,
-    CROSS_ENV_PATTERN,
-    LOCAL_REF_PATTERN,
-    split_references,
-)
+from api.utils.secrets import split_references
+
+
+# The three patterns references were first found with, kept here as what
+# `split_references` is compared against. They backtrack, in cubic time on
+# some values, so they are run on short values only.
+CROSS_APP_ENV_PATTERN = re.compile(r"\$\{(?!\{)([^{}]+?)::([^{}]+?)\.([^{}]+?)\}")
+CROSS_ENV_PATTERN = re.compile(r"\$\{(?!\{)(?![^{}]*::)([^{}.]+?)\.([^{}]+?)\}")
+LOCAL_REF_PATTERN = re.compile(r"\$\{(?!\{)([^{}.]+?)\}")
 
 
 def _by_pattern(value):

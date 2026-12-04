@@ -181,11 +181,14 @@ def _describe_allow(allow, connection=None):
         return f"{describe_classes(_allow_classes(allow))} secrets"
     if "class" in allow:
         return f"{allow['class']} calls"
+    # A match that leaves the methods or the path out covers every one of
+    # them, and says so: the reviewer reads what the proxy will let through.
     match = allow["match"]
     return " ".join(
-        part
-        for part in ("/".join(match.get("methods", [])), match.get("path", ""))
-        if part
+        (
+            "/".join(match["methods"]) if match.get("methods") else "any method",
+            match.get("path") or "any path",
+        )
     )
 
 
@@ -410,6 +413,9 @@ class RenewAccess(ActionHandler):
                 ),
                 "expiresAt": iso_timestamp(grant.expires_at) if grant else None,
             }
+            if is_app_service(connection.service_type):
+                # The app and environments the renewed access would reach.
+                current.update(_app_summary(connection, view))
         return {
             "type": self.type,
             "title": fit_title(
@@ -471,6 +477,7 @@ class RenewAccess(ActionHandler):
             # allow still running.
             from api.utils.agent_app_access import released_classes
 
+            _refuse_added_environments(request, connection)
             _require_app_release(
                 member,
                 connection,

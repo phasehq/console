@@ -229,6 +229,47 @@ describe('reviewing a request that carries an action', () => {
     })
   })
 
+  // The Agent names the fields. `constructor` is a name the backend accepts and every object has.
+  test('a request whose secret field is named constructor is reviewed like any other', async () => {
+    const named: HttpDefinition = {
+      ...current,
+      fields: [{ name: 'constructor', kind: 'secret', source: { type: 'sealed' } }],
+      injections: [{ ...current.injections[0], field: 'constructor' }],
+    }
+    const request = createRequest()
+    await open({
+      ...request,
+      action: { ...(request.action as object), definition: named },
+      actionReview: {
+        ...(request.actionReview as object),
+        requested: { name: 'Example API', definition: named },
+      },
+    })
+
+    expect(secretInputs()).toHaveLength(1)
+    expect(secretInputs()[0].value).toBe('')
+    const approveButton = buttonNamed(container, 'Approve and create')!
+    expect(approveButton.disabled).toBe(true)
+    expect(approveButton.title).toBe('Enter the secret for constructor.')
+    await type(secretInputs()[0], SECRET)
+
+    const variables = await approved('Approve and create')
+    const privateKey = await decryptAsymmetric(
+      variables.inputs.serverWrappedKey,
+      server.privateKey,
+      server.publicKey
+    )
+    expect(
+      JSON.parse(
+        await decryptAsymmetric(
+          variables.inputs.sealedValue,
+          privateKey,
+          variables.inputs.encryptionPublicKey
+        )
+      ).fields
+    ).toEqual({ constructor: SECRET })
+  })
+
   test('the reviewer can edit the request before approving it', async () => {
     await open(createRequest())
     await click(container, 'Edit request')

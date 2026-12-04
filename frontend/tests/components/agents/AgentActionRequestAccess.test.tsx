@@ -191,6 +191,25 @@ describe('reviewing requests for access, renewals and context', () => {
       )
     })
 
+    test('a rule by path alone reads as every method, whatever one call was refused', async () => {
+      const request = allowRequest()
+      const allow = { match: { path: '/repos/acme/x' } }
+      const action = request.action as Record<string, unknown>
+      const review = request.actionReview as Record<string, unknown>
+      await open({
+        ...request,
+        action: { ...action, allow },
+        actionReview: {
+          ...review,
+          requested: { ...(review.requested as Record<string, unknown>), allow },
+        },
+      })
+
+      const text = container.textContent!
+      expect(text).toContain('DELETE api.github.com')
+      expect(text).toContain('Allow any method /repos/acme/x')
+    })
+
     test('starts at the requested duration and never offers until revoked', async () => {
       await open(allowRequest())
 
@@ -317,6 +336,58 @@ describe('reviewing requests for access, renewals and context', () => {
       expect(text).toContain('GitHub')
       expect(text).toContain('Expired')
       expect(text).toContain('1 day')
+    })
+
+    test('names no app for a Connection that is not about one', async () => {
+      await open(renewRequest())
+
+      expect(container.textContent).not.toContain('Environments')
+    })
+
+    test('shows the app and the environments the renewed access reaches', async () => {
+      const request = renewRequest()
+      request.actionReview = {
+        ...request.actionReview!,
+        current: {
+          name: 'Orders secrets',
+          state: 'expired',
+          expiresAt: '2026-11-13T10:00:00Z',
+          app: { id: 'app-1', name: 'Orders' },
+          appRestricted: false,
+          environments: [
+            { id: 'env-1', name: 'Development', envType: 'DEV' },
+            { id: 'env-2', name: 'Production', envType: 'PROD' },
+          ],
+          hiddenEnvironmentCount: 0,
+        },
+      }
+      await open(request)
+
+      const text = container.textContent!
+      expect(text).toContain('Orders')
+      expect(text).toContain('Development')
+      expect(text).toContain('Production')
+    })
+
+    test('says so when the viewer cannot see the app a renewal is about', async () => {
+      const request = renewRequest()
+      request.actionReview = {
+        ...request.actionReview!,
+        current: {
+          name: 'App secrets',
+          state: 'expired',
+          expiresAt: '2026-11-13T10:00:00Z',
+          app: null,
+          appRestricted: true,
+          environments: [],
+          hiddenEnvironmentCount: 2,
+        },
+      }
+      await open(request)
+
+      const text = container.textContent!
+      expect(text).toContain("An app you can't access")
+      expect(text).toContain("2 environments you can't access")
     })
 
     test('offers until revoked, and sends it', async () => {

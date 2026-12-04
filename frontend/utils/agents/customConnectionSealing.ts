@@ -11,6 +11,7 @@ import {
   secretValueProblem,
   type HttpDefinition,
 } from '@/utils/agents/httpDefinition'
+import { ownValue } from '@/utils/agents/ownValue'
 
 export const SEALED_VALUE_VERSION = 1
 
@@ -25,12 +26,15 @@ export const sealedValuePlaintext = (
   const names = secretFieldNames(definition)
   const unknown = Object.keys(secrets).filter((name) => !names.includes(name))
   if (unknown.length > 0) throw new Error('A secret was entered for a field that does not exist.')
-  const fields: Record<string, string> = {}
-  for (const name of names) {
-    const value = secrets[name]
-    if (typeof value !== 'string' || value === '') throw new Error(`Enter the secret for ${name}.`)
-    fields[name] = value
-  }
+  // A field may be named after something every object has, such as `constructor`.
+  const fields = Object.fromEntries(
+    names.map((name) => {
+      const value = ownValue(secrets, name)
+      if (typeof value !== 'string' || value === '')
+        throw new Error(`Enter the secret for ${name}.`)
+      return [name, value]
+    })
+  )
   return JSON.stringify({
     v: SEALED_VALUE_VERSION,
     hosts: boundHosts(definition.hosts).map((rule) =>
@@ -48,8 +52,8 @@ export const secretsProblem = (
   secrets: Record<string, string>
 ): string => {
   for (const name of secretFieldNames(definition)) {
-    const value = secrets[name]
-    if (!value) return `Enter the secret for ${name}.`
+    const value = ownValue(secrets, name)
+    if (typeof value !== 'string' || value === '') return `Enter the secret for ${name}.`
     const problem = secretValueProblem(value, definition)
     if (problem) return problem
   }
@@ -98,6 +102,8 @@ export type SecretRequirement = {
   fieldsChanged: boolean
   /** Plain HTTP was turned on: the stored value may now travel unencrypted. */
   plainHttpEnabled: boolean
+  /** A secret is sent somewhere the stored definition does not send it. */
+  placementChanged: boolean
   /** The Agent can read text the stored definition does not have. */
   textAdded: boolean
   /** Why the secret is asked for again; '' when it is not, or on a first entry. */
@@ -113,6 +119,32 @@ const PLAIN_HTTP_REASON =
 const TEXT_REASON =
   'Text the Agent can read changed, such as an identifier, a prefix, a header name or a path. Enter the secret again so it can be checked against that text.'
 
+const PLACEMENT_REASON =
+  'Where a secret is sent changed, such as from a header to a query parameter. A secret in a URL can come back to the Agent in a redirect or an error, so enter the secret again to confirm it.'
+
+/**
+ * Whether a definition sends a secret in a place the stored one does not: another header, a
+ * query parameter, or basic authentication. Mirrors `sends_secret_somewhere_new` on the backend.
+ */
+const sendsSecretSomewhereNew = (current: RequirementShape, requested: RequirementShape) => {
+  const places = (shape: RequirementShape) =>
+    new Set(
+      (shape.injections ?? []).map((injection) =>
+        JSON.stringify([
+          injection.type,
+          'name' in injection && typeof injection.name === 'string'
+            ? injection.type === 'header'
+              ? injection.name.toLowerCase()
+              : injection.name
+            : '',
+          injection.field,
+        ])
+      )
+    )
+  const known = places(current)
+  return Array.from(places(requested)).some((place) => !known.has(place))
+}
+
 /**
  * Whether a definition shows the Agent text the stored one does not: the stored secret was
  * only checked against the stored text. Mirrors `adds_agent_visible_text` on the backend.
@@ -126,7 +158,8 @@ const addsAgentVisibleText = (current: RequirementShape, requested: RequirementS
 
 /**
  * Whether a definition change needs the secret entered again: when the bound hosts or the
- * secret field set change, plain HTTP is turned on, or the Agent can read new text.
+ * secret field set change, plain HTTP is turned on, a secret is sent somewhere new, or the
+ * Agent can read new text.
  */
 export const secretRequirement = (
   current: RequirementShape | null | undefined,
@@ -137,6 +170,7 @@ export const secretRequirement = (
     hostsChanged: false,
     fieldsChanged: false,
     plainHttpEnabled: false,
+    placementChanged: false,
     textAdded: false,
     reason: '',
   }
@@ -148,6 +182,7 @@ export const secretRequirement = (
   const after = secretFieldNames(requested).sort()
   const fieldsChanged = JSON.stringify(before) !== JSON.stringify(after)
   const plainHttpEnabled = requested.allowPlainHttp === true && current.allowPlainHttp !== true
+  const placementChanged = sendsSecretSomewhereNew(current, requested)
   const textAdded = addsAgentVisibleText(current, requested)
   const rebound = hostsChanged
     ? fieldsChanged
@@ -159,16 +194,19 @@ export const secretRequirement = (
   const reason = [
     rebound,
     plainHttpEnabled ? PLAIN_HTTP_REASON : '',
-    // A new host is new text too; its own reason already asks for the secret.
-    textAdded && !rebound ? TEXT_REASON : '',
+    placementChanged && !fieldsChanged ? PLACEMENT_REASON : '',
+    // A new host is new text too, and so is a new header or parameter name; their own
+    // reasons already ask for the secret.
+    textAdded && !rebound && !placementChanged ? TEXT_REASON : '',
   ]
     .filter(Boolean)
     .join(' ')
   return {
-    required: hostsChanged || fieldsChanged || plainHttpEnabled || textAdded,
+    required: hostsChanged || fieldsChanged || plainHttpEnabled || placementChanged || textAdded,
     hostsChanged,
     fieldsChanged,
     plainHttpEnabled,
+    placementChanged,
     textAdded,
     reason,
   }

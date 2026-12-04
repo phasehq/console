@@ -173,6 +173,240 @@
         "method": "POST",
         "pattern": "/*/api/v4/runners",
         "operation": "GitLab runner authentication token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v4/groups/*/service_accounts/*/personal_access_tokens",
+        "operation": "GitLab service account personal access token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v4/groups/*/service_accounts/*/personal_access_tokens",
+        "operation": "GitLab service account personal access token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v4/groups/*/service_accounts/*/personal_access_tokens/*/rotate",
+        "operation": "GitLab service account personal access token rotation"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v4/groups/*/service_accounts/*/personal_access_tokens/*/rotate",
+        "operation": "GitLab service account personal access token rotation"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v4/projects/*/service_accounts/*/personal_access_tokens",
+        "operation": "GitLab service account personal access token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v4/projects/*/service_accounts/*/personal_access_tokens",
+        "operation": "GitLab service account personal access token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v4/projects/*/service_accounts/*/personal_access_tokens/*/rotate",
+        "operation": "GitLab service account personal access token rotation"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v4/projects/*/service_accounts/*/personal_access_tokens/*/rotate",
+        "operation": "GitLab service account personal access token rotation"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v4/runners/*/reset_authentication_token",
+        "operation": "GitLab runner authentication token reset"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v4/runners/*/reset_authentication_token",
+        "operation": "GitLab runner authentication token reset"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v4/runners/reset_authentication_token",
+        "operation": "GitLab runner authentication token reset"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v4/runners/reset_authentication_token",
+        "operation": "GitLab runner authentication token reset"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v4/runners/reset_registration_token",
+        "operation": "GitLab runner registration token reset"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v4/runners/reset_registration_token",
+        "operation": "GitLab runner registration token reset"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v4/projects/*/runners/reset_registration_token",
+        "operation": "GitLab runner registration token reset"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v4/projects/*/runners/reset_registration_token",
+        "operation": "GitLab runner registration token reset"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v4/groups/*/runners/reset_registration_token",
+        "operation": "GitLab runner registration token reset"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v4/groups/*/runners/reset_registration_token",
+        "operation": "GitLab runner registration token reset"
+      },
+      {
+        "method": "POST",
+        "pattern": "/api/v4/projects/*/cluster_agents/*/tokens",
+        "operation": "GitLab cluster agent token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/api/v4/projects/*/cluster_agents/*/tokens",
+        "operation": "GitLab cluster agent token"
+      }
+    ],
+    "graphql": [
+      {
+        "pattern": "/api/graphql",
+        "fields": [
+          {
+            "name": "personalAccessTokenCreate",
+            "operation": "GitLab personal access token"
+          },
+          {
+            "name": "personalAccessTokenRotate",
+            "operation": "GitLab personal access token rotation"
+          },
+          {
+            "name": "clusterAgentTokenCreate",
+            "operation": "GitLab cluster agent token"
+          },
+          {
+            "name": "pipelineTriggerCreate",
+            "operation": "GitLab pipeline trigger token"
+          },
+          {
+            "name": "runnerCreate",
+            "operation": "GitLab runner authentication token"
+          },
+          {
+            "name": "ephemeralAuthenticationToken",
+            "operation": "GitLab runner authentication token"
+          },
+          {
+            "name": "runnersRegistrationTokenReset",
+            "operation": "GitLab runner registration token reset"
+          }
+        ]
+      },
+      {
+        "pattern": "/*/api/graphql",
+        "fields": [
+          {
+            "name": "personalAccessTokenCreate",
+            "operation": "GitLab personal access token"
+          },
+          {
+            "name": "personalAccessTokenRotate",
+            "operation": "GitLab personal access token rotation"
+          },
+          {
+            "name": "clusterAgentTokenCreate",
+            "operation": "GitLab cluster agent token"
+          },
+          {
+            "name": "pipelineTriggerCreate",
+            "operation": "GitLab pipeline trigger token"
+          },
+          {
+            "name": "runnerCreate",
+            "operation": "GitLab runner authentication token"
+          },
+          {
+            "name": "ephemeralAuthenticationToken",
+            "operation": "GitLab runner authentication token"
+          },
+          {
+            "name": "runnersRegistrationTokenReset",
+            "operation": "GitLab runner registration token reset"
+          }
+        ]
+      },
+      {
+        "pattern": "/-/cable",
+        "fields": [
+          {
+            "name": "personalAccessTokenCreate",
+            "operation": "GitLab personal access token"
+          },
+          {
+            "name": "personalAccessTokenRotate",
+            "operation": "GitLab personal access token rotation"
+          },
+          {
+            "name": "clusterAgentTokenCreate",
+            "operation": "GitLab cluster agent token"
+          },
+          {
+            "name": "pipelineTriggerCreate",
+            "operation": "GitLab pipeline trigger token"
+          },
+          {
+            "name": "runnerCreate",
+            "operation": "GitLab runner authentication token"
+          },
+          {
+            "name": "ephemeralAuthenticationToken",
+            "operation": "GitLab runner authentication token"
+          },
+          {
+            "name": "runnersRegistrationTokenReset",
+            "operation": "GitLab runner registration token reset"
+          }
+        ]
+      },
+      {
+        "pattern": "/*/-/cable",
+        "fields": [
+          {
+            "name": "personalAccessTokenCreate",
+            "operation": "GitLab personal access token"
+          },
+          {
+            "name": "personalAccessTokenRotate",
+            "operation": "GitLab personal access token rotation"
+          },
+          {
+            "name": "clusterAgentTokenCreate",
+            "operation": "GitLab cluster agent token"
+          },
+          {
+            "name": "pipelineTriggerCreate",
+            "operation": "GitLab pipeline trigger token"
+          },
+          {
+            "name": "runnerCreate",
+            "operation": "GitLab runner authentication token"
+          },
+          {
+            "name": "ephemeralAuthenticationToken",
+            "operation": "GitLab runner authentication token"
+          },
+          {
+            "name": "runnersRegistrationTokenReset",
+            "operation": "GitLab runner registration token reset"
+          }
+        ]
       }
     ]
   }

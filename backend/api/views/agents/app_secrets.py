@@ -205,6 +205,33 @@ def _renames(secret, stored, environment):
         return False
 
 
+def _stored_secret(secret, environment):
+    """The stored secret an entry of an update names, or None."""
+
+    try:
+        # Found the way the view finds it, whatever form the id takes.
+        return Secret.objects.filter(
+            id=secret["id"], environment=environment, deleted_at__isnull=True
+        ).first()
+    except Exception:
+        # No usable id: the view answers it, and nothing changes.
+        return None
+
+
+def _makes_config_of_a_secret(request, environment):
+    """Whether an update asks to turn a stored secret, sealed or not, into a
+    config value. Config values are handed to an Agent's model in the clear and
+    are never replaced, so the new type alone would show it the stored value."""
+
+    for secret in _body_secrets(request):
+        if secret.get("type") != "config":
+            continue
+        stored = _stored_secret(secret, environment)
+        if stored is not None and stored.type != "config":
+            return True
+    return False
+
+
 def _moved_values(secrets, environment):
     """The stored values of the secrets an update moves to another path or
     renames. A sync of that path would start to read them, and a sync that
@@ -212,14 +239,7 @@ def _moved_values(secrets, environment):
 
     moved = []
     for secret in secrets:
-        try:
-            # Found the way the view finds it, whatever form the id takes.
-            stored = Secret.objects.filter(
-                id=secret["id"], environment=environment, deleted_at__isnull=True
-            ).first()
-        except Exception:
-            # No usable id: the view answers it, and nothing moves.
-            continue
+        stored = _stored_secret(secret, environment)
         if stored is not None and (
             _moves_path(secret, stored) or _renames(secret, stored, environment)
         ):
@@ -363,6 +383,14 @@ def authorize_agent_secrets_call(request):
             status.HTTP_400_BAD_REQUEST,
             "agent_override_unsupported",
             "Personal overrides belong to members; an Agent cannot set one.",
+        )
+    if access_class == "update" and _makes_config_of_a_secret(request, environment):
+        call["refused"] = True
+        raise AgentSecretsRefusal(
+            status.HTTP_403_FORBIDDEN,
+            "agent_type_change_refused",
+            "An Agent cannot change a secret into a config value. Config values "
+            "are shown in the clear; ask a member to change the type.",
         )
     if access_class in ("create", "update") and _refers_outside_readable(
         request, auth["workflow"], environment

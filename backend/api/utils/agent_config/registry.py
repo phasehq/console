@@ -21,6 +21,7 @@ from api.services import Providers
 
 from .access_policy import HTTP_METHODS, validate_path_glob
 from .errors import ConfigCompatibilityError, ConfigRegistryError
+from .public_suffix import holds_public_suffixes, is_public_suffix
 
 
 SCHEMA_VERSION = 1
@@ -121,6 +122,8 @@ _MAX_RULE_TEXT_LENGTH = 256
 _AWS_SERVICE = re.compile(r"^[a-z0-9-]{1,64}$")
 _AWS_ACTION = re.compile(r"^[A-Za-z0-9]{1,128}$")
 _QUERY_PARAMETER = re.compile(r"^[A-Za-z0-9._~-]{1,128}$")
+# A GraphQL name, as a field is written in a document.
+_GRAPHQL_NAME = re.compile(r"^[_A-Za-z][_0-9A-Za-z]{0,127}$")
 # The injection the CLI treats as an AWS call. Its secret guard must always
 # reach the client, or the Connection is unusable.
 _AWS_INJECTION = "aws_sigv4"
@@ -286,7 +289,9 @@ def _validate_schema_version(document: Mapping[str, Any], location: str) -> None
         )
 
 
-def _validate_hostname(value: str, location: str, match: str) -> None:
+def _validate_hostname(
+    value: str, location: str, match: str, *, carries_secret: bool = True
+) -> None:
     if value != value.lower() or value.endswith("."):
         raise ConfigRegistryError(
             f"{location}: host values must be canonical lower-case names without "
@@ -339,9 +344,26 @@ def _validate_hostname(value: str, location: str, match: str) -> None:
             f"{location}: suffix host rules must name a domain below a top-level "
             "domain"
         )
+    if match != "suffix" or not carries_secret:
+        return
+    # A rule on a name such as .vercel.app would send the Connection's secret
+    # to hosts that anyone, the Agent included, can create.
+    if is_public_suffix(hostname):
+        raise ConfigRegistryError(
+            f"{location}: suffix host rules must name a domain you control: "
+            f"{value!r} is a public suffix that anyone can register names under"
+        )
+    if holds_public_suffixes(hostname):
+        raise ConfigRegistryError(
+            f"{location}: suffix host rules must name a domain you control: "
+            f"the names directly below {value!r} are public suffixes that anyone "
+            "can register names under"
+        )
 
 
-def _validate_host_rule(rule: Any, location: str, protocol: str) -> dict[str, Any]:
+def _validate_host_rule(
+    rule: Any, location: str, protocol: str, *, carries_secret: bool = True
+) -> dict[str, Any]:
     rule = _mapping(rule, location)
     _check_keys(
         rule,
@@ -355,7 +377,9 @@ def _validate_host_rule(rule: Any, location: str, protocol: str) -> dict[str, An
             f"{location}.match: expected 'exact' or 'suffix'"
         )
     value = _string(rule["value"], f"{location}.value")
-    _validate_hostname(value, f"{location}.value", match)
+    _validate_hostname(
+        value, f"{location}.value", match, carries_secret=carries_secret
+    )
 
     if "port" in rule:
         port = rule["port"]
@@ -381,9 +405,19 @@ def _validate_host_rule(rule: Any, location: str, protocol: str) -> dict[str, An
 
 
 def validate_host_rules(
-    rules: Any, *, protocol: str, location: str = "hosts", allow_empty: bool = False
+    rules: Any,
+    *,
+    protocol: str,
+    location: str = "hosts",
+    allow_empty: bool = False,
+    carries_secret: bool = True,
 ) -> list[dict[str, Any]]:
-    """Validate canonical structured host rules and return a safe copy."""
+    """Validate canonical structured host rules and return a safe copy.
+
+    ``carries_secret`` is false for a service whose requests are signed and
+    never carry the credential itself: its suffix rules may name a public
+    suffix, as ``.s3.amazonaws.com`` does to hold an AWS Connection to S3.
+    """
 
     rules = _list(rules, location)
     if not rules and not allow_empty:
@@ -391,7 +425,9 @@ def validate_host_rules(
     validated: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
     for index, rule in enumerate(rules):
-        checked = _validate_host_rule(rule, f"{location}[{index}]", protocol)
+        checked = _validate_host_rule(
+            rule, f"{location}[{index}]", protocol, carries_secret=carries_secret
+        )
         identity = (
             checked["match"],
             checked["value"],
@@ -921,6 +957,7 @@ def _validate_config_value(
     location: str,
     *,
     protocol: str | None,
+    carries_secret: bool = True,
 ) -> Any:
     input_type = field["input_type"]
     if input_type == "string":
@@ -968,7 +1005,12 @@ def _validate_config_value(
                     f"{location}: host_rules defaults cannot be protocol-agnostic"
                 )
             return []
-        return validate_host_rules(value, protocol=protocol, location=location)
+        return validate_host_rules(
+            value,
+            protocol=protocol,
+            location=location,
+            carries_secret=carries_secret,
+        )
     if input_type == "enum":
         if value not in field["options"]:
             raise ConfigRegistryError(
@@ -1032,12 +1074,16 @@ def _validate_secret_guard(
     """The calls that would hand back a new credential, which the proxy blocks.
 
     ``operations`` and path ``services`` name AWS calls, which only an AWS-signing client can tell apart.
+    ``graphql`` names fields of a GraphQL API, which a path rule cannot see: every call to such an
+    API has the same method and path, and says what it does in its body.
     """
 
     guard = _mapping(value, location)
-    _check_keys(guard, optional={"operations", "paths"}, location=location)
-    if not guard.get("operations") and not guard.get("paths"):
-        raise ConfigRegistryError(f"{location}: expected operations, paths, or both")
+    _check_keys(guard, optional={"operations", "paths", "graphql"}, location=location)
+    if not any(guard.get(key) for key in ("operations", "paths", "graphql")):
+        raise ConfigRegistryError(
+            f"{location}: expected operations, paths or graphql rules"
+        )
     checked: dict[str, Any] = {}
     if "operations" in guard:
         operations_location = f"{location}.operations"
@@ -1060,7 +1106,7 @@ def _validate_secret_guard(
             )
     if "paths" in guard:
         # A path rule cannot see a call named in the request body, such as a
-        # GraphQL mutation (GitLab's /api/graphql).
+        # GraphQL mutation (GitLab's /api/graphql); ``graphql`` rules do.
         paths = _list(guard["paths"], f"{location}.paths")
         if not paths or len(paths) > _MAX_PROVIDER_RULES:
             raise ConfigRegistryError(
@@ -1111,6 +1157,64 @@ def _validate_secret_guard(
                     )
                 entry["host_label"] = host_label
             checked["paths"].append(entry)
+    if "graphql" in guard:
+        checked["graphql"] = _validate_graphql_guard(
+            guard["graphql"], f"{location}.graphql"
+        )
+    return checked
+
+
+def _validate_graphql_guard(value: Any, location: str) -> list[dict[str, Any]]:
+    """Fields of a GraphQL API that hand back a new credential.
+
+    Each rule names the API's path and the fields; the proxy refuses a request to that path whose
+    document names one of them, wherever in the document it does.
+    """
+
+    rules = _list(value, location)
+    if not rules or len(rules) > _MAX_PROVIDER_RULES:
+        raise ConfigRegistryError(
+            f"{location}: expected 1 to {_MAX_PROVIDER_RULES} rules"
+        )
+    checked = []
+    for index, raw in enumerate(rules):
+        rule_location = f"{location}[{index}]"
+        rule = _mapping(raw, rule_location)
+        _check_keys(rule, required={"pattern", "fields"}, location=rule_location)
+        fields = _list(rule["fields"], f"{rule_location}.fields")
+        if not fields or len(fields) > _MAX_PROVIDER_RULES:
+            raise ConfigRegistryError(
+                f"{rule_location}.fields: expected 1 to {_MAX_PROVIDER_RULES} fields"
+            )
+        names: set[str] = set()
+        entries = []
+        for field_index, raw_field in enumerate(fields):
+            field_location = f"{rule_location}.fields[{field_index}]"
+            field = _mapping(raw_field, field_location)
+            _check_keys(field, required={"name", "operation"}, location=field_location)
+            name = _string(field["name"], f"{field_location}.name")
+            if not _GRAPHQL_NAME.fullmatch(name) or name in names:
+                raise ConfigRegistryError(
+                    f"{field_location}.name: expected one GraphQL field name, "
+                    "listed once"
+                )
+            names.add(name)
+            entries.append(
+                {
+                    "name": name,
+                    "operation": _rule_text(
+                        field["operation"], f"{field_location}.operation"
+                    ),
+                }
+            )
+        checked.append(
+            {
+                "pattern": validate_path_glob(
+                    rule["pattern"], f"{rule_location}.pattern"
+                ),
+                "fields": entries,
+            }
+        )
     return checked
 
 
@@ -1376,6 +1480,23 @@ def host_rules_require_independent_approval(
     )
 
 
+def host_rules_overlap(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    """Whether some host name matches both host rules.
+
+    Ports and paths are not compared. A suffix rule takes its own name as well
+    as the names below it, as the proxy matches it.
+    """
+
+    first, second = left["value"].lower(), right["value"].lower()
+    if left["match"] == "suffix" and right["match"] == "suffix":
+        return first.endswith(second) or second.endswith(first)
+    if left["match"] == "suffix":
+        return f".{second}".endswith(first)
+    if right["match"] == "suffix":
+        return f".{first}".endswith(second)
+    return first == second
+
+
 def _load_documents(directory: Path) -> list[tuple[Path, Mapping[str, Any]]]:
     if not directory.is_dir():
         raise ConfigRegistryError(f"Missing service directory: {directory}")
@@ -1473,6 +1594,36 @@ class ConfigRegistry:
         service_type = self._token_services.get(provider)
         return self.get_service(service_type) if service_type else None
 
+    def secret_guard_for_hosts(
+        self, hosts: Iterable[Mapping[str, Any]]
+    ) -> dict[str, list[dict[str, Any]]]:
+        """The secret guard rules of each packaged service these host rules
+        reach, for a Connection a member defined for such a host. Empty when
+        they reach none.
+
+        AWS's guard is left out: it names SigV4 operations, which a Connection
+        that sets a header cannot send, and customers serve their own APIs
+        under amazonaws.com.
+        """
+
+        hosts = list(hosts)
+        guard: dict[str, list[dict[str, Any]]] = {}
+        for service_type in sorted(self.guarded_service_types):
+            service = self._services[service_type]
+            if service["injection"]["action"] == _AWS_INJECTION:
+                continue
+            if not any(
+                host_rules_overlap(own, rule)
+                for own in service["hosts"]
+                for rule in hosts
+            ):
+                continue
+            for kind in ("paths", "graphql"):
+                for rule in service["secret_guard"].get(kind, ()):
+                    if rule not in guard.setdefault(kind, []):
+                        guard[kind].append(deepcopy(rule))
+        return guard
+
     @property
     def capabilities(self) -> dict[str, Any]:
         return deepcopy(dict(self._capabilities))
@@ -1492,6 +1643,7 @@ class ConfigRegistry:
             service["config_schema"],
             location=f"service[{service_type}].config",
             protocol=service["protocol"],
+            carries_secret=service["injection"]["action"] != _AWS_INJECTION,
         )
 
     def resolve_host_rules(
@@ -1517,6 +1669,7 @@ def _validate_config(
     *,
     location: str,
     protocol: str | None,
+    carries_secret: bool = True,
 ) -> dict[str, Any]:
     config = _mapping(config, location)
     fields = {field["id"]: field for field in schema}
@@ -1533,6 +1686,7 @@ def _validate_config(
                 field,
                 f"{location}.{field_id}",
                 protocol=protocol,
+                carries_secret=carries_secret,
             )
         elif "default" in field:
             result[field_id] = deepcopy(field["default"])

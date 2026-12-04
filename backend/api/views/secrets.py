@@ -54,6 +54,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework import status
+from django.db import transaction
 from django.http import JsonResponse
 from django.utils import timezone
 from djangorestframework_camel_case.render import (
@@ -967,6 +968,10 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
                 return JsonResponse(
                     {"error": "Each secret requires a 'value' string."}, status=400
                 )
+            if "comment" in s and not isinstance(s["comment"], str):
+                return JsonResponse(
+                    {"error": "'comment' must be a string."}, status=400
+                )
             stype = s.get("type")
             if stype is not None and stype not in allowed_types:
                 return JsonResponse(
@@ -1007,8 +1012,10 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
 
         created_secrets = []
 
+        # One transaction for every write, so a call that answers an error
+        # leaves nothing written: an exception rolls it back by itself.
         # Defer per-secret sync triggering (trigger_sync=False); trigger once below.
-        try:
+        with transaction.atomic():
             for secret in secrets:
 
                 try:
@@ -1044,6 +1051,8 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
                         request.auth["environment"].app.organisation,
                     )
                     if err is not None:
+                        # Undo the entries already written, and their tags.
+                        transaction.set_rollback(True)
                         return err
                     secret_obj.tags.set(tags)
 
@@ -1056,9 +1065,11 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
                     )
 
                 created_secrets.append(secret_obj)
-        finally:
-            if created_secrets:
-                env.save()
+
+        # Saving the environment queues its syncs, so it runs only once the
+        # writes are committed.
+        if created_secrets:
+            env.save()
 
         self._log_events(
             request, created_secrets, SecretEvent.CREATE, ip_address, user_agent
@@ -1088,6 +1099,11 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
         for secret in secrets:
             if not isinstance(secret, dict) or "id" not in secret:
                 return JsonResponse({"error": "Secret ID not provided"}, status=400)
+            for member in ("value", "comment"):
+                if member in secret and not isinstance(secret[member], str):
+                    return JsonResponse(
+                        {"error": f"'{member}' must be a string."}, status=400
+                    )
             stype = secret.get("type")
             if stype is not None and stype not in allowed_types:
                 return JsonResponse(
@@ -1122,11 +1138,10 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
                 )
 
         # Resolve and validate every secret before writing any of them, the same
-        # ordering E2EESecretsView.put uses. Nothing below this loop returns
-        # early, so a late missing, soft-deleted, rotating or unseal-attempting
-        # id cannot leave an earlier update committed. There is no transaction
-        # here and an early return commits rather than rolls back, so this
-        # ordering is what provides the atomicity.
+        # ordering E2EESecretsView.put uses, so a late missing, soft-deleted,
+        # rotating or unseal-attempting id is answered before any write. The
+        # write loop below can still stop part-way, on a tag name that is too
+        # long or on an error, so it runs in one transaction that rolls back.
         secret_objects = []
         for secret in secrets:
             try:
@@ -1167,8 +1182,10 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
 
         updated_secrets = []
 
+        # One transaction for every write, so a call that answers an error
+        # leaves nothing written: an exception rolls it back by itself.
         # Defer per-secret sync triggering (trigger_sync=False); trigger once below.
-        try:
+        with transaction.atomic():
             for secret, secret_obj in zip(secrets, secret_objects):
 
                 if "key" not in secret:
@@ -1225,6 +1242,8 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
                         request.auth["environment"].app.organisation,
                     )
                     if err is not None:
+                        # Undo the entries already written, and their tags.
+                        transaction.set_rollback(True)
                         return err
                     secret_obj.tags.set(tags)
 
@@ -1245,9 +1264,11 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
                     )
 
                 updated_secrets.append(secret_obj)
-        finally:
-            if updated_secrets:
-                env.save()
+
+        # Saving the environment queues its syncs, so it runs only once the
+        # writes are committed.
+        if updated_secrets:
+            env.save()
 
         self._log_events(
             request, updated_secrets, SecretEvent.UPDATE, ip_address, user_agent
