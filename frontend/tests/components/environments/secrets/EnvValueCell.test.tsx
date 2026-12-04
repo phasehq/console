@@ -291,6 +291,76 @@ describe('EnvValueCell', () => {
       expect(logReads).not.toHaveBeenCalled()
     })
   })
+
+  describe('a value added to a missing cell', () => {
+    const deleteValue = jest.fn()
+    /** The missing cell, holding the value "Add value" adds until it's taken away again */
+    const Adding = () => {
+      const [secret, setSecret] = React.useState<SecretType | null>(null)
+      return cell(secret, null, {
+        addValue: () => setSecret({ ...saved(''), id: 'new' } as SecretType),
+        deleteValue: (...args) => {
+          deleteValue(...args)
+          setSecret(null)
+        },
+        updateValue: (_row, _env, value) =>
+          setSecret((current) => current && ({ ...current, value } as SecretType)),
+      })
+    }
+    const pressOn = (target: EventTarget) =>
+      act(async () => {
+        target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
+      })
+    const add = async () => {
+      await act(async () => root.render(<Adding />))
+      await act(async () =>
+        container.querySelector<HTMLButtonElement>('button[aria-label="Add value"]')!.click()
+      )
+      expect(container.querySelector('textarea')).not.toBeNull()
+    }
+    const type = (text: string) =>
+      act(async () => {
+        const textarea = field()
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+          textarea,
+          text
+        )
+        textarea.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+
+    beforeEach(() => deleteValue.mockClear())
+
+    it('goes again, left untouched, once a press lands elsewhere', async () => {
+      await add()
+      await pressOn(document.body)
+      expect(deleteValue).toHaveBeenCalledWith('row-1', env)
+      expect(container.querySelector('textarea')).toBeNull()
+    })
+
+    it('stays while the presses are on its own cell', async () => {
+      await add()
+      await pressOn(field())
+      expect(deleteValue).not.toHaveBeenCalled()
+    })
+
+    it('stays once something is typed, even if it is then cleared', async () => {
+      await add()
+      await type('x')
+      await type('')
+      await pressOn(document.body)
+      expect(deleteValue).not.toHaveBeenCalled()
+    })
+
+    it('goes again, left untouched, once the focus moves on', async () => {
+      const elsewhere = document.createElement('input')
+      document.body.appendChild(elsewhere)
+      await add()
+      await act(async () => field().focus())
+      await act(async () => elsewhere.focus())
+      expect(deleteValue).toHaveBeenCalledTimes(1)
+      elsewhere.remove()
+    })
+  })
 })
 
 describe('focusNextGridField', () => {

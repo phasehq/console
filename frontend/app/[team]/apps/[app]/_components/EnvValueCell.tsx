@@ -178,6 +178,9 @@ const EnvValueCellBase = ({
   const [railMounted, setRailMounted] = useState(false)
   // Set by "Add value" so the new value's field takes focus once it renders
   const focusValueRef = useRef(false)
+  // Also set by "Add value", until a value is typed or a type picked: left so, the added value
+  // goes again once a press or the focus moves on from the cell. A stray click or tap adds nothing
+  const [addedUntouched, setAddedUntouched] = useState(false)
 
   const revealValue = () => {
     if (isSealedAndSaved || !secret) return
@@ -260,9 +263,36 @@ const EnvValueCellBase = ({
     }
   }, [secret])
 
+  const hasSecret = secret !== null
+  const untouchedRef = useRef({ isNew, value })
+  untouchedRef.current = { isNew, value }
+  useEffect(() => {
+    const root = rootRef.current
+    if (!addedUntouched || !hasSecret || !root) return
+    const leaveFor = (target: EventTarget | null) => {
+      // Its menu renders into the page's body
+      if (!(target instanceof Node) || root.contains(target)) return
+      if (target instanceof Element && target.closest('[role="menu"]')) return
+      setAddedUntouched(false)
+      if (untouchedRef.current.isNew && untouchedRef.current.value === '') deleteValue(rowId, env)
+    }
+    const onPointerDown = (e: PointerEvent) => leaveFor(e.target)
+    // Tab and the like. Focus lost to another window or tab leaves the value be
+    const onFocusOut = (e: FocusEvent) => {
+      if (e.relatedTarget) leaveFor(e.relatedTarget)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    root.addEventListener('focusout', onFocusOut)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      root.removeEventListener('focusout', onFocusOut)
+    }
+  }, [addedUntouched, hasSecret, deleteValue, rowId, env])
+
   const handleValueChange = useCallback(
     (next: string) => {
       if (isSealedAndSaved) return
+      setAddedUntouched(false)
       updateValue(rowId, env.id, next)
       if (next.includes('\n')) setExpanded(true)
     },
@@ -334,6 +364,7 @@ const EnvValueCellBase = ({
             actionLabel={inRotatingGroup ? 'Add static value' : 'Add value'}
             onAction={() => {
               focusValueRef.current = true
+              setAddedUntouched(true)
               addValue(rowId, env)
               setIsRevealed(true)
             }}
@@ -576,7 +607,10 @@ const EnvValueCellBase = ({
               <div className="px-1 py-0.5">
                 <TypeSelector
                   currentType={secret.type ?? ApiSecretTypeChoices.Secret}
-                  onChange={(type) => updateType(rowId, env.id, type)}
+                  onChange={(type) => {
+                    setAddedUntouched(false)
+                    updateType(rowId, env.id, type)
+                  }}
                   condensed
                   labelled
                 />
