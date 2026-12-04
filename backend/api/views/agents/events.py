@@ -521,13 +521,13 @@ def _grant_connections(workflow, events):
         return {}
     # This names the Connection an event belongs to; it gives no access. A
     # grant that expired or was removed is still the right one for the calls
-    # made under it, and the proxy retries a refused batch for good, so any
-    # grant of the caller's own Workflow is accepted, ended or not.
+    # made under it, and so is one whose Connection has since been deleted.
+    # The proxy sends an event after the call it describes, so any grant of
+    # the caller's own Workflow is accepted, ended or not.
     grants = AgentWorkflowGrant.objects.filter(
         id__in=grant_ids,
         workflow=workflow,
         organisation=workflow.organisation_id,
-        connection__deleted_at__isnull=True,
     ).values_list("id", "connection_id")
     mapping = {str(grant_id): connection_id for grant_id, connection_id in grants}
     missing = sorted(

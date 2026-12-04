@@ -287,7 +287,7 @@ def test_railways_guard_names_the_graphql_fields_that_hand_back_a_token():
     assert REGISTRY.get_service("railway")["secret_guard"] == {
         "graphql": [
             {
-                "pattern": "/graphql/*",
+                "pattern": "/graphql",
                 "fields": [
                     {"name": "apiTokenCreate", "operation": "Railway API token"},
                     {
