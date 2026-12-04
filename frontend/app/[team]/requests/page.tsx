@@ -21,6 +21,7 @@ import { agentPath, agentsPath } from '@/utils/agents/routes'
 import {
   REQUEST_ACTION_TYPES,
   requestActionPermission,
+  requestActionReadsCredentials,
   requestActionType,
 } from '@/utils/agents/requestActions'
 import { GetAgentRequests } from '@/graphql/queries/agents/getAgentRequests.gql'
@@ -331,11 +332,17 @@ export default function AgentRequestsPage(props: { params: Promise<{ team: strin
               canReadCredentials &&
               userHasPermission(permissions, 'AgentConnections', isUpdate ? 'update' : 'create')
             const actionPermission = actionType ? requestActionPermission(actionType) : null
+            // Mirrors the backend's approver check, short of access to an app's environments.
             const canApproveAction =
               canDeny &&
               !!actionType &&
               (!actionPermission ||
-                userHasPermission(permissions, 'AgentConnections', actionPermission))
+                userHasPermission(permissions, 'AgentConnections', actionPermission)) &&
+              (canReadCredentials ||
+                !requestActionReadsCredentials(
+                  actionType,
+                  request.connection?.serviceType ?? request.serviceType
+                ))
             const provider = request.credentialProvider || request.serviceType
             const timing = requestTiming(request)
             const pending = isAgentRequestPending(requestStatus)

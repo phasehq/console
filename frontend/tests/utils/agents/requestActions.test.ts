@@ -16,6 +16,7 @@ import {
   readAllowTarget,
   readBlockedCall,
   requestActionPermission,
+  requestActionReadsCredentials,
   requestActionType,
 } from '@/utils/agents/requestActions'
 import type { HttpDefinition } from '@/utils/agents/httpDefinition'
@@ -71,7 +72,16 @@ describe('request actions', () => {
     expect(requestActionPermission('agent_connection.create')).toBe('create')
     expect(requestActionPermission('agent_connection.update')).toBe('update')
     expect(requestActionPermission('agent_connection.secret_update')).toBe('update')
-    expect(requestActionPermission('agent_connection.remove')).toBeNull()
+    expect(requestActionPermission('agent_connection.remove')).toBe('read')
+  })
+
+  test('only renewing access to a packaged service also reads integration credentials', () => {
+    expect(requestActionReadsCredentials('agent_grant.renew', 'aws')).toBe(true)
+    expect(requestActionReadsCredentials('agent_grant.renew', 'github')).toBe(true)
+    expect(requestActionReadsCredentials('agent_grant.renew', 'http')).toBe(false)
+    expect(requestActionReadsCredentials('agent_grant.renew', 'phase_app')).toBe(false)
+    expect(requestActionReadsCredentials('agent_grant.allow', 'aws')).toBe(false)
+    expect(requestActionReadsCredentials('agent_connection.remove', 'aws')).toBe(false)
   })
 
   test('an edited action keeps the type and target of the request', () => {

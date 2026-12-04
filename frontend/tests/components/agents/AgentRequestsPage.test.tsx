@@ -853,10 +853,44 @@ describe('Change request cards', () => {
       expect(button('Deny')).toBeDefined()
     })
 
-    test('removing a grant needs no Connection permission', async () => {
+    test('removing a grant needs what revoking it does: reading Agent Connections', async () => {
+      setPermissions({ AgentRequests: ['read', 'update'], AgentConnections: ['read'] })
+      await renderWith(actionRequest('agent_connection.remove'))
+      expect(button('Review and approve')).toBeDefined()
+
       setPermissions({ AgentRequests: ['read', 'update'] })
       await renderWith(actionRequest('agent_connection.remove'))
+      expect(button('Review and approve')).toBeUndefined()
+      expect(container.textContent).toContain(
+        'approving it requires more permissions than you have'
+      )
+      expect(button('Deny')).toBeDefined()
+    })
 
+    test('renewing access to a packaged service also needs integration credentials', async () => {
+      const renewal = (serviceType: string) =>
+        actionRequest('agent_grant.renew', {
+          serviceType,
+          connection: { id: 'connection-1', name: 'Production', serviceType },
+        })
+      setPermissions({ AgentRequests: ['read', 'update'], AgentConnections: ['read'] })
+
+      await renderWith(renewal('aws'))
+      expect(button('Review and approve')).toBeUndefined()
+      expect(container.textContent).toContain(
+        'approving it requires more permissions than you have'
+      )
+
+      // A custom Connection holds its own secret, so nothing else is read.
+      await renderWith(renewal('http'))
+      expect(button('Review and approve')).toBeDefined()
+
+      setPermissions({
+        AgentRequests: ['read', 'update'],
+        AgentConnections: ['read'],
+        IntegrationCredentials: ['read'],
+      })
+      await renderWith(renewal('aws'))
       expect(button('Review and approve')).toBeDefined()
     })
 

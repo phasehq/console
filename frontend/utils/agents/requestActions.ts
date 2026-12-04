@@ -3,7 +3,11 @@
  * wrote or the server derived, so each reader checks shapes.
  */
 
-import { parseHttpDefinition, type HttpDefinition } from '@/utils/agents/httpDefinition'
+import {
+  isCustomConnection,
+  parseHttpDefinition,
+  type HttpDefinition,
+} from '@/utils/agents/httpDefinition'
 import {
   HTTP_METHODS,
   OPERATION_CLASSES,
@@ -17,6 +21,7 @@ import {
 } from '@/utils/agents/accessPolicy'
 import {
   APP_CLASSES,
+  isAppConnection,
   readAppRef,
   readAppVisibility,
   readEnvironmentRefs,
@@ -285,9 +290,10 @@ export const requestActionPermission = (
   switch (type) {
     case REQUEST_ACTION_TYPES.create:
       return 'create'
-    case REQUEST_ACTION_TYPES.remove:
     case REQUEST_ACTION_TYPES.contextUpdate:
       return null
+    // Ending a grant takes what revoking it directly does.
+    case REQUEST_ACTION_TYPES.remove:
     case REQUEST_ACTION_TYPES.allow:
     case REQUEST_ACTION_TYPES.renew:
     // Approval creates a Connection only when none covers exactly these environments.
@@ -297,6 +303,16 @@ export const requestActionPermission = (
       return 'update'
   }
 }
+
+/** Whether approving the action also takes reading integration credentials. Renewing access to a
+ * packaged service does: its Connection is built on one. */
+export const requestActionReadsCredentials = (
+  type: RequestActionType,
+  serviceType?: string | null
+): boolean =>
+  type === REQUEST_ACTION_TYPES.renew &&
+  !isAppConnection(serviceType) &&
+  !isCustomConnection(serviceType)
 
 /** Whether an approval for this action may be left without an end. A temporary allow always ends. */
 export const actionAllowsUntilRevoked = (type: RequestActionType | null | undefined): boolean =>
