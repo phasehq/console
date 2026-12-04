@@ -327,6 +327,16 @@ describe('reading a policy for display', () => {
     expect(describeTarget({ match: { methods: ['POST'], path: '/v1/x' } })).toBe('POST /v1/x')
   })
 
+  test('a match that leaves the methods or the path out says it covers every one', () => {
+    // The proxy reads a missing member as "all of them", so the words must too.
+    expect(describeTarget({ match: { path: '/v1/items/1' } })).toBe('any method /v1/items/1')
+    expect(describeTarget({ match: { methods: [], path: '/v1/items/1' } })).toBe(
+      'any method /v1/items/1'
+    )
+    expect(describeTarget({ match: { methods: ['GET', 'HEAD'] } })).toBe('GET, HEAD any path')
+    expect(describeTarget({ match: {} })).toBe('')
+  })
+
   test('the rows an HTTP rule falls under come from its methods alone', () => {
     const rows = (methods: string[]) => ruleRows({ methods })
     expect(rows(['GET', 'HEAD', 'OPTIONS'])).toEqual(['read'])

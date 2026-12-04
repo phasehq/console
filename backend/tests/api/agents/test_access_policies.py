@@ -24,6 +24,7 @@ from backend.graphene.agents.mutations import (
     GrantAgentWorkflowMutation,
     RemoveAgentWorkflowGrantAllowMutation,
 )
+from api.utils.request_actions import action_handler
 from backend.schema import schema
 
 from .custom_connections import (
@@ -579,6 +580,30 @@ def test_the_title_and_duration_are_filled_in_when_left_out(space):
     assert by_match.title == "Allow DELETE /repos/acme/x on GitHub"
     assert by_class.title == "Allow delete calls on GitHub"
     assert by_match.duration_seconds == by_class.duration_seconds == 3600
+
+
+def test_an_allow_that_leaves_the_methods_or_the_path_out_says_it_covers_them_all(space):
+    # The proxy lets every method through on a path-only allow, so the title a
+    # reviewer approves says so, whatever one call the Agent says was refused.
+    _set_policy(space, {"version": 1, "default": "ask", "rules": []})
+    refused_get = {"method": "GET", "host": "api.example.com", "path": "/v1/items/1"}
+
+    by_path = filed(
+        ask(
+            space.client,
+            action=_allow_action(
+                space, {"match": {"path": "/v1/items/1"}}, blockedCall=refused_get
+            ),
+        )
+    )
+    by_methods = filed(
+        ask(space.client, action=_allow_action(space, {"match": {"methods": ["GET", "HEAD"]}}))
+    )
+
+    assert by_path.title == "Allow any method /v1/items/1 on GitHub"
+    assert by_methods.title == "Allow GET/HEAD any path on GitHub"
+    review = action_handler(by_path.action).describe(by_path, by_path.action, space.member)
+    assert review["title"] == by_path.title
 
 
 def test_approving_adds_a_temporary_allow_to_that_grant(space):

@@ -191,6 +191,25 @@ describe('reviewing requests for access, renewals and context', () => {
       )
     })
 
+    test('a rule by path alone reads as every method, whatever one call was refused', async () => {
+      const request = allowRequest()
+      const allow = { match: { path: '/repos/acme/x' } }
+      const action = request.action as Record<string, unknown>
+      const review = request.actionReview as Record<string, unknown>
+      await open({
+        ...request,
+        action: { ...action, allow },
+        actionReview: {
+          ...review,
+          requested: { ...(review.requested as Record<string, unknown>), allow },
+        },
+      })
+
+      const text = container.textContent!
+      expect(text).toContain('DELETE api.github.com')
+      expect(text).toContain('Allow any method /repos/acme/x')
+    })
+
     test('starts at the requested duration and never offers until revoked', async () => {
       await open(allowRequest())
 

@@ -165,9 +165,15 @@ export const readTemporaryAllows = (value: unknown, now = Date.now()): Temporary
   return allows.sort((left, right) => Date.parse(left.expiresAt) - Date.parse(right.expiresAt))
 }
 
-/** `POST, PUT /v1/x/*`, the way a method-and-path match is written. */
-export const describeMatch = (match: PolicyMatch): string =>
-  [match.methods?.join(', '), match.path].filter(Boolean).join(' ')
+/**
+ * `POST, PUT /v1/x/*`, the way a method-and-path match is written. A match that leaves the
+ * methods or the path out covers every one of them, and reads so: `any method /v1/x/*`.
+ */
+export const describeMatch = (match: PolicyMatch): string => {
+  const methods = match.methods?.length ? match.methods.join(', ') : ''
+  if (!methods && !match.path) return ''
+  return `${methods || 'any method'} ${match.path || 'any path'}`
+}
 
 /** What a rule or an allow covers, in words. */
 export const describeTarget = (target: { class?: OperationClass; match?: PolicyMatch }): string =>
