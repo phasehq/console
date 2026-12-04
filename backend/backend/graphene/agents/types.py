@@ -697,6 +697,12 @@ class AgentRequestReviewerType(DjangoObjectType):
         return member if member is not None and member.deleted_at is None else None
 
 
+def _without_requested_title(stored):
+    if not isinstance(stored, dict):
+        return {}
+    return {key: value for key, value in stored.items() if key != "requested_title"}
+
+
 class AgentRequestType(DjangoObjectType):
     agent = graphene.Field(lambda: AgentType, required=True)
     # The members asked to review it who are still members, first asked first.
@@ -822,6 +828,15 @@ class AgentRequestType(DjangoObjectType):
         if view is None or not self.resolution_note:
             return self.resolution_note
         return view.scrub(self.resolution_note, WITHHELD_TEXT)
+
+    # The Agent's own title is kept for the audit record and shown nowhere: the
+    # Console heads a request in its own words, and the Agent's may name an app
+    # the viewer cannot access.
+    def resolve_progress(self, info):
+        return _without_requested_title(self.progress)
+
+    def resolve_resolution(self, info):
+        return _without_requested_title(self.resolution)
 
 
 class AgentRequestQueueType(graphene.ObjectType):

@@ -1320,6 +1320,17 @@ class UpdateAgentAppConnectionMutation(graphene.Mutation):
                         str(environment.id) for environment in environments
                     ]
             if name is not None and name != connection.name:
+                if connection.app is not None:
+                    # Naming it takes access to what it covers: a name reads
+                    # back withheld when it names the app or an environment,
+                    # which would tell a member who cannot see them what they
+                    # are called.
+                    require_member_can_release(
+                        member,
+                        connection.app,
+                        connection_environments(connection),
+                        (),
+                    )
                 connection.name = name
                 changes["name"] = name
             if changes:

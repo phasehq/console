@@ -14,7 +14,10 @@ from graphql import GraphQLError
 
 from api.models import AgentEvent
 from api.utils.agent_app_access import connection_name
-from backend.graphene.agents.mutations import GrantAgentWorkflowMutation
+from backend.graphene.agents.mutations import (
+    GrantAgentWorkflowMutation,
+    UpdateAgentAppConnectionMutation,
+)
 from backend.graphene.agents.queries import resolve_app_agent_access
 from backend.graphene.agents.types import AgentEventType
 
@@ -303,6 +306,60 @@ def test_approving_and_granting_stay_refused(scene, viewer):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("guess", ["billing-api", APP, "Production"])
+def test_a_member_without_app_access_cannot_rename_its_connection(lab, guess):
+    # A name they chose would read back withheld when it names the app or an
+    # environment, which tells them what the Connection covers.
+    connection = app_connection(lab, [lab.prod], name="Some secrets")
+    outsider = member(lab, "outsider")
+
+    with pytest.raises(GraphQLError, match="don't have access to this app"):
+        UpdateAgentAppConnectionMutation.mutate(
+            None, info(outsider), connection_id=connection.id, name=guess
+        )
+
+    connection.refresh_from_db()
+    assert connection.name == "Some secrets"
+
+
+def test_the_agents_own_title_is_not_served_with_a_request(lab):
+    client, _ = agent_client(lab)
+    for_workflow(client, lab.workflow)
+    request = filed(
+        ask(
+            client,
+            kind="setup",
+            durationSeconds=3600,
+            title=f"Need {APP} Production secrets",
+            markdown=f"I need the {APP} Production values.",
+            action={
+                "type": "agent_connection.app_access",
+                "version": 1,
+                "appId": str(lab.app.id),
+                "environments": ["Production"],
+                "access": "read",
+            },
+        )
+    )
+    # Kept for the audit record, and that is the only place it is read.
+    assert request.progress["requested_title"] == f"Need {APP} Production secrets"
+
+    for viewer in (member(lab, "none"), lab.member):
+        result = graphql(
+            lab,
+            """query($org: ID!) {
+              agentRequests(organisationId: $org) { id progress resolution }
+            }""",
+            member=viewer,
+            org=str(lab.organisation.id),
+        )
+
+        assert result.errors is None, result.errors
+        row = _by_id(result.data["agentRequests"], request.id)
+        assert row["progress"] == {"stage": "awaiting_approval"}
+        assert APP not in json.dumps(row)
+
+
 def test_stored_titles_keep_every_name(scene):
     # Only what a member is shown changes; what is stored keeps the names.
     scene.app_access.refresh_from_db()
