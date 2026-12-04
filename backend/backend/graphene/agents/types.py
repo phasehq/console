@@ -785,6 +785,13 @@ class AgentRequestType(DjangoObjectType):
             return None
         return self.grant
 
+    # The Integration Credential a request was fulfilled with, for those the
+    # savedCredentials query would list it to.
+    def resolve_credential(self, info):
+        if not _viewer_may_read(info, self.organisation_id, "IntegrationCredentials"):
+            return None
+        return self.credential
+
     def resolve_action(self, info):
         return self.action or None
 
