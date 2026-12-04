@@ -367,7 +367,12 @@ def prepare_workflow(workflow, *, service_type=None):
         if not connection_host_rules_are_approved(connection, service):
             raise AgentRuntimeError(
                 "host_rule_approval_required",
-                "This Connection's custom host override needs independent approval.",
+                f"The Connection {connection.name!r} has a host override that "
+                "another member must approve before this Workflow can run.",
+                details={
+                    "connection_id": str(connection.id),
+                    "connection_name": connection.name,
+                },
             )
         item = {
             "grant": grant,

@@ -1144,6 +1144,22 @@ def test_allowed_hosts_need_review_by_someone_else(contract):
 
 
 @pytest.mark.django_db
+def test_a_host_override_awaiting_review_is_named_in_the_refusal(contract):
+    connection = _granted_aws_connection(contract)
+    _allow_host(contract["info"], _blocked_host_event(contract), connection)
+
+    with pytest.raises(AgentRuntimeError) as refusal:
+        prepare_workflow(contract["workflow"])
+
+    assert refusal.value.code == "host_rule_approval_required"
+    assert connection.name in refusal.value.message
+    assert refusal.value.details == {
+        "connection_id": str(connection.id),
+        "connection_name": connection.name,
+    }
+
+
+@pytest.mark.django_db
 def test_allowing_a_host_cannot_adopt_unreviewed_hosts(contract):
     connection = _granted_aws_connection(contract)
     reviewer = _workflow_member(contract, "reviewer")
