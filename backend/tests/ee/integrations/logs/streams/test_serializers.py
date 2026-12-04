@@ -78,6 +78,12 @@ def _secret_event(**overrides):
         service_account_token=None,
         service_token_id=None,
         service_token=None,
+        agent_id=None,
+        agent=None,
+        agent_token_id=None,
+        agent_token=None,
+        agent_workflow_id=None,
+        agent_workflow=None,
         ip_address="203.0.113.7",
         user_agent="phase-cli/1.18",
         timestamp=_TS,
@@ -191,6 +197,31 @@ def test_secret_envelope_service_account_actor():
     assert envelope["actor"]["name"] == "deploy-bot"
     assert envelope["actor"]["token"]["name"] == "gh-actions"
     assert "user" not in envelope
+
+
+def test_secret_envelope_agent_actor_names_its_token_and_workflow():
+    event = _secret_event(
+        user_id=None,
+        user=None,
+        agent_id="agent-1",
+        agent=SimpleNamespace(name="Deploy Agent"),
+        agent_token_id="agt-1",
+        agent_token=SimpleNamespace(name="ci-runner"),
+        agent_workflow_id="wf-1",
+        agent_workflow=SimpleNamespace(name="Release"),
+    )
+    envelope = secret_event_to_envelope(event, _org())
+
+    # An Agent's read is the Agent's, never an engine-driven "Phase" event.
+    assert envelope["actor"] == {
+        "type": "agent",
+        "id": "agent-1",
+        "name": "Deploy Agent",
+        "token": {"id": "agt-1", "name": "ci-runner", "type": "agent_token"},
+        "workflow": {"id": "wf-1", "name": "Release"},
+    }
+    assert "user" not in envelope
+    assert envelope["phase"]["description"].endswith("by Deploy Agent")
 
 
 def test_secret_envelope_engine_driven_event_renders_phase_actor():
