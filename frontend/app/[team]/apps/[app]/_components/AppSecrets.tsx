@@ -2290,53 +2290,55 @@ export const AppSecrets = ({
 
   // Permissions come with the organisation; until then, assume the usual menu rather than swap it in late
   const offersNewSecret = userCanCreateSecrets || (fetching && !organisation)
-  const newSecretMenu = offersNewSecret ? (
-    <SplitButton
-      variant="primary"
-      aria-label="New Secret"
-      onClick={() => handleAddNewClientSecret()}
-      menuContent={
-        <div className="flex w-max flex-col gap-0.5">
-          {userCanCreateRotation && (
-            <NewMenuItem icon={FaArrowsRotate} onClick={() => handleNewGroup('rotation')}>
-              Rotating Secret
-              {!allowRotatingSecrets && <PlanLabel plan={ApiOrganisationPlanChoices.Pr} />}
+  const renderNewSecretMenu = (label: ReactNode, classString?: string) =>
+    offersNewSecret ? (
+      <SplitButton
+        variant="primary"
+        aria-label="New Secret"
+        classString={classString}
+        onClick={() => handleAddNewClientSecret()}
+        menuContent={
+          <div className="flex w-max flex-col gap-0.5">
+            {userCanCreateRotation && (
+              <NewMenuItem icon={FaArrowsRotate} onClick={() => handleNewGroup('rotation')}>
+                Rotating Secret
+                {!allowRotatingSecrets && <PlanLabel plan={ApiOrganisationPlanChoices.Pr} />}
+              </NewMenuItem>
+            )}
+            <NewMenuItem icon={FaBolt} onClick={() => handleNewGroup('dynamic')}>
+              Dynamic Secret
+              {!allowDynamicSecrets && <PlanLabel plan={ApiOrganisationPlanChoices.En} />}
             </NewMenuItem>
-          )}
-          <NewMenuItem icon={FaBolt} onClick={() => handleNewGroup('dynamic')}>
-            Dynamic Secret
-            {!allowDynamicSecrets && <PlanLabel plan={ApiOrganisationPlanChoices.En} />}
-          </NewMenuItem>
-          <NewMenuItem
-            icon={FaLink}
-            onClick={() => handleAddNewClientSecret('', ApiSecretTypeChoices.Secret, '${')}
-          >
-            Reference a secret
-          </NewMenuItem>
-          <NewMenuItem icon={FaFolderPlus} onClick={() => newFolderDialogRef.current?.openModal()}>
-            New Folder
-          </NewMenuItem>
-          {userCanCreateEnvironments && (
             <NewMenuItem
-              icon={TbColumnInsertRight}
-              onClick={() => newEnvironmentRef.current?.openModal()}
+              icon={FaLink}
+              onClick={() => handleAddNewClientSecret('', ApiSecretTypeChoices.Secret, '${')}
             >
-              New Environment
-              {newEnvPaywalled && <PlanLabel plan={newEnvPlan} />}
+              Reference a secret
             </NewMenuItem>
-          )}
-          <NewMenuItem icon={TbDownload} onClick={() => importDialogRef.current?.openModal()}>
-            Import secrets
-          </NewMenuItem>
-        </div>
-      }
-    >
-      <FaPlus />{' '}
-      <span className="hidden sm:inline">
-        <span className="hidden xl:inline">New </span>Secret
-      </span>
-    </SplitButton>
-  ) : null
+            <NewMenuItem
+              icon={FaFolderPlus}
+              onClick={() => newFolderDialogRef.current?.openModal()}
+            >
+              New Folder
+            </NewMenuItem>
+            {userCanCreateEnvironments && (
+              <NewMenuItem
+                icon={TbColumnInsertRight}
+                onClick={() => newEnvironmentRef.current?.openModal()}
+              >
+                New Environment
+                {newEnvPaywalled && <PlanLabel plan={newEnvPlan} />}
+              </NewMenuItem>
+            )}
+            <NewMenuItem icon={TbDownload} onClick={() => importDialogRef.current?.openModal()}>
+              Import secrets
+            </NewMenuItem>
+          </div>
+        }
+      >
+        <FaPlus /> {label}
+      </SplitButton>
+    ) : null
 
   const selectionBar = selecting ? (
     <SelectionBar
@@ -2731,15 +2733,24 @@ export const AppSecrets = ({
         }
       >
         {userCanCreateSecrets && (
-          <div className="flex items-center gap-4">
-            <Button variant="outline" onClick={() => importDialogRef.current?.openModal()}>
+          // A phone has no room for the three in a row: there they stack, one width and height
+          <div className="flex w-full max-w-[16rem] flex-col gap-2 sm:w-auto sm:max-w-none sm:flex-row sm:items-center sm:gap-4">
+            <Button
+              variant="outline"
+              classString="max-sm:py-2"
+              onClick={() => importDialogRef.current?.openModal()}
+            >
               <TbDownload /> Import secrets
             </Button>
-            <Button variant="outline" onClick={() => newFolderDialogRef.current?.openModal()}>
+            <Button
+              variant="outline"
+              classString="max-sm:py-2"
+              onClick={() => newFolderDialogRef.current?.openModal()}
+            >
               <FaFolderPlus /> New Folder
             </Button>
             {/* The whole menu: rotating and dynamic secrets start here too when there is no toolbar */}
-            {newSecretMenu}
+            {renderNewSecretMenu('New Secret', 'max-sm:py-2')}
           </div>
         )}
       </EmptyState>
@@ -2963,7 +2974,11 @@ export const AppSecrets = ({
             </div>
             <div className="flex min-w-0 items-center justify-end gap-2 sm:gap-4 sm:pr-4">
               {selectionBar}
-              {newSecretMenu}
+              {renderNewSecretMenu(
+                <span className="hidden sm:inline">
+                  <span className="hidden xl:inline">New </span>Secret
+                </span>
+              )}
             </div>
           </div>
         )}
