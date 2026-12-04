@@ -651,6 +651,44 @@ describe('Change request cards', () => {
     expect(timing()).toBe('Expired yesterday')
   })
 
+  describe('the credential a setup request names', () => {
+    const terms = () =>
+      Object.fromEntries(
+        Array.from(container.querySelectorAll('dt')).map((term) => [
+          term.textContent,
+          term.nextElementSibling!.textContent,
+        ])
+      )
+
+    test.each(['pending', 'denied', 'expired'])(
+      'while %s, the name is marked as the one the Agent sent',
+      async (status) => {
+        await renderPage([request('request-1', status)], [request('request-1', status)])
+
+        expect(terms()['Credential name from the Agent']).toBe('AWS EC2 full access')
+        expect(terms()).not.toHaveProperty('Credential')
+        expect(container.textContent).not.toContain('Credential context')
+      }
+    )
+
+    test('a request that sent no name says so', async () => {
+      await renderWith({ credentialName: '' })
+
+      expect(terms()['Credential name from the Agent']).toBe('Not specified')
+    })
+
+    test('once approved, it shows the credential that was connected', async () => {
+      const approved = request('request-1', 'approved', {
+        credentialName: 'AWS role',
+        credential: { id: 'assume-role', name: 'AWS role' },
+      })
+      await renderPage([approved], [approved])
+
+      expect(terms()['Credential']).toBe('AWS role')
+      expect(terms()).not.toHaveProperty('Credential name from the Agent')
+    })
+  })
+
   test('keeps the last requests on screen when a poll fails', async () => {
     answer([buildRequest()], { error: new Error('Network request failed') })
     await mount()
@@ -777,7 +815,7 @@ describe('Change request cards', () => {
         'agent_connection.update'
       )
       expect(container.textContent).toContain('Connection change')
-      expect(container.textContent).not.toContain('Credential context')
+      expect(container.textContent).not.toContain('Credential name from the Agent')
       expect(button('Review and approve')).toBeDefined()
       expect(button('Set up Connection')).toBeUndefined()
       expect(button('Deny')).toBeDefined()

@@ -931,13 +931,13 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
             if named:
                 refuse_credential_name(credential_name)
             if credential_id is not None:
-                requested_credential = ProviderCredentials.objects.filter(
-                    id=credential_id,
-                    organisation=caller.organisation,
-                    deleted_at__isnull=True,
-                ).first()
+                # An Agent knows one credential, the one its Connection uses,
+                # and may name only that one: which credential replaces it is
+                # for the member who answers to choose.
+                requested_credential = connection.authentication
                 if (
-                    requested_credential is None
+                    str(credential_id) != str(requested_credential.id)
+                    or requested_credential.deleted_at is not None
                     or requested_credential.provider not in compatible_providers
                 ):
                     raise AgentRuntimeError(
@@ -971,7 +971,16 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                     refuse_duration()
                 draft.duration_seconds = duration_seconds
                 action = handler.validate(draft, action, author)
-                title = title or handler.describe(draft, action, author)["title"]
+                # A request with an action is headed by what approving it
+                # does, in the Console's words. A title the Agent gave it is
+                # kept beside it, for the audit record.
+                derived_title = handler.describe(draft, action, author)["title"]
+                if title and title != derived_title:
+                    draft.progress = {
+                        **(draft.progress or {}),
+                        "requested_title": title,
+                    }
+                title = derived_title
             except ActionError as exc:
                 raise AgentRuntimeError(
                     exc.code,
@@ -1107,6 +1116,16 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                     "credential_provider": credential_provider,
                     "credential_name": credential_name,
                 }
+                # Headed in the Console's words, as a request with an action
+                # is; a title the Agent gave it is kept beside it.
+                derived_title = _packaged_request_title(
+                    kind,
+                    connection.name
+                    if kind == AgentRequest.CREDENTIAL_UPDATE
+                    else credential_name or service_type,
+                )
+                if title and title != derived_title:
+                    progress["requested_title"] = title
                 if kind == AgentRequest.CREDENTIAL_UPDATE:
                     progress.update(
                         {
@@ -1126,10 +1145,7 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                     service_type=service_type,
                     credential_provider=credential_provider,
                     credential_name=credential_name,
-                    title=title
-                    or _packaged_request_title(
-                        kind, credential_name or service_type
-                    ),
+                    title=derived_title,
                     markdown=markdown.strip(),
                     dedup_key=dedup_key,
                     related_request=related_request,

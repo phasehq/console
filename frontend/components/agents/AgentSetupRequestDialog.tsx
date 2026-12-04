@@ -101,6 +101,10 @@ export function AgentSetupRequestDialog({
   // Only a setup request ends in access that lasts for a time; a credential update takes none.
   const isUpdate = normalizeAgentEnum(request.kind) === 'CREDENTIAL_UPDATE'
   const takesDuration = !isUpdate
+  // The summary is headed by what the Console knows. The name the Agent sent with the request
+  // is its own text, so it only starts off the name of a credential the reviewer adds.
+  const credentialHeading =
+    (isUpdate && (currentCredential || request.connection?.name)) || `${serviceLabel} credentials`
   const namedDuration = typeof request.durationSeconds === 'number' && request.durationSeconds > 0
   // A request that names no duration starts at the organisation default.
   const { data: settingsData, loading: settingsLoading } = useQuery(GetAgentSettings, {
@@ -318,11 +322,7 @@ export function AgentSetupRequestDialog({
                   serviceType={request.serviceType || canonicalIntegrationId(providerId)}
                 />
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">
-                    {request.credentialName ||
-                      request.connection?.name ||
-                      `${serviceLabel} credentials`}
-                  </p>
+                  <p className="truncate text-sm font-medium">{credentialHeading}</p>
                   <AgentBadge tone="blue">{humanizeAgentValue(providerId)}</AgentBadge>
                 </div>
               </div>

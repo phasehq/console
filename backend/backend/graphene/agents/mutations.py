@@ -265,20 +265,23 @@ def _audit(info, organisation, event_type, resource_type, instance, description,
 def _audited_title(agent_request, member):
     """The title an audit entry names a request by, and the metadata to add.
 
-    A request with an action is named by its handler's title; the Agent's free text goes in ``requested_title``.
+    A request with an action is named by its handler's title; a title the
+    Agent gave a request goes in ``requested_title``.
     """
 
+    requested = (agent_request.progress or {}).get("requested_title")
+    extra = {"requested_title": requested} if requested else {}
     if agent_request.action:
         try:
-            title = action_handler(agent_request.action).describe(
-                agent_request, agent_request.action, member
-            )["title"]
+            return (
+                action_handler(agent_request.action).describe(
+                    agent_request, agent_request.action, member
+                )["title"],
+                extra,
+            )
         except ActionError:
-            return agent_request.title, {}
-        if title != agent_request.title:
-            return title, {"requested_title": agent_request.title}
-        return title, {}
-    return agent_request.title, {}
+            pass
+    return agent_request.title, extra
 
 
 def _require_connection_editor(member):

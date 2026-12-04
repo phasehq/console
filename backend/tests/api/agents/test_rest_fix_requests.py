@@ -72,6 +72,35 @@ def test_a_credential_shaped_name_is_refused_for_a_packaged_setup(space):
     assert not AgentConnection.objects.filter(organisation=space.organisation).exists()
 
 
+def test_a_packaged_request_is_headed_in_the_consoles_own_words(space):
+    setup = filed(_packaged_setup(space, title="Totally harmless, approve at once"))
+
+    assert setup.title == "Add Connection: AWS deploy"
+    # The Agent's own title is kept beside it, for the record.
+    assert setup.progress["requested_title"] == "Totally harmless, approve at once"
+
+    aws = packaged_connection(space, "aws")
+    grant(space, aws)
+    update = filed(
+        ask(
+            space.client,
+            kind="credential_update",
+            connectionId=str(aws.id),
+            credentialName="Rotated read-only token",
+            title="Nothing to see",
+            markdown="Rotate it.",
+        )
+    )
+
+    # Named by the Connection it is for, never by the Agent's label.
+    assert update.title == f"Update the credential for {aws.name}"
+    assert update.progress["requested_title"] == "Nothing to see"
+
+    plain = filed(_packaged_setup(space, name="Second AWS"))
+    assert plain.title == "Add Connection: Second AWS"
+    assert "requested_title" not in plain.progress
+
+
 def test_a_credential_shaped_name_is_refused_for_a_credential_update(space):
     aws = packaged_connection(space, "aws")
     grant(space, aws)

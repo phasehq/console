@@ -1541,12 +1541,12 @@ def test_postgres_runtime_fails_closed_when_credential_routing_drifts(contract):
 
 @pytest.mark.django_db
 @override_settings(CORS_ALLOWED_ORIGINS=["http://localhost"])
-def test_credential_update_accepts_a_compatible_aws_provider_credential(contract):
+def test_credential_update_names_only_the_connections_own_credential(contract):
     current = _credential(contract, provider="aws", name="Current AWS key")
-    replacement = _credential(
+    other = _credential(
         contract,
         provider="aws_assume_role",
-        name="Replacement AWS role",
+        name="Another AWS role",
     )
     connection = AgentConnection.objects.create(
         organisation=contract["organisation"],
@@ -1566,28 +1566,39 @@ def test_credential_update_accepts_a_compatible_aws_provider_credential(contract
     )
     client = _member_client(contract)
 
-    response = client.post(
-        "/v1/agents/requests/",
-        {
-            "schemaVersion": 1,
-            "workflowId": str(contract["workflow"].id),
-            "kind": "credential_update",
-            "connectionId": str(connection.id),
-            "credentialId": str(replacement.id),
-            # This remains the Agent's suggestion while pending; the chosen
-            # compatible credential's actual provider wins at fulfillment.
-            "credentialProvider": "aws",
-            "credentialName": "AWS EC2 RDS S3 full access",
-            "markdown": "Replace the AWS credential for EC2, RDS, and S3.",
-            "dedupKey": "compatible-aws-provider-update",
-        },
-        format="json",
-    )
+    def ask(credential, dedup_key):
+        return client.post(
+            "/v1/agents/requests/",
+            {
+                "schemaVersion": 1,
+                "workflowId": str(contract["workflow"].id),
+                "kind": "credential_update",
+                "connectionId": str(connection.id),
+                "credentialId": str(credential.id),
+                # The provider and name are the Agent's suggestion while the
+                # request is pending; the credential a member chooses decides
+                # both when they answer it.
+                "credentialProvider": "aws_assume_role",
+                "credentialName": "AWS EC2 RDS S3 full access",
+                "markdown": "Replace the AWS credential for EC2, RDS, and S3.",
+                "dedupKey": dedup_key,
+            },
+            format="json",
+        )
+
+    # Which credential replaces it is for the member who answers to choose:
+    # an Agent that names another of the organisation's credentials is refused.
+    refused = ask(other, "another-credential")
+    assert refused.status_code == 404, refused.content
+    assert refused.json()["error"]["code"] == "credential_not_found"
+    assert not AgentRequest.objects.filter(connection=connection).exists()
+
+    response = ask(current, "compatible-aws-provider-update")
 
     assert response.status_code == 201, response.content
     body = response.json()
-    assert body["credentialProvider"] == "aws"
-    assert body["credentialId"] == str(replacement.id)
+    assert body["credentialProvider"] == "aws_assume_role"
+    assert body["credentialId"] == str(current.id)
     assert body["connectionId"] == str(connection.id)
     assert body["approvalUrl"].startswith("http://localhost/")
     assert "action=setup" in body["approvalUrl"]

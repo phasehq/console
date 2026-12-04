@@ -197,7 +197,13 @@ describe('Agent setup request fulfillment', () => {
 
     const { summary, requestedBy, credential } = summaryColumns()
     expect(requestedBy.textContent).toBe('Requested byDeploy AgentDefault Workflow')
-    expect(credential.textContent).toBe('CredentialAWS EC2 full accessAWS Assume Role')
+    // The heading is the Console's own. The name the Agent sent is not shown as one.
+    expect(credential.textContent).toBe('CredentialAWS credentialsAWS Assume Role')
+    expect(summary.textContent).not.toContain('AWS EC2 full access')
+    // It is still what a new credential is called to begin with, where the reviewer can change it.
+    expect(
+      container.querySelector<HTMLElement>('[data-testid="add-integration"]')!.dataset.name
+    ).toBe('AWS EC2 full access')
     // The service's logo leads the credential, so its kind reads at a glance.
     expect(credential.querySelector('[role="img"][aria-label="AWS"]')).not.toBeNull()
     expect(summary.lastElementChild!.textContent).toBe(
@@ -211,24 +217,33 @@ describe('Agent setup request fulfillment', () => {
     expect(container.querySelector('[role="img"][aria-label="AWS"]')).not.toBeNull()
   })
 
-  test('names the credential an update replaces', async () => {
-    const update = {
-      ...request,
-      kind: 'credential_update',
-      connection: {
-        id: 'connection-1',
-        name: 'AWS production',
-        authentication: {
-          id: 'old-keys',
-          name: 'Old deploy keys',
-          revision: 'credential-v1',
-          provider: { id: 'aws', name: 'AWS Access Keys' },
-        },
+  const update = {
+    ...request,
+    kind: 'credential_update',
+    // What the Agent called the credential it wants replaced.
+    credentialName: 'Approved by security',
+    connection: {
+      id: 'connection-1',
+      name: 'AWS production',
+      authentication: {
+        id: 'old-keys',
+        name: 'Old deploy keys',
+        revision: 'credential-v1',
+        provider: { id: 'aws', name: 'AWS Access Keys' },
       },
-    }
+    },
+  }
+
+  const renderUpdate = async (
+    nextRequest: React.ComponentProps<typeof AgentSetupRequestDialog>['request'] = update
+  ) => {
     await act(async () => {
       root.render(
-        <AgentSetupRequestDialog organisationId="org-1" request={update} canCreateCredentials />
+        <AgentSetupRequestDialog
+          organisationId="org-1"
+          request={nextRequest}
+          canCreateCredentials
+        />
       )
       await Promise.resolve()
     })
@@ -237,10 +252,36 @@ describe('Agent setup request fulfillment', () => {
         .find((button) => button.textContent === 'Update credentials')!
         .click()
     )
+  }
 
-    expect(summaryColumns().summary.lastElementChild!.textContent).toBe(
+  test('names the credential an update replaces', async () => {
+    await renderUpdate()
+
+    const { summary, credential } = summaryColumns()
+    expect(credential.textContent).toBe('CredentialOld deploy keysAWS Assume Role')
+    expect(summary.textContent).not.toContain('Approved by security')
+    expect(summary.lastElementChild!.textContent).toBe(
       "Update credentials replaces Old deploy keys on the AWS production Connection. It stays inside the Phase proxy, and its secret values are never copied into the Agent's configuration."
     )
+  })
+
+  test('an update whose Connection shows no credential is headed by the Connection', async () => {
+    await renderUpdate({
+      ...update,
+      connection: { id: 'connection-1', name: 'AWS production', authentication: null },
+    })
+
+    const { summary, credential } = summaryColumns()
+    expect(credential.textContent).toBe('CredentialAWS productionAWS Assume Role')
+    expect(summary.textContent).not.toContain('Approved by security')
+  })
+
+  test('an update with no Connection to name is headed by the service', async () => {
+    await renderUpdate({ ...update, connection: null })
+
+    const { summary, credential } = summaryColumns()
+    expect(credential.textContent).toBe('CredentialAWS credentialsAWS Assume Role')
+    expect(summary.textContent).not.toContain('Approved by security')
   })
 
   test('prioritizes the exact suggested provider while retaining compatible AWS alternatives', async () => {
