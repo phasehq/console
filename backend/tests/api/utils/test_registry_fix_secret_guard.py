@@ -266,8 +266,15 @@ _GITLAB_GRAPHQL_FIELDS = {
 def test_gitlabs_guard_names_the_graphql_fields_that_hand_back_a_credential():
     rules = REGISTRY.get_service("gitlab")["secret_guard"]["graphql"]
 
-    # At the root and under a relative URL root, as its path rules are.
-    assert [rule["pattern"] for rule in rules] == ["/api/graphql", "/*/api/graphql"]
+    # At the root and under a relative URL root, as its path rules are: the
+    # API's path, and the cable path, where the same documents run over a
+    # WebSocket.
+    assert [rule["pattern"] for rule in rules] == [
+        "/api/graphql",
+        "/*/api/graphql",
+        "/-/cable",
+        "/*/-/cable",
+    ]
     for rule in rules:
         assert {field["name"] for field in rule["fields"]} == _GITLAB_GRAPHQL_FIELDS
         for field in rule["fields"]:
