@@ -44,7 +44,9 @@ def _definition(hosts):
 def test_the_vendored_list_says_where_it_came_from():
     header = PUBLIC_SUFFIX_LIST.read_text(encoding="ascii").split("\n\n", 1)[0]
 
-    assert "publicsuffix.org" in header
+    assert header.splitlines()[0] == (
+        "// The Public Suffix List, from https://publicsuffix.org/"
+    )
     assert "golang.org/x/net v0.62.0" in header
     assert "d6c92f1bbb7433e5db7b8405c25d4035fb8ff376 (2026-02-06T07:36:33Z)" in header
     assert "Mozilla Public" in header and "https://mozilla.org/MPL/2.0/" in header
