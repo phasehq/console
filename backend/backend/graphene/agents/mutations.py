@@ -1750,6 +1750,12 @@ class GrantAgentWorkflowMutation(graphene.Mutation):
         except (AgentWorkflow.DoesNotExist, ValueError) as exc:
             raise GraphQLError("Agent Workflow not found") from exc
         member = organisation_member(info, workflow.organisation_id)
+        # Attaching a Connection takes update on the Workflow and read on
+        # Connections, never update on Connections: that is the permission to
+        # change what a Connection is. A member who may attach one and run the
+        # Workflow has its credential used on their own machine, so a role
+        # that should not reach a Connection's credential holds no read on
+        # Connections, as the Developer role does not.
         require_workflow(member, workflow, "update")
         require_role(member, "read", "AgentConnections")
         with transaction.atomic():
