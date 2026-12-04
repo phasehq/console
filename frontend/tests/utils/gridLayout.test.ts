@@ -68,8 +68,12 @@ describe('gridLayout', () => {
     // 21.375rem = 342px, over 40% of 800px
     expect(gridLayout({ ...deep, viewportWidth: 800 }).keyColumnWidth).toBe('344px')
     // Below md the cap holds
-    expect(gridLayout({ ...deep, viewportWidth: 700 }).keyColumnWidth).toBe('280px')
-    expect(gridLayout({ ...deep, viewportWidth: 390 }).keyColumnWidth).toBe('160px')
+    expect(gridLayout({ ...deep, viewportWidth: 700 }).keyColumnWidth).toBe(
+      'min(280px, 100cqw - 10rem)'
+    )
+    expect(gridLayout({ ...deep, viewportWidth: 390 }).keyColumnWidth).toBe(
+      'min(160px, 100cqw - 10rem)'
+    )
   })
 
   it('caps very long keys at 30rem or 40% of the viewport', () => {
@@ -90,23 +94,38 @@ describe('gridLayout', () => {
 
   it('sizes from content on phones too, even with one env checked', () => {
     const layout = gridLayout({ ...base, checkedCount: 1, viewportWidth: 390 })
-    expect(layout.keyColumnWidth).toBe('160px')
+    expect(layout.keyColumnWidth).toBe('min(160px, 100cqw - 10rem)')
     // The env takes the rest of the screen; there's no trailing column
-    expect(layout.tableMinWidth).toBe('calc(160px + 10rem)')
+    expect(layout.tableMinWidth).toBe('calc(min(160px, 100cqw - 10rem) + 10rem)')
     expect(layout.tableWidth).toBe('100%')
     expect(layout.envColumnWidth).toBeUndefined()
   })
 
+  it("keeps a lone env on a phone's screen beside a key dragged wide", () => {
+    // A width dragged on a wider screen in the same browser: the key gives way to the env's least width
+    const layout = gridLayout({ ...base, checkedCount: 1, viewportWidth: 390, customKeyPx: 250 })
+    expect(layout.keyColumnWidth).toBe('min(250px, 100cqw - 10rem)')
+    expect(layout.tableMinWidth).toBe('calc(min(250px, 100cqw - 10rem) + 10rem)')
+    // The scroll padding is set on the scroller itself, where a percentage measures it
+    expect(layout.keyColumnInset).toBe('min(250px, 100% - 10rem)')
+    // A slim column needs its room too
+    expect(
+      gridLayout({ ...base, checkedCount: 1, slimCount: 1, viewportWidth: 390, customKeyPx: 250 })
+        .tableMinWidth
+    ).toBe('calc(min(250px, 100cqw - 12.25rem) + 12.25rem)')
+  })
+
   it('pages through several envs on a phone, each as wide as the room beside the key', () => {
     const layout = gridLayout({ ...base, checkedCount: 3, slimCount: 1, viewportWidth: 390 })
-    expect(layout.envColumnWidth).toBe('max(10rem, 100cqw - 160px)')
-    // The slim column still counts
-    expect(layout.tableWidth).toBe('calc(160px + 3 * max(10rem, 100cqw - 160px) + 2.25rem)')
+    const key = 'min(160px, 100cqw - 10rem)'
+    expect(layout.envColumnWidth).toBe(`max(10rem, 100cqw - ${key})`)
+    // The slim column still counts, though not in the room a page keeps beside the key
+    expect(layout.tableWidth).toBe(`calc(${key} + 3 * max(10rem, 100cqw - ${key}) + 2.25rem)`)
     expect(layout.tableMinWidth).toBe(layout.tableWidth)
     // A user-set key width leaves the envs the rest
     expect(
       gridLayout({ ...base, checkedCount: 3, viewportWidth: 390, customKeyPx: 120 }).envColumnWidth
-    ).toBe('max(10rem, 100cqw - 120px)')
+    ).toBe('max(10rem, 100cqw - min(120px, 100cqw - 10rem))')
     // From md up the envs share the table as before
     expect(
       gridLayout({ ...base, checkedCount: 3, viewportWidth: 800 }).envColumnWidth

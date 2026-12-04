@@ -156,7 +156,8 @@ export const keyMenuFloorRem = (
  * user-set key width replaces the fitted (or ⅓) one in every layout. User
  * widths may go below the defaults. A phone shows one env at a time beside
  * the fitted key, with no trailing column: each env takes the rest of the
- * screen, and several page sideways.
+ * screen, and several page sideways. There the key never leaves an env less
+ * than its least width.
  */
 export const gridLayout = ({
   checkedCount,
@@ -235,24 +236,30 @@ export const gridLayout = ({
     customKeyPx !== undefined ? clampColumnPx(customKeyPx) : Math.ceil(px / 8) * 8
 
   if (viewportWidth < PHONE_MAX) {
-    const key = stepped(fittedPx)
     const slimRem = slimCount * SLIM_REM
+    // The key gives way to an env's least width on screen. Widths are kept per browser, so one
+    // dragged on a wider screen comes along, and would push the env out of view. The scroller is a
+    // size container: 100cqw is its width; on the scroller itself (its scroll padding) a
+    // percentage measures it
+    const roomRem = ENV_MIN_PHONE + (checkedCount <= 1 ? slimRem : 0)
+    const keyPx = stepped(fittedPx)
+    const key = `min(${keyPx}px, 100cqw - ${roomRem}rem)`
+    const keyInset = `min(${keyPx}px, 100% - ${roomRem}rem)`
     if (checkedCount <= 1) {
       return {
-        keyColumnWidth: `${key}px`,
-        keyColumnInset: `${key}px`,
-        tableMinWidth: `calc(${key}px + ${ENV_MIN_PHONE + slimRem}rem)`,
+        keyColumnWidth: key,
+        keyColumnInset: keyInset,
+        tableMinWidth: `calc(${key} + ${roomRem}rem)`,
         tableWidth: '100%',
         envMinPx: ENV_MIN_PHONE * rootFontPx,
       }
     }
-    // Every env as wide as a lone one, so the grid pages from one to the next. The scroller is a
-    // size container: 100cqw is its width
-    const page = `max(${ENV_MIN_PHONE}rem, 100cqw - ${key}px)`
-    const tableWidth = `calc(${key}px + ${checkedCount} * ${page} + ${slimRem}rem)`
+    // Every env as wide as a lone one, so the grid pages from one to the next
+    const page = `max(${ENV_MIN_PHONE}rem, 100cqw - ${key})`
+    const tableWidth = `calc(${key} + ${checkedCount} * ${page} + ${slimRem}rem)`
     return {
-      keyColumnWidth: `${key}px`,
-      keyColumnInset: `${key}px`,
+      keyColumnWidth: key,
+      keyColumnInset: keyInset,
       tableMinWidth: tableWidth,
       tableWidth,
       envMinPx: ENV_MIN_PHONE * rootFontPx,
