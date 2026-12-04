@@ -65,7 +65,18 @@ export const focusNextGridField = (from: HTMLElement): boolean => {
     next = sibling.querySelector<HTMLElement>(FIELDS)
   }
   if (!next) return false
-  next.focus()
+  if (row.contains(next)) {
+    next.focus()
+    return true
+  }
+  // On to the next row: back to its start in one move. Left to the browser, a field in the
+  // sticky key column scrolls the grid only part of the way, and the next Tab jumps the rest
+  next.focus({ preventScroll: true })
+  const scroller = next.closest('table')?.parentElement
+  if (scroller) {
+    scroller.scrollLeft = 0
+    next.closest('tr')!.scrollIntoView({ block: 'nearest' })
+  }
   return true
 }
 

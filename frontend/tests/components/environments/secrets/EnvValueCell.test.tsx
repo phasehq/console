@@ -30,7 +30,11 @@ jest.mock('@/hooks/useSecretReferenceAutocomplete', () => ({
   },
 }))
 
-import { EnvValueCell, EnvValueCellProps } from '@/app/[team]/apps/[app]/_components/EnvValueCell'
+import {
+  EnvValueCell,
+  EnvValueCellProps,
+  focusNextGridField,
+} from '@/app/[team]/apps/[app]/_components/EnvValueCell'
 ;(
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
@@ -286,5 +290,58 @@ describe('EnvValueCell', () => {
       expect(masked()).toBe(false)
       expect(logReads).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('focusNextGridField', () => {
+  const scrolledIntoView: Element[] = []
+  const realScrollIntoView = Element.prototype.scrollIntoView
+  let scroller: HTMLElement
+  const field = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+
+  beforeAll(() => {
+    // jsdom has no layout: note which element was scrolled to
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolledIntoView.push(this)
+    }
+  })
+
+  afterAll(() => {
+    Element.prototype.scrollIntoView = realScrollIntoView
+  })
+
+  beforeEach(() => {
+    scrolledIntoView.length = 0
+    document.body.innerHTML = `
+      <div id="scroller">
+        <table><tbody>
+          <tr><td><input aria-label="KEY_A" /></td><td><textarea aria-label="A dev"></textarea></td><td><textarea aria-label="A prod"></textarea></td></tr>
+          <tr><td>a folder</td><td></td><td></td></tr>
+          <tr><td><input aria-label="KEY_B" /></td><td><textarea aria-label="B dev"></textarea></td><td><textarea disabled aria-label="B prod"></textarea></td></tr>
+        </tbody></table>
+      </div>`
+    scroller = document.getElementById('scroller')!
+  })
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('moves along the row, from the key to each value', () => {
+    expect(focusNextGridField(field('KEY_A'))).toBe(true)
+    expect(document.activeElement).toBe(field('A dev'))
+    expect(scrolledIntoView).toEqual([])
+  })
+
+  it('goes on to the next row with fields, back at its start', () => {
+    scroller.scrollLeft = 600
+    expect(focusNextGridField(field('A prod'))).toBe(true)
+    expect(document.activeElement).toBe(field('KEY_B'))
+    expect(scroller.scrollLeft).toBe(0)
+    expect(scrolledIntoView).toEqual([field('KEY_B').closest('tr')])
+  })
+
+  it('leaves the last field to the browser', () => {
+    expect(focusNextGridField(field('B dev'))).toBe(false)
   })
 })
