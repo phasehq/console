@@ -347,9 +347,9 @@ def prepare_workflow(workflow, *, service_type=None):
                 hosts = deepcopy(definition["hosts"])
                 # On a packaged service's hosts it forwards the same calls,
                 # so it is held to that service's secret guard.
-                guard_paths = registry.secret_guard_paths_for_hosts(hosts)
-                if guard_paths:
-                    service["secret_guard"] = {"paths": guard_paths}
+                guard = registry.secret_guard_for_hosts(hosts)
+                if guard:
+                    service["secret_guard"] = guard
             else:
                 service = registry.get_service(connection.service_type)
                 allowed_providers = set(service.get("credential_providers") or [])

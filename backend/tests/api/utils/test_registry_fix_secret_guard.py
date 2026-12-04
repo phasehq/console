@@ -36,7 +36,7 @@ def _guard_stops(service_type, method, path):
 
 
 # Calls that hand back a new credential. A path rule cannot see a call named in
-# the request body, so GitLab's and Railway's GraphQL endpoints are not here.
+# the request body: a GraphQL API's are named by field, further down.
 _MINTING_CALLS = {
     "gitlab": [
         ("POST", "/api/v4/projects/42/access_tokens"),
@@ -241,10 +241,101 @@ def test_the_guard_leaves_other_calls_alone(service_type, method, path):
 def test_every_guard_path_rule_names_its_method_and_what_it_stops():
     for service_type in REGISTRY.guarded_service_types - {"aws"}:
         service = REGISTRY.get_service(service_type)
-        assert set(service["secret_guard"]) == {"paths"}
+        assert set(service["secret_guard"]) <= {"paths", "graphql"}
         for rule in service["secret_guard"]["paths"]:
             assert set(rule) == {"method", "pattern", "operation"}, rule
             assert rule["operation"].startswith(service["display_name"])
+
+
+# GraphQL: every call has one method and one path, and names what it does in
+# its document, so the guard lists fields.
+
+# What each field hands back, from GitLab's own schema.
+_GITLAB_GRAPHQL_FIELDS = {
+    "personalAccessTokenCreate",
+    "personalAccessTokenRotate",
+    "clusterAgentTokenCreate",
+    "pipelineTriggerCreate",
+    "runnerCreate",
+    # The one field of a runner that holds its token, whichever call reads it.
+    "ephemeralAuthenticationToken",
+    "runnersRegistrationTokenReset",
+}
+
+
+def test_gitlabs_guard_names_the_graphql_fields_that_hand_back_a_credential():
+    rules = REGISTRY.get_service("gitlab")["secret_guard"]["graphql"]
+
+    # At the root and under a relative URL root, as its path rules are.
+    assert [rule["pattern"] for rule in rules] == ["/api/graphql", "/*/api/graphql"]
+    for rule in rules:
+        assert {field["name"] for field in rule["fields"]} == _GITLAB_GRAPHQL_FIELDS
+        for field in rule["fields"]:
+            assert set(field) == {"name", "operation"}
+            assert field["operation"].startswith("GitLab ")
+
+
+def test_only_gitlab_has_graphql_guard_rules():
+    assert [
+        service_type
+        for service_type in sorted(REGISTRY.guarded_service_types)
+        if "graphql" in REGISTRY.get_service(service_type)["secret_guard"]
+    ] == ["gitlab"]
+
+
+def _graphql_guard(value):
+    from api.utils.agent_config.registry import _validate_secret_guard
+
+    return _validate_secret_guard({"graphql": value}, aws=False, location="test")
+
+
+def test_a_graphql_rule_alone_makes_a_guard():
+    rule = {
+        "pattern": "/graphql",
+        "fields": [{"name": "tokenCreate", "operation": "Example token"}],
+    }
+
+    assert _graphql_guard([rule]) == {"graphql": [rule]}
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        [],
+        [{"pattern": "/graphql", "fields": []}],
+        [{"pattern": "/graphql"}],
+        [{"fields": [{"name": "tokenCreate", "operation": "Example token"}]}],
+        [{"pattern": "graphql", "fields": [{"name": "a", "operation": "b"}]}],
+        [{"pattern": "/graphql", "fields": [{"name": "tokenCreate"}]}],
+        [{"pattern": "/graphql", "fields": [{"name": "", "operation": "b"}]}],
+        # A name is one GraphQL name: no selection, argument or spacing.
+        [{"pattern": "/graphql", "fields": [{"name": "a b", "operation": "b"}]}],
+        [{"pattern": "/graphql", "fields": [{"name": "a{b}", "operation": "b"}]}],
+        [{"pattern": "/graphql", "fields": [{"name": "1a", "operation": "b"}]}],
+        [{"pattern": "/graphql", "fields": [{"name": "a", "operation": "b\n"}]}],
+        [
+            {
+                "pattern": "/graphql",
+                "fields": [
+                    {"name": "a", "operation": "b"},
+                    {"name": "a", "operation": "c"},
+                ],
+            }
+        ],
+        [
+            {
+                "pattern": "/graphql",
+                "fields": [{"name": "a", "operation": "b"}],
+                "method": "POST",
+            }
+        ],
+    ],
+)
+def test_a_malformed_graphql_rule_is_refused(rules):
+    from api.utils.agent_config.errors import ConfigRegistryError
+
+    with pytest.raises(ConfigRegistryError):
+        _graphql_guard(rules)
 
 
 # AWS

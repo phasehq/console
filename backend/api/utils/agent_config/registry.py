@@ -122,6 +122,8 @@ _MAX_RULE_TEXT_LENGTH = 256
 _AWS_SERVICE = re.compile(r"^[a-z0-9-]{1,64}$")
 _AWS_ACTION = re.compile(r"^[A-Za-z0-9]{1,128}$")
 _QUERY_PARAMETER = re.compile(r"^[A-Za-z0-9._~-]{1,128}$")
+# A GraphQL name, as a field is written in a document.
+_GRAPHQL_NAME = re.compile(r"^[_A-Za-z][_0-9A-Za-z]{0,127}$")
 # The injection the CLI treats as an AWS call. Its secret guard must always
 # reach the client, or the Connection is unusable.
 _AWS_INJECTION = "aws_sigv4"
@@ -1072,12 +1074,16 @@ def _validate_secret_guard(
     """The calls that would hand back a new credential, which the proxy blocks.
 
     ``operations`` and path ``services`` name AWS calls, which only an AWS-signing client can tell apart.
+    ``graphql`` names fields of a GraphQL API, which a path rule cannot see: every call to such an
+    API has the same method and path, and says what it does in its body.
     """
 
     guard = _mapping(value, location)
-    _check_keys(guard, optional={"operations", "paths"}, location=location)
-    if not guard.get("operations") and not guard.get("paths"):
-        raise ConfigRegistryError(f"{location}: expected operations, paths, or both")
+    _check_keys(guard, optional={"operations", "paths", "graphql"}, location=location)
+    if not any(guard.get(key) for key in ("operations", "paths", "graphql")):
+        raise ConfigRegistryError(
+            f"{location}: expected operations, paths or graphql rules"
+        )
     checked: dict[str, Any] = {}
     if "operations" in guard:
         operations_location = f"{location}.operations"
@@ -1100,7 +1106,7 @@ def _validate_secret_guard(
             )
     if "paths" in guard:
         # A path rule cannot see a call named in the request body, such as a
-        # GraphQL mutation (GitLab's /api/graphql).
+        # GraphQL mutation (GitLab's /api/graphql); ``graphql`` rules do.
         paths = _list(guard["paths"], f"{location}.paths")
         if not paths or len(paths) > _MAX_PROVIDER_RULES:
             raise ConfigRegistryError(
@@ -1151,6 +1157,64 @@ def _validate_secret_guard(
                     )
                 entry["host_label"] = host_label
             checked["paths"].append(entry)
+    if "graphql" in guard:
+        checked["graphql"] = _validate_graphql_guard(
+            guard["graphql"], f"{location}.graphql"
+        )
+    return checked
+
+
+def _validate_graphql_guard(value: Any, location: str) -> list[dict[str, Any]]:
+    """Fields of a GraphQL API that hand back a new credential.
+
+    Each rule names the API's path and the fields; the proxy refuses a request to that path whose
+    document names one of them, wherever in the document it does.
+    """
+
+    rules = _list(value, location)
+    if not rules or len(rules) > _MAX_PROVIDER_RULES:
+        raise ConfigRegistryError(
+            f"{location}: expected 1 to {_MAX_PROVIDER_RULES} rules"
+        )
+    checked = []
+    for index, raw in enumerate(rules):
+        rule_location = f"{location}[{index}]"
+        rule = _mapping(raw, rule_location)
+        _check_keys(rule, required={"pattern", "fields"}, location=rule_location)
+        fields = _list(rule["fields"], f"{rule_location}.fields")
+        if not fields or len(fields) > _MAX_PROVIDER_RULES:
+            raise ConfigRegistryError(
+                f"{rule_location}.fields: expected 1 to {_MAX_PROVIDER_RULES} fields"
+            )
+        names: set[str] = set()
+        entries = []
+        for field_index, raw_field in enumerate(fields):
+            field_location = f"{rule_location}.fields[{field_index}]"
+            field = _mapping(raw_field, field_location)
+            _check_keys(field, required={"name", "operation"}, location=field_location)
+            name = _string(field["name"], f"{field_location}.name")
+            if not _GRAPHQL_NAME.fullmatch(name) or name in names:
+                raise ConfigRegistryError(
+                    f"{field_location}.name: expected one GraphQL field name, "
+                    "listed once"
+                )
+            names.add(name)
+            entries.append(
+                {
+                    "name": name,
+                    "operation": _rule_text(
+                        field["operation"], f"{field_location}.operation"
+                    ),
+                }
+            )
+        checked.append(
+            {
+                "pattern": validate_path_glob(
+                    rule["pattern"], f"{rule_location}.pattern"
+                ),
+                "fields": entries,
+            }
+        )
     return checked
 
 
@@ -1530,11 +1594,12 @@ class ConfigRegistry:
         service_type = self._token_services.get(provider)
         return self.get_service(service_type) if service_type else None
 
-    def secret_guard_paths_for_hosts(
+    def secret_guard_for_hosts(
         self, hosts: Iterable[Mapping[str, Any]]
-    ) -> list[dict[str, Any]]:
-        """The secret guard path rules of each packaged service these host
-        rules reach, for a Connection a member defined for such a host.
+    ) -> dict[str, list[dict[str, Any]]]:
+        """The secret guard rules of each packaged service these host rules
+        reach, for a Connection a member defined for such a host. Empty when
+        they reach none.
 
         AWS's guard is left out: it names SigV4 operations, which a Connection
         that sets a header cannot send, and customers serve their own APIs
@@ -1542,7 +1607,7 @@ class ConfigRegistry:
         """
 
         hosts = list(hosts)
-        paths: list[dict[str, Any]] = []
+        guard: dict[str, list[dict[str, Any]]] = {}
         for service_type in sorted(self.guarded_service_types):
             service = self._services[service_type]
             if service["injection"]["action"] == _AWS_INJECTION:
@@ -1553,10 +1618,11 @@ class ConfigRegistry:
                 for rule in hosts
             ):
                 continue
-            for rule in service["secret_guard"].get("paths", ()):
-                if rule not in paths:
-                    paths.append(deepcopy(rule))
-        return paths
+            for kind in ("paths", "graphql"):
+                for rule in service["secret_guard"].get(kind, ()):
+                    if rule not in guard.setdefault(kind, []):
+                        guard[kind].append(deepcopy(rule))
+        return guard
 
     @property
     def capabilities(self) -> dict[str, Any]:

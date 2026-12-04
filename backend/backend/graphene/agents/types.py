@@ -534,7 +534,7 @@ class AgentConnectionType(AppVisibilityFields, DjangoObjectType):
                 hosts = load_definition(self.config)["hosts"]
             except ConfigRegistryError:
                 return []
-            guarded = get_config_registry().secret_guard_paths_for_hosts(hosts)
+            guarded = get_config_registry().secret_guard_for_hosts(hosts)
             return managed_policies() if guarded else []
         return managed_policies(self.service_type)
 

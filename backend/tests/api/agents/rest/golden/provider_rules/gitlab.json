@@ -274,6 +274,74 @@
         "pattern": "/*/api/v4/projects/*/cluster_agents/*/tokens",
         "operation": "GitLab cluster agent token"
       }
+    ],
+    "graphql": [
+      {
+        "pattern": "/api/graphql",
+        "fields": [
+          {
+            "name": "personalAccessTokenCreate",
+            "operation": "GitLab personal access token"
+          },
+          {
+            "name": "personalAccessTokenRotate",
+            "operation": "GitLab personal access token rotation"
+          },
+          {
+            "name": "clusterAgentTokenCreate",
+            "operation": "GitLab cluster agent token"
+          },
+          {
+            "name": "pipelineTriggerCreate",
+            "operation": "GitLab pipeline trigger token"
+          },
+          {
+            "name": "runnerCreate",
+            "operation": "GitLab runner authentication token"
+          },
+          {
+            "name": "ephemeralAuthenticationToken",
+            "operation": "GitLab runner authentication token"
+          },
+          {
+            "name": "runnersRegistrationTokenReset",
+            "operation": "GitLab runner registration token reset"
+          }
+        ]
+      },
+      {
+        "pattern": "/*/api/graphql",
+        "fields": [
+          {
+            "name": "personalAccessTokenCreate",
+            "operation": "GitLab personal access token"
+          },
+          {
+            "name": "personalAccessTokenRotate",
+            "operation": "GitLab personal access token rotation"
+          },
+          {
+            "name": "clusterAgentTokenCreate",
+            "operation": "GitLab cluster agent token"
+          },
+          {
+            "name": "pipelineTriggerCreate",
+            "operation": "GitLab pipeline trigger token"
+          },
+          {
+            "name": "runnerCreate",
+            "operation": "GitLab runner authentication token"
+          },
+          {
+            "name": "ephemeralAuthenticationToken",
+            "operation": "GitLab runner authentication token"
+          },
+          {
+            "name": "runnersRegistrationTokenReset",
+            "operation": "GitLab runner registration token reset"
+          }
+        ]
+      }
     ]
   }
 }

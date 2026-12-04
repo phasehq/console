@@ -35,8 +35,12 @@ def _suffix(value, **members):
     return {"match": "suffix", "value": value, **members}
 
 
+def _guard(service_type):
+    return REGISTRY.get_service(service_type)["secret_guard"]
+
+
 def _paths(service_type):
-    return REGISTRY.get_service(service_type)["secret_guard"]["paths"]
+    return _guard(service_type)["paths"]
 
 
 # Which host rules can match the same host name
@@ -94,7 +98,7 @@ def test_host_rules_with_no_host_name_in_common_do_not_overlap(left, right):
     ],
 )
 def test_hosts_that_reach_github_take_githubs_guard(hosts):
-    assert REGISTRY.secret_guard_paths_for_hosts(hosts) == _paths("github")
+    assert REGISTRY.secret_guard_for_hosts(hosts) == _guard("github")
 
 
 @pytest.mark.parametrize(
@@ -111,25 +115,27 @@ def test_hosts_that_reach_github_take_githubs_guard(hosts):
     ],
 )
 def test_hosts_that_reach_no_guarded_service_take_no_guard(hosts):
-    assert REGISTRY.secret_guard_paths_for_hosts(hosts) == []
+    assert REGISTRY.secret_guard_for_hosts(hosts) == {}
 
 
 def test_hosts_that_reach_several_services_take_each_guard_once():
     hosts = [_suffix(".github.com"), _exact("gitlab.com"), _exact("api.github.com")]
 
-    paths = REGISTRY.secret_guard_paths_for_hosts(hosts)
+    guard = REGISTRY.secret_guard_for_hosts(hosts)
 
-    assert paths == _paths("github") + _paths("gitlab")
+    assert guard["paths"] == _paths("github") + _paths("gitlab")
+    paths = guard["paths"]
     assert len(paths) == len({tuple(sorted(rule.items())) for rule in paths})
+    # The fields of GitLab's GraphQL API come with its paths.
+    assert guard["graphql"] == _guard("gitlab")["graphql"]
 
 
 def test_the_guard_rules_handed_out_are_copies():
-    paths = REGISTRY.secret_guard_paths_for_hosts([_exact("api.github.com")])
-    paths[0]["pattern"] = "/changed"
+    guard = REGISTRY.secret_guard_for_hosts([_exact("gitlab.com")])
+    guard["paths"][0]["pattern"] = "/changed"
+    guard["graphql"][0]["fields"][0]["name"] = "changed"
 
-    assert REGISTRY.secret_guard_paths_for_hosts([_exact("api.github.com")]) == _paths(
-        "github"
-    )
+    assert REGISTRY.secret_guard_for_hosts([_exact("gitlab.com")]) == _guard("gitlab")
 
 
 def test_every_guarded_service_but_aws_guards_the_hosts_it_names():
@@ -138,8 +144,7 @@ def test_every_guarded_service_but_aws_guards_the_hosts_it_names():
         assert service["hosts"], service_type
         for rule in service["hosts"]:
             assert (
-                REGISTRY.secret_guard_paths_for_hosts([rule])
-                == service["secret_guard"]["paths"]
+                REGISTRY.secret_guard_for_hosts([rule]) == service["secret_guard"]
             ), service_type
 
 
@@ -202,7 +207,8 @@ def test_a_custom_connection_that_reaches_two_services_carries_both_guards(space
 
     assert connection["secretGuard"] == {
         "paths": expected_wire("github")["secretGuard"]["paths"]
-        + expected_wire("gitlab")["secretGuard"]["paths"]
+        + expected_wire("gitlab")["secretGuard"]["paths"],
+        "graphql": expected_wire("gitlab")["secretGuard"]["graphql"],
     }
 
 
