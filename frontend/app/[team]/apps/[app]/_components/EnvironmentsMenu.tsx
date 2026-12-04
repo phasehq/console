@@ -10,7 +10,7 @@ import { ToggleSwitch } from '@/components/common/ToggleSwitch'
 import { MENU_LIT_ON_HOVER, MENU_SURFACE } from '@/components/common/menuStyles'
 import { PlanLabel } from '@/components/settings/organisation/PlanLabel'
 import { envColor } from '@/utils/environment'
-import { UndeployedMark } from './EnvTabs'
+import { NameWithMark } from './EnvTabs'
 
 export const EnvironmentsMenu = ({
   id,
@@ -109,10 +109,11 @@ export const EnvironmentsMenu = ({
                     )}
                   >
                     <FaCircle className="shrink-0 text-[7px]" style={{ color: envColor(env) }} />
-                    <span className={clsx('min-w-0 truncate', !checked && 'text-neutral-500')}>
-                      {env.name}
-                    </span>
-                    {dirtyEnvIds.has(env.id) && <UndeployedMark envNames={[env.name]} />}
+                    <NameWithMark
+                      name={env.name}
+                      dirty={dirtyEnvIds.has(env.id)}
+                      className={clsx(!checked && 'text-neutral-500')}
+                    />
                   </PopoverButton>
                   {/* A ring of its own on hover; its padding toggles too */}
                   <span

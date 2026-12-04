@@ -40,9 +40,10 @@ describe('EnvironmentsMenu', () => {
     )
   const open = () =>
     act(async () => container.querySelector<HTMLButtonElement>('h1 > button')!.click())
+  // A name with undeployed changes ends in its mark
   const name = (label: string) =>
     [...document.querySelectorAll<HTMLButtonElement>('li button')].find(
-      (button) => button.textContent === label
+      (button) => button.textContent?.replace(/\*$/, '') === label
     )!
   const toggle = (label: string) =>
     name(label).closest('li')!.querySelector<HTMLButtonElement>('[role="switch"]')!

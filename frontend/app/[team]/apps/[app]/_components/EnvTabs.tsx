@@ -20,7 +20,10 @@ type TabActions = {
   onToggle: (envId: string) => void
 }
 
-/** Undeployed changes in the envs named, shown or not: the next deploy takes them */
+/**
+ * Undeployed changes in the envs named, shown or not, which the next deploy takes: an asterisk
+ * after the name, as an editor marks a file with unsaved changes
+ */
 export const UndeployedMark = ({ envNames }: { envNames: string[] }) => {
   const label = `${envNames.join(', ')} ${envNames.length === 1 ? 'has' : 'have'} undeployed changes`
   return (
@@ -28,10 +31,28 @@ export const UndeployedMark = ({ envNames }: { envNames: string[] }) => {
       role="img"
       aria-label={label}
       title={label}
-      className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 ring-2 ring-amber-500/25"
-    />
+      className="shrink-0 pl-px font-semibold text-amber-600 dark:text-amber-400"
+    >
+      *
+    </span>
   )
 }
+
+/** A name that keeps its undeployed mark in view however it truncates */
+export const NameWithMark = ({
+  name,
+  dirty,
+  className,
+}: {
+  name: string
+  dirty?: boolean
+  className?: string
+}) => (
+  <span className={clsx('flex min-w-0', className)}>
+    <span className="truncate">{name}</span>
+    {dirty && <UndeployedMark envNames={[name]} />}
+  </span>
+)
 
 /** An env that isn't shown: its name switches to it, its dot (a + on hover) shows it alongside */
 export const InactiveEnvTab = ({
@@ -64,10 +85,9 @@ export const InactiveEnvTab = ({
       type="button"
       onClick={(e) => (additive(e) ? onToggle(env.id) : onShowOnly(env.id))}
       title={`Show ${env.name} · Shift-click to show it alongside`}
-      className="flex h-full items-center gap-1.5 whitespace-nowrap pl-0.5 pr-2 text-xs text-neutral-500 transition-colors group-hover/tab:text-zinc-900 dark:group-hover/tab:text-zinc-100"
+      className="flex h-full items-center whitespace-nowrap pl-0.5 pr-2 text-xs text-neutral-500 transition-colors group-hover/tab:text-zinc-900 dark:group-hover/tab:text-zinc-100"
     >
-      {env.name}
-      {dirty && <UndeployedMark envNames={[env.name]} />}
+      <NameWithMark name={env.name} dirty={dirty} />
     </button>
   </div>
 )
@@ -133,13 +153,15 @@ export const MoreEnvTabs = ({
       title={`${environments.length} more environment${environments.length === 1 ? '' : 's'}`}
       className="flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs text-neutral-500 transition-colors hover:bg-zinc-300/60 hover:text-zinc-900 focus:outline-none data-[open]:bg-zinc-300/60 data-[open]:text-zinc-900 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-100 dark:data-[open]:bg-zinc-700/60 dark:data-[open]:text-zinc-100"
     >
-      +{environments.length} more
-      {/* Changes in a folded env still show */}
-      {environments.some((env) => dirtyEnvIds?.has(env.id)) && (
-        <UndeployedMark
-          envNames={environments.filter((env) => dirtyEnvIds?.has(env.id)).map((env) => env.name)}
-        />
-      )}
+      <span className="flex">
+        +{environments.length} more
+        {/* Changes in a folded env still show */}
+        {environments.some((env) => dirtyEnvIds?.has(env.id)) && (
+          <UndeployedMark
+            envNames={environments.filter((env) => dirtyEnvIds?.has(env.id)).map((env) => env.name)}
+          />
+        )}
+      </span>
       <FaChevronDown className="text-[8px]" />
     </PopoverButton>
     <PopoverPanel
@@ -174,8 +196,7 @@ export const MoreEnvTabs = ({
                 className="h-1.5 w-1.5 shrink-0 rounded-full"
                 style={{ backgroundColor: envColor(env) }}
               />
-              <span className="min-w-0 flex-1 truncate">{env.name}</span>
-              {dirtyEnvIds?.has(env.id) && <UndeployedMark envNames={[env.name]} />}
+              <NameWithMark name={env.name} dirty={dirtyEnvIds?.has(env.id)} className="flex-1" />
               <FaPlus
                 aria-hidden
                 className="shrink-0 text-[9px] text-neutral-500 opacity-0 transition-opacity group-hover/item:opacity-100 group-focus-visible/item:opacity-100"
