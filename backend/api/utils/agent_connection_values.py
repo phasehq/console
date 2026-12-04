@@ -167,6 +167,32 @@ def adds_agent_visible_text(current, requested):
     return any(text not in known for _, text in agent_visible_texts(requested))
 
 
+def sends_secret_somewhere_new(current, requested):
+    """Whether a definition sends a secret in a place the current one does
+    not: another header, a query parameter, or basic authentication.
+
+    Where a secret travels decides who may see it: one in a URL can come back
+    to the Agent in a redirect, a link or an error. Moving one is for someone
+    who holds it, so it is entered again.
+    """
+
+    def places(definition):
+        return {
+            (
+                injection["type"],
+                (
+                    injection.get("name", "").lower()
+                    if injection["type"] == "header"
+                    else injection.get("name", "")
+                ),
+                injection["field"],
+            )
+            for injection in definition["injections"]
+        }
+
+    return bool(places(requested) - places(current))
+
+
 def _read_sealed_value(ciphertext, private_key, public_key, definition):
     plaintext = _open(
         ciphertext, private_key, public_key, "The sealed value does not open"
@@ -320,8 +346,8 @@ def update_custom_connection(
 ):
     """Change a custom Connection's name, definition or value. Call with the Connection row locked.
 
-    A changed host or secret field set, or new text the Agent can read, needs a freshly sealed
-    value. Returns what changed.
+    A changed host or secret field set, a secret sent somewhere new, or new text the Agent can
+    read, needs a freshly sealed value. Returns what changed.
     """
 
     current = load_definition(connection.config)
@@ -346,6 +372,11 @@ def update_custom_connection(
         if plain_http_enabled:
             raise SealedValueError(
                 "Enter the secret again to allow plain HTTP on this Connection"
+            )
+        if sends_secret_somewhere_new(current, requested):
+            raise SealedValueError(
+                "Enter the secret again to change where this Connection sends "
+                "it, such as from a header to a query parameter"
             )
         # Checking new text against the stored secret would answer whether
         # the text holds it, so the secret is entered again and checked.

@@ -36,6 +36,7 @@ from api.utils.agent_connection_values import (
     SealedValueError,
     activate_custom_connection,
     adds_agent_visible_text,
+    sends_secret_somewhere_new,
     update_custom_connection,
     write_custom_connection_value,
 )
@@ -504,6 +505,7 @@ class UpdateConnection(ActionHandler):
             }
         requested = self._requested(action, current)
         before, after = current.get("definition"), requested["definition"]
+        moved = bool(before and after and sends_secret_somewhere_new(before, after))
         rebound = bool(
             before
             and after
@@ -514,11 +516,14 @@ class UpdateConnection(ActionHandler):
                     bool(after.get("allowPlainHttp"))
                     and not before.get("allowPlainHttp")
                 )
+                or moved
                 or adds_agent_visible_text(before, after)
             )
         )
         if before and after and before["hosts"] != after["hosts"]:
             title = f"Change hosts on {current['name']}"
+        elif moved:
+            title = f"Change where {current['name']} sends its secret"
         elif before != after:
             title = f"Change {current['name']}"
         else:

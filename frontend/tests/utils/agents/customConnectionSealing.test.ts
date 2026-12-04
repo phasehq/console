@@ -201,9 +201,37 @@ describe('asking for the secret again', () => {
       hostsChanged: false,
       fieldsChanged: false,
       plainHttpEnabled: false,
+      placementChanged: false,
       textAdded: false,
       reason: '',
     })
+  })
+
+  test('a secret sent somewhere new does, and says why', () => {
+    // The parameter is named as the header was, so no text is new: only the place is.
+    const query: HttpDefinition = {
+      ...bearer,
+      injections: [{ type: 'query', name: 'Authorization', field: 'token' }],
+    }
+    const moved = secretRequirement(bearer, query)
+    expect(moved).toMatchObject({ required: true, placementChanged: true, textAdded: false })
+    expect(moved.reason).toMatch(/^Where a secret is sent changed/)
+
+    const otherHeader: HttpDefinition = {
+      ...bearer,
+      injections: [{ type: 'header', name: 'X-Api-Key', field: 'token' }],
+    }
+    const renamed = secretRequirement(bearer, otherHeader)
+    expect(renamed).toMatchObject({ required: true, placementChanged: true, textAdded: true })
+    expect(renamed.reason).toMatch(/^Where a secret is sent changed/)
+    expect(renamed.reason).not.toMatch(/Text the Agent can read/)
+
+    // The same header in another letter case is the same place.
+    const sameHeader: HttpDefinition = {
+      ...bearer,
+      injections: [{ type: 'header', name: 'authorization', prefix: 'Bearer ', field: 'token' }],
+    }
+    expect(secretRequirement(bearer, sameHeader).placementChanged).toBe(false)
   })
 
   test('text the Agent reads that was not there does, and says why', () => {
@@ -215,21 +243,18 @@ describe('asking for the secret again', () => {
       ...bearer,
       fields: [{ name: 'token', kind: 'secret', source: { type: 'sealed' }, decoyPrefix: 'sk-' }],
     }
-    const query: HttpDefinition = {
-      ...bearer,
-      injections: [{ type: 'query', name: 'key', field: 'token' }],
-    }
     const prefix: HttpDefinition = {
       ...bearer,
       injections: [{ type: 'header', name: 'Authorization', prefix: 'Token ', field: 'token' }],
     }
-    for (const changed of [withPath('/v2/*'), decoy, query, prefix]) {
+    for (const changed of [withPath('/v2/*'), decoy, prefix]) {
       const requirement = secretRequirement(bearer, changed)
       expect(requirement).toEqual({
         required: true,
         hostsChanged: false,
         fieldsChanged: false,
         plainHttpEnabled: false,
+        placementChanged: false,
         textAdded: true,
         reason: expect.stringMatching(/^Text the Agent can read changed/),
       })

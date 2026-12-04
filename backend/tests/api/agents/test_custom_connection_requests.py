@@ -966,6 +966,56 @@ def test_an_update_that_moves_the_hosts_needs_the_secret_entered_again(space):
     assert connection.value_revision == 2
 
 
+def test_an_update_that_sends_the_secret_somewhere_new_needs_it_entered_again(space):
+    # The parameter is named as the header was, so the Agent reads no new text:
+    # only the place the secret travels in changes, to one that servers echo.
+    connection = _granted_connection(space)
+    stored = dict(connection.config)
+    moved = bearer_definition(path="/v1/*")
+    moved["injections"] = [
+        {"type": "query", "name": "Authorization", "field": "token", "whenAbsent": "attach"}
+    ]
+    agent_request = _filed(
+        _ask(space, action=_action("update", connection, definition=moved))
+    )
+
+    review = action_handler(agent_request.action).describe(
+        agent_request, agent_request.action, space.member
+    )
+    assert review["requiresSecret"] is True
+    assert review["title"] == f"Change where {connection.name} sends its secret"
+    assert agent_request.title == review["title"]
+
+    with pytest.raises(GraphQLError, match="where this Connection sends"):
+        _approve(space, agent_request)
+    assert _pending(agent_request)
+    connection.refresh_from_db()
+    assert connection.config == stored
+
+    _approve(
+        space,
+        agent_request,
+        inputs={"sealedValue": seal(moved, connection.encryption_public_key)},
+    )
+
+    connection.refresh_from_db()
+    assert connection.config["injections"][0]["type"] == "query"
+    assert connection.value_revision == 2
+
+
+def test_an_update_that_keeps_every_secret_where_it_was_needs_no_secret(space):
+    connection = _granted_connection(space)
+    same = bearer_definition(path="/v1/*")
+    same["injections"][0]["whenAbsent"] = "block"
+    agent_request = _filed(
+        _ask(space, action=_action("update", connection, definition=same))
+    )
+
+    result = _approve(space, agent_request)
+
+    assert result.request.status == AgentRequest.APPROVED
+
+
 def test_an_update_that_changes_the_agents_environment_asks_for_a_restart(space):
     connection = _granted_connection(space)
     exported = bearer_definition(path="/v1/*")
