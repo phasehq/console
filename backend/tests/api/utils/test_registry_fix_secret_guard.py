@@ -242,7 +242,7 @@ def test_every_guard_path_rule_names_its_method_and_what_it_stops():
     for service_type in REGISTRY.guarded_service_types - {"aws"}:
         service = REGISTRY.get_service(service_type)
         assert set(service["secret_guard"]) <= {"paths", "graphql"}
-        for rule in service["secret_guard"]["paths"]:
+        for rule in service["secret_guard"].get("paths", ()):
             assert set(rule) == {"method", "pattern", "operation"}, rule
             assert rule["operation"].startswith(service["display_name"])
 
@@ -275,12 +275,30 @@ def test_gitlabs_guard_names_the_graphql_fields_that_hand_back_a_credential():
             assert field["operation"].startswith("GitLab ")
 
 
-def test_only_gitlab_has_graphql_guard_rules():
+def test_railways_guard_names_the_graphql_fields_that_hand_back_a_token():
+    # Railway's API is GraphQL alone, so its guard has no path rules.
+    assert REGISTRY.get_service("railway")["secret_guard"] == {
+        "graphql": [
+            {
+                "pattern": "/graphql/*",
+                "fields": [
+                    {"name": "apiTokenCreate", "operation": "Railway API token"},
+                    {
+                        "name": "projectTokenCreate",
+                        "operation": "Railway project token",
+                    },
+                ],
+            }
+        ]
+    }
+
+
+def test_the_services_with_graphql_guard_rules():
     assert [
         service_type
         for service_type in sorted(REGISTRY.guarded_service_types)
         if "graphql" in REGISTRY.get_service(service_type)["secret_guard"]
-    ] == ["gitlab"]
+    ] == ["gitlab", "railway"]
 
 
 def _graphql_guard(value):
@@ -453,7 +471,8 @@ def test_the_iot_certificate_rules_apply_only_to_an_iot_host():
 
 
 @pytest.mark.parametrize(
-    "service_type", ["aws", "github", "gitlab", "cloudflare", "vercel", "supabase"]
+    "service_type",
+    ["aws", "github", "gitlab", "cloudflare", "vercel", "supabase", "railway"],
 )
 def test_a_service_with_guard_rules_lists_the_secret_guard(service_type):
     assert managed_policies(service_type) == [SECRET_GUARD]
@@ -461,7 +480,7 @@ def test_a_service_with_guard_rules_lists_the_secret_guard(service_type):
     assert compiled["managed"] == [SECRET_GUARD]
 
 
-@pytest.mark.parametrize("service_type", ["railway", "render", "http", "postgres"])
+@pytest.mark.parametrize("service_type", ["render", "http", "postgres"])
 def test_a_service_without_guard_rules_lists_no_secret_guard(service_type):
     assert managed_policies(service_type) == []
     compiled = compile_policy({}, [], timezone.now(), service_type=service_type)

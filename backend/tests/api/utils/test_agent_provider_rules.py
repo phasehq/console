@@ -57,7 +57,15 @@ def test_the_services_with_a_guard_are_known_and_none_classes_calls():
         for service_type, service in REGISTRY.services.items()
         if "secret_guard" in service
     }
-    assert guarded == {"aws", "cloudflare", "github", "gitlab", "supabase", "vercel"}
+    assert guarded == {
+        "aws",
+        "cloudflare",
+        "github",
+        "gitlab",
+        "railway",
+        "supabase",
+        "vercel",
+    }
     assert guarded == REGISTRY.guarded_service_types
     # Every call is classed by its HTTP method alone.
     for service in REGISTRY.services.values():
