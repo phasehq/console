@@ -31,6 +31,7 @@ from backend.graphene.agents.common import (
     organisation_for,
     organisation_member,
     require_agent,
+    require_network_access,
     require_role,
 )
 from backend.graphene.agents.types import (
@@ -523,11 +524,14 @@ def resolve_app_agent_access(root, info, app_id):
     )
     # The member reaches the app; environments they cannot reach are counted,
     # not named.
-    visibility = asset_visibility(
-        OrganisationMember.objects.select_related("role")
+    member = (
+        OrganisationMember.objects.select_related("role", "organisation")
         .filter(organisation=app.organisation, user=user, deleted_at__isnull=True)
         .first()
     )
+    if member is not None:
+        require_network_access(info, member)
+    visibility = asset_visibility(member)
     rows = []
     for grant in grants:
         view = visibility.app_view(app, connection_environments(grant.connection))
