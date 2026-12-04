@@ -38,7 +38,7 @@ import Spinner from '@/components/common/Spinner'
 import { HealthDot, SyncRow } from '@/components/syncing/EnvSyncsMenu'
 import { ProviderIcon } from '@/components/syncing/ProviderIcon'
 import { envColor } from '@/utils/environment'
-import { relativeTimeFromDates } from '@/utils/time'
+import { relativeTimeFromDates, relativeTimeFromElapsed } from '@/utils/time'
 import {
   byKindThenName,
   ChangesDiff,
@@ -919,6 +919,31 @@ const PendingChanges = ({ deploying, ...props }: ChoiceProps & { deploying: bool
   )
 }
 
+/** The latest change to any of the envs: an env's updatedAt moves with each secret saved in it */
+const lastUpdate = (environments: EnvironmentType[]) =>
+  environments.reduce<number | null>((latest, env) => {
+    const at = env.updatedAt ? Date.parse(env.updatedAt) : NaN
+    return Number.isNaN(at) ? latest : Math.max(latest ?? at, at)
+  }, null)
+
+/** When the secrets last changed, kept current while it shows */
+const UpdatedAgo = ({ at }: { at: number }) => {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [])
+  const elapsed = at - now
+  return (
+    <span
+      className="hidden whitespace-nowrap text-neutral-500 lg:inline"
+      title={new Date(at).toLocaleString()}
+    >
+      Updated {elapsed > -60_000 ? 'just now' : relativeTimeFromElapsed(elapsed)}
+    </span>
+  )
+}
+
 export const DeployControls = ({
   changes,
   dirty,
@@ -949,6 +974,7 @@ export const DeployControls = ({
   )
   const pending = dirty || deploying || undoable
   const following = !pending && run.phase !== 'idle' && run.phase !== 'deploying'
+  const updatedAt = useMemo(() => lastUpdate(environments), [environments])
   const deployedLine = (count: number) => (
     <span className="hidden items-center gap-1.5 whitespace-nowrap text-neutral-500 lg:flex">
       <FaCheckCircle className="shrink-0 text-emerald-500" />
@@ -971,6 +997,8 @@ export const DeployControls = ({
     />
   ) : following ? (
     deployedLine(run.changeCount)
+  ) : updatedAt !== null ? (
+    <UpdatedAgo at={updatedAt} />
   ) : null
 
   // Keeps the last line up while it fades away
