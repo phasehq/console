@@ -64,16 +64,6 @@ const nextConfig = {
   agentRules: false,
   // Preserve client-computed page titles by resolving Next metadata before hydration.
   htmlLimitedBots: /.*/,
-  async redirects() {
-    return [
-      // Keep legacy redirects from credentials to new integrations section.
-      {
-        source: '/:team/integrations/credentials',
-        destination: '/:team/integrations',
-        permanent: false,
-      },
-    ]
-  },
   async headers() {
     return process.env.NODE_ENV === 'development'
       ? []
@@ -85,10 +75,17 @@ const nextConfig = {
           },
         ]
   },
-  // An environment is now the app's secrets grid narrowed to it. Old links and bookmarks keep
-  // working; their query string (e.g. ?secret=) carries over.
+  // One `redirects`: a second key of the same name would replace the first.
   async redirects() {
     return [
+      // Keep legacy redirects from credentials to new integrations section.
+      {
+        source: '/:team/integrations/credentials',
+        destination: '/:team/integrations',
+        permanent: false,
+      },
+      // An environment is now the app's secrets grid narrowed to it. Old links and bookmarks keep
+      // working; their query string (e.g. ?secret=) carries over.
       // A root folder named like one of the app's pages is reached behind `~` (utils/appLinks.ts)
       {
         source:
