@@ -14,7 +14,14 @@ import clsx from 'clsx'
 import { IconType } from 'react-icons'
 import { MENU_SURFACE } from '@/components/common/menuStyles'
 
-type MenuPlace = { x: number; y: number; alignRight: boolean; anchorTop?: number }
+type MenuPlace = {
+  x: number
+  y: number
+  alignRight: boolean
+  anchorTop?: number
+  /** Opened from ⋯ beside the cell's own buttons: the menu leaves out what they offer */
+  railShown: boolean
+}
 
 /** A cell's menu, opened from its ⋯ button or at the pointer by a right-click */
 export const useCellMenu = () => {
@@ -23,12 +30,20 @@ export const useCellMenu = () => {
   const [mounted, setMounted] = useState(false)
   const openAt = useCallback((x: number, y: number) => {
     setMounted(true)
-    setPlace({ x, y, alignRight: false })
+    setPlace({ x, y, alignRight: false, railShown: false })
   }, [])
-  const openFrom = useCallback((anchor: HTMLElement) => {
+  /** Under `anchor`. `rail`: the buttons beside it, when the cell shows them (a narrow cell hides them) */
+  const openFrom = useCallback((anchor: HTMLElement, rail?: HTMLElement | null) => {
     const rect = anchor.getBoundingClientRect()
     setMounted(true)
-    setPlace({ x: rect.right, y: rect.bottom + 4, alignRight: true, anchorTop: rect.top - 4 })
+    setPlace({
+      x: rect.right,
+      y: rect.bottom + 4,
+      alignRight: true,
+      anchorTop: rect.top - 4,
+      // A hidden element has no boxes
+      railShown: Boolean(rail && rail.getClientRects().length > 0),
+    })
   }, [])
   const close = useCallback(() => setPlace(null), [])
   return { place, mounted, openAt, openFrom, close }
@@ -39,6 +54,9 @@ export type CellMenuState = ReturnType<typeof useCellMenu>
 // Rows: the menu's own buttons, and the dialog buttons wrapped in a div by GenericDialog
 const ROWS =
   '[&>button]:w-full [&>button]:justify-start [&>button]:gap-2 [&>button]:rounded [&>div]:w-full [&>div>button]:w-full [&>div>button]:justify-start [&>div>button]:gap-2 [&>div>button]:rounded'
+// A divider only between items: where the items before or after it are left out, so is it
+const DIVIDERS =
+  '[&>[role=separator]:first-child]:hidden [&>[role=separator]:last-child]:hidden [&>[role=separator]+[role=separator]]:hidden'
 
 export const CellMenu = ({
   menu,
@@ -108,6 +126,7 @@ export const CellMenu = ({
         'fixed z-50 flex w-56 flex-col gap-px rounded-md p-1 font-sans',
         MENU_SURFACE,
         ROWS,
+        DIVIDERS,
         !place && 'hidden'
       )}
       // Measured out of sight first, then placed

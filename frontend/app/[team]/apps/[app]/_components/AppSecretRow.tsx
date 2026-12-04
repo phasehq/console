@@ -201,6 +201,7 @@ const AppSecretRowComponent = ({
   // them, by their measured widths
   const keyMarksRef = useRef<HTMLDivElement>(null)
   const keyRailRef = useRef<HTMLDivElement>(null)
+  const keyRailButtonsRef = useRef<HTMLSpanElement>(null)
   useWidthVar('--marks', keyMarksRef, keyFieldRef, true)
   useWidthVar('--rail', keyRailRef, keyFieldRef, keyRailMounted)
 
@@ -395,7 +396,10 @@ const AppSecretRowComponent = ({
                       : 'opacity-0 transition-opacity group-focus-within/key:opacity-100 group-hover/key:opacity-100 group-focus-within/key:[&_button]:pointer-events-auto group-hover/key:[&_button]:pointer-events-auto'
                   )}
                 >
-                  <span className="hidden items-center gap-px [@container_(min-width:12rem)]:flex">
+                  <span
+                    ref={keyRailButtonsRef}
+                    className="hidden items-center gap-px [@container_(min-width:12rem)]:flex"
+                  >
                     {keyActions('never')}
                   </span>
                   {/* Too narrow for tags and comment: their marks stay, beside ⋯ */}
@@ -421,7 +425,9 @@ const AppSecretRowComponent = ({
                     aria-haspopup="menu"
                     aria-expanded={Boolean(keyMenu.place)}
                     onClick={() =>
-                      keyMenu.place ? keyMenu.close() : keyMenu.openFrom(keyMoreRef.current!)
+                      keyMenu.place
+                        ? keyMenu.close()
+                        : keyMenu.openFrom(keyMoreRef.current!, keyRailButtonsRef.current)
                     }
                   >
                     <span className="flex h-5 items-center">
@@ -441,15 +447,8 @@ const AppSecretRowComponent = ({
                     .then(() => toast.info('Copied', { autoClose: 1500 }))
                 }
               />
-              {/* Also here for a key column too narrow to show them */}
-              {keyActions('always')}
-              {!isRotating && (
-                <CellMenuItem
-                  icon={selected ? FaCheckSquare : FaRegSquare}
-                  label={selected ? 'Deselect' : 'Select'}
-                  onClick={() => toggleSelected(clientAppSecret.id, false)}
-                />
-              )}
+              {/* For a key column too narrow to show them beside ⋯, or a right-click */}
+              {!keyMenu.place?.railShown && keyActions('always')}
               {userCanDeleteSecrets && (
                 <>
                   <CellMenuDivider />

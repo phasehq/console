@@ -237,6 +237,7 @@ const EnvValueCellBase = ({
   const contextMenu = useContextMenuOpener(menu, textareaRef)
   const rootRef = useRef<HTMLDivElement>(null)
   const railRef = useRef<HTMLDivElement>(null)
+  const railButtonsRef = useRef<HTMLSpanElement>(null)
   useWidthVar('--rail', railRef, rootRef, railMounted)
 
   useEffect(() => {
@@ -503,7 +504,10 @@ const EnvValueCellBase = ({
                   : 'opacity-0 transition-opacity group-focus-within/cell:opacity-100 group-hover/cell:opacity-100 group-focus-within/cell:[&_button]:pointer-events-auto group-hover/cell:[&_button]:pointer-events-auto'
               )}
             >
-              <span className="hidden items-center gap-px [@container_(min-width:10rem)]:flex">
+              <span
+                ref={railButtonsRef}
+                className="hidden items-center gap-px [@container_(min-width:10rem)]:flex"
+              >
                 {canReveal && revealButton}
                 {canCopy && copyButton}
               </span>
@@ -515,7 +519,11 @@ const EnvValueCellBase = ({
                 title="More actions · or right-click the value"
                 aria-haspopup="menu"
                 aria-expanded={Boolean(menu.place)}
-                onClick={() => (menu.place ? menu.close() : menu.openFrom(moreRef.current!))}
+                onClick={() =>
+                  menu.place
+                    ? menu.close()
+                    : menu.openFrom(moreRef.current!, railButtonsRef.current)
+                }
               >
                 <span className="flex h-5 items-center">
                   <FaEllipsisH />
@@ -525,14 +533,17 @@ const EnvValueCellBase = ({
           </div>
         )}
         <CellMenu menu={menu} label={`${rowKey || 'Value'} in ${env.name}`} anchorRef={moreRef}>
-          {canReveal && (
+          {/* For a cell too narrow to show them beside ⋯, or a right-click */}
+          {canReveal && !menu.place?.railShown && (
             <CellMenuItem
               icon={isRevealed ? FaEyeSlash : FaEye}
               label={isRevealed ? 'Mask value' : 'Reveal value'}
               onClick={toggleReveal}
             />
           )}
-          {canCopy && <CellMenuItem icon={FaCopy} label="Copy value" onClick={copyValue} />}
+          {canCopy && !menu.place?.railShown && (
+            <CellMenuItem icon={FaCopy} label="Copy value" onClick={copyValue} />
+          )}
           {isMultiLine && (
             <CellMenuItem
               icon={expanded ? FaCompressArrowsAlt : FaExpandArrowsAlt}
@@ -553,7 +564,7 @@ const EnvValueCellBase = ({
               </div>
             </>
           )}
-          {(hasHistory || hasOverride || canShare) && <CellMenuDivider />}
+          <CellMenuDivider />
           {hasHistory && (
             <HistoryDialog
               secret={secret}

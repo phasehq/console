@@ -165,6 +165,38 @@ describe('EnvValueCell', () => {
     })
   })
 
+  describe('its ⋯ menu', () => {
+    const menuItem = (label: string) =>
+      Array.from(document.querySelectorAll('[role="menuitem"]')).find(
+        (item) => item.textContent === label
+      )
+    const more = () => container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!
+
+    it("leaves out reveal and copy while the cell's own buttons show them", async () => {
+      await render(saved('s3cret'), saved('s3cret'))
+      await act(async () => {
+        container
+          .querySelector('.group\\/cell')!
+          .dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+      // A cell wide enough shows them: jsdom lays nothing out, so their boxes are made up
+      const shown = container.querySelector('button[title="Reveal value"]')!.parentElement!
+      const boxes = jest
+        .spyOn(shown, 'getClientRects')
+        .mockReturnValue([{}] as unknown as DOMRectList)
+      await act(async () => more().click())
+      expect(menuItem('Reveal value')).toBeUndefined()
+      expect(menuItem('Copy value')).toBeUndefined()
+      await act(async () => more().click())
+
+      // Too narrow for them: the menu has them
+      boxes.mockRestore()
+      await act(async () => more().click())
+      expect(menuItem('Reveal value')).toBeDefined()
+      expect(menuItem('Copy value')).toBeDefined()
+    })
+  })
+
   describe('when a value saved elsewhere arrives', () => {
     it('masks it in a cell that had no value', async () => {
       await render(null, null)
