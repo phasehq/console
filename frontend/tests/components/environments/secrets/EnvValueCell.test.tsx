@@ -137,6 +137,21 @@ describe('EnvValueCell', () => {
       expect(typeButton('Config')).toBeNull()
     })
 
+    it('tints the value as changed when only its type is', async () => {
+      const tinted = () =>
+        field().className.includes('text-amber') &&
+        container.querySelector('[class*="bg-amber-400"]') !== null
+      await render(saved('s3cret'), saved('s3cret'))
+      expect(tinted()).toBe(false)
+
+      await render(saved('s3cret', ApiSecretTypeChoices.Config), saved('s3cret'))
+      expect(tinted()).toBe(true)
+
+      // Back to the saved type: nothing left to deploy
+      await render(saved('s3cret'), saved('s3cret'))
+      expect(tinted()).toBe(false)
+    })
+
     it('has no toggle without permission to edit the value', async () => {
       await render(saved('s3cret'), saved('s3cret'), { canUpdateSecrets: false })
       await openMenu()

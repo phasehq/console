@@ -149,7 +149,12 @@ const EnvValueCellBase = ({
   const value = secret?.value ?? ''
   const isBoolean = secret !== null && !isSealedAndSaved && ['true', 'false'].includes(value.toLowerCase())
   const isMultiLine = value.includes('\n')
-  const valueModified = !isNew && secret !== null && serverSecret !== null && serverSecret.value !== value
+  // Each value has its own type: a change to that alone is a change to the value
+  const valueModified =
+    !isNew &&
+    secret !== null &&
+    serverSecret !== null &&
+    (serverSecret.value !== value || serverSecret.type !== secret.type)
 
   // Rotation owns the value; a brand-new value is always editable by whoever added it
   const userCanUpdate = !isRotating && (canUpdateSecrets || isNew)
