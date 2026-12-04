@@ -83,7 +83,13 @@ export default function AgentWorkflowsPage() {
     pendingRequests,
     connections,
     now,
-    permissions: { canReadAssets, canCreateWorkflow, canUpdateWorkflow, canDeleteWorkflow },
+    permissions: {
+      canReadAssets,
+      canReadCredentials,
+      canCreateWorkflow,
+      canUpdateWorkflow,
+      canDeleteWorkflow,
+    },
   } = useAgentDetail()
   const [revokeGrant] = useMutation(RevokeAgentWorkflowGrantOp)
   const [deleteWorkflow] = useMutation(DeleteAgentWorkflowOp)
@@ -218,6 +224,15 @@ export default function AgentWorkflowsPage() {
                           const service = agentServiceMeta(grant.connection.serviceType)
                           const credential = grant.connection.authentication
                           const appSecrets = isAppConnection(grant.connection.serviceType)
+                          // Changing when a grant ends is checked as granting is: the
+                          // Connection is active, and the member can reach what it lends.
+                          const canChangeExpiry =
+                            canUpdateWorkflow &&
+                            normalizeAgentEnum(grant.connection.state) === 'ACTIVE' &&
+                            (appSecrets
+                              ? !grant.appRestricted && !grant.hiddenEnvironmentCount
+                              : isCustomConnection(grant.connection.serviceType) ||
+                                canReadCredentials)
                           // Where other grants name the credential, an app grant names
                           // the app and its environments, as far as the viewer may see them.
                           const appTarget = appSecrets ? (
@@ -289,7 +304,7 @@ export default function AgentWorkflowsPage() {
                                 )}
                               >
                                 <GrantTemporaryAllows grant={grant} canRemove={canUpdateWorkflow} />
-                                {canUpdateWorkflow && (
+                                {canChangeExpiry && (
                                   <EditGrantExpiryDialog workflowId={workflow.id} grant={grant} />
                                 )}
                                 {canUpdateWorkflow && (

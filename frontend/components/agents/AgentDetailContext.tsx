@@ -63,6 +63,7 @@ export type AgentDetail = {
   now: number
   permissions: {
     canReadAssets: boolean
+    canReadCredentials: boolean
     canReadLogs: boolean
     canManageConnectionHosts: boolean
     canReadTokens: boolean

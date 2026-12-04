@@ -70,6 +70,9 @@ export default function AgentLayout(props: {
     !!organisationPermissions &&
     userHasPermission(organisationPermissions, 'AgentConnections', 'read')
   const canReadAssets = canReadConnections
+  const canReadCredentials =
+    !!organisationPermissions &&
+    userHasPermission(organisationPermissions, 'IntegrationCredentials', 'read')
   const canReadLogs =
     !!organisationPermissions && userHasPermission(organisationPermissions, 'Logs', 'read')
   const canManageConnectionHosts =
@@ -195,6 +198,7 @@ export default function AgentLayout(props: {
     now: Date.now(),
     permissions: {
       canReadAssets,
+      canReadCredentials,
       canReadLogs,
       canManageConnectionHosts,
       canReadTokens,
