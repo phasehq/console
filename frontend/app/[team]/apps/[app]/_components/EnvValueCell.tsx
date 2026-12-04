@@ -33,6 +33,7 @@ import {
   CellMenuDivider,
   CellMenuItem,
   LONG_PRESS_FIELD,
+  PAGING_TEXTAREA,
   useCellMenu,
   useContextMenuOpener,
   useWidthVar,
@@ -444,6 +445,7 @@ const EnvValueCellBase = ({
             className={clsx(
               INPUT_BASE_STYLE,
               LONG_PRESS_FIELD,
+              PAGING_TEXTAREA,
               tintFade(stagedForDelete || isNew || valueModified),
               textColor
             )}

@@ -22,8 +22,9 @@ export const GRID_ROW_BG = 'bg-zinc-100 dark:bg-zinc-800'
 export const GRID_KEY_ROW_HOVER = 'group-hover:bg-zinc-200 dark:group-hover:bg-zinc-700'
 /** Sticky first column (pair with a background) */
 export const GRID_KEY_CELL = 'sticky left-0 z-30 border-l'
-/** The last column, after the envs: the new-environment column (`NEW_ENV_CELL`) */
-export const GRID_TRAILING_CELL = 'border-l !border-r-0'
+/** The last column, after the envs: the new-environment column (`NEW_ENV_CELL`). None on a phone:
+ * the menus offer a new environment, and a tap on the edge would open it */
+export const GRID_TRAILING_CELL = 'border-l !border-r-0 max-md:hidden'
 /** Marks the cells of the new-environment column: the grid opens the dialog from any of them */
 export const NEW_ENV_CELL = { 'data-new-env-cell': '' }
 /** The lane of an env that is scheduled for deletion: struck out, as nothing in it can be read or edited */
@@ -39,6 +40,10 @@ const KEY_MIN_SINGLE = 10
 // Env columns' least widths, wider from xl up: room to read a value beside its buttons
 const ENV_MIN = 19.5
 const ENV_MIN_XL = 28
+// A phone's lone value column: what it keeps when the key is long, its buttons inside the cell
+const ENV_MIN_PHONE = 10
+/** Below Tailwind's md: a phone, where one env shows at a time and the table fits the screen */
+export const PHONE_MAX = 768
 // About as wide as a row is tall
 export const SLIM_COLUMN_WIDTH = '2.25rem'
 const SLIM_REM = 2.25
@@ -108,6 +113,18 @@ export type GridLayoutInput = {
   trailingRem: number
 }
 
+export type GridLayout = {
+  keyColumnWidth: string
+  /** The key column's width as the scroller's scroll padding reads it */
+  keyColumnInset: string
+  tableMinWidth: string
+  tableWidth: string
+  /** An auto-width env column's least width */
+  envMinPx: number
+  /** A phone's width for every checked env when several are shown: the room beside the key */
+  envColumnWidth?: string
+}
+
 /** The key column's floor for the rows on screen: their deepest indent and most tag dots */
 export const keyMenuFloorRem = (
   is2xl: boolean,
@@ -136,7 +153,9 @@ export const keyMenuFloorRem = (
  * fit that. When every checked env has a width (the lone one included), the
  * table is exactly as wide as its columns instead of stretching them. A
  * user-set key width replaces the fitted (or ⅓) one in every layout. User
- * widths may go below the defaults.
+ * widths may go below the defaults. A phone shows one env at a time beside
+ * the fitted key, with no trailing column: each env takes the rest of the
+ * screen, and several page sideways.
  */
 export const gridLayout = ({
   checkedCount,
@@ -151,7 +170,7 @@ export const gridLayout = ({
   customWidthsPx,
   customKeyPx,
   trailingRem,
-}: GridLayoutInput) => {
+}: GridLayoutInput): GridLayout => {
   const envMinRem = viewportWidth >= BREAKPOINT_XL ? ENV_MIN_XL : ENV_MIN
   const envMinPx = envMinRem * rootFontPx
   const envsRem = Math.max(checkedCount, 1) * envMinRem
@@ -160,7 +179,7 @@ export const gridLayout = ({
   const floorRem = keyMenuFloorRem(is2xl, maxTagCount, maxRowDepth, gutterRem)
 
   // Table columns treat calc()/min() mixing % and lengths as auto, so each width is one unit
-  if (checkedCount <= 1 && viewportWidth >= 640) {
+  if (checkedCount <= 1 && viewportWidth >= PHONE_MAX) {
     // The key's third of the table keeps the key column's floor
     const minRem = Math.ceil(
       Math.max((envsRem + fixedRem) / (2 / 3), KEY_MIN_SINGLE * 3, floorRem * 3)
@@ -210,9 +229,37 @@ export const gridLayout = ({
   // that cap except on phones
   const capPx = Math.min(KEY_MAX_REM * rootFontPx, 0.4 * viewportWidth)
   const fittedPx = Math.min(Math.max(contentRem * rootFontPx, floorPx), capPx)
-  const keyPx = viewportWidth >= 640 ? Math.max(fittedPx, floorPx) : fittedPx
   // 8px steps: typing a longer key re-lays out the table every few characters, not every one
-  const width = customKeyPx !== undefined ? clampColumnPx(customKeyPx) : Math.ceil(keyPx / 8) * 8
+  const stepped = (px: number) =>
+    customKeyPx !== undefined ? clampColumnPx(customKeyPx) : Math.ceil(px / 8) * 8
+
+  if (viewportWidth < PHONE_MAX) {
+    const key = stepped(fittedPx)
+    const slimRem = slimCount * SLIM_REM
+    if (checkedCount <= 1) {
+      return {
+        keyColumnWidth: `${key}px`,
+        keyColumnInset: `${key}px`,
+        tableMinWidth: `calc(${key}px + ${ENV_MIN_PHONE + slimRem}rem)`,
+        tableWidth: '100%',
+        envMinPx: ENV_MIN_PHONE * rootFontPx,
+      }
+    }
+    // Every env as wide as a lone one, so the grid pages from one to the next. The scroller is a
+    // size container: 100cqw is its width
+    const page = `max(${ENV_MIN_PHONE}rem, 100cqw - ${key}px)`
+    const tableWidth = `calc(${key}px + ${checkedCount} * ${page} + ${slimRem}rem)`
+    return {
+      keyColumnWidth: `${key}px`,
+      keyColumnInset: `${key}px`,
+      tableMinWidth: tableWidth,
+      tableWidth,
+      envMinPx: ENV_MIN_PHONE * rootFontPx,
+      envColumnWidth: page,
+    }
+  }
+
+  const width = stepped(Math.max(fittedPx, floorPx))
 
   const customPx = customWidthsPx.reduce((sum, px) => sum + clampColumnPx(px), 0)
   const autoCount = Math.max(checkedCount - customWidthsPx.length, 0)

@@ -29,6 +29,27 @@ const POINTER_MENU_GAP_MS = 1000
 export const LONG_PRESS_FIELD =
   '[@media(pointer:coarse)]:[&:not(:focus)]:select-none [@media(pointer:coarse)]:[&:not(:focus)]:[-webkit-touch-callout:none]'
 
+/**
+ * In a grid that pages sideways (its scroller marked `data-paged`) on a touchscreen, a swipe that
+ * starts on a field not being edited moves the grid, not the field's text. A textarea that can't
+ * scroll lets the swipe through
+ */
+export const PAGING_TEXTAREA =
+  '[@media(pointer:coarse)]:[[data-paged]_&:not(:focus)]:overflow-hidden'
+/** An input scrolls its text whatever its overflow, so it takes no touches: its cell focuses it on a tap (`focusOnTap`) */
+export const PAGING_INPUT =
+  '[@media(pointer:coarse)]:[[data-paged]_&:not(:focus)]:pointer-events-none'
+
+/** For a PAGING_INPUT's cell: a tap that reaches the cell itself, through the input, edits the input */
+export const focusOnTap =
+  (inputRef: RefObject<HTMLInputElement | null>) => (e: React.MouseEvent<HTMLElement>) => {
+    const input = inputRef.current
+    if (!input || e.target !== e.currentTarget) return
+    if (getComputedStyle(input).pointerEvents !== 'none') return
+    // It's in view: scrolling to it would only page the grid, as the key column sits in the scroll padding
+    input.focus({ preventScroll: true })
+  }
+
 type MenuPlace = {
   x: number
   y: number

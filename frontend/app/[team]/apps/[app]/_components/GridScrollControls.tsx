@@ -1,10 +1,12 @@
 'use client'
 
-import { RefObject, useCallback, useEffect, useState } from 'react'
+import { CSSProperties, RefObject, useCallback, useEffect, useState } from 'react'
 import clsx from 'clsx'
 import { FaChevronLeft, FaChevronRight } from 'react-icons/fa'
 
 type ScrollState = {
+  /** A phone paging through its envs (the scroller's `data-paged`) */
+  paged: boolean
   keyWidth: number
   scrollbarWidth: number
   /** The view's right edge taken by a cell pinned there (the header's "+N more" tab) */
@@ -16,6 +18,7 @@ type ScrollState = {
 }
 
 const IDLE: ScrollState = {
+  paged: false,
   keyWidth: 0,
   scrollbarWidth: 0,
   pinnedWidth: 0,
@@ -66,13 +69,16 @@ export const GridScrollControls = ({
     // A pinned trailing cell covers the view's right edge while the columns scroll under it
     const viewRight =
       scroller.getBoundingClientRect().left + scroller.clientLeft + scroller.clientWidth
-    const pinnedWidth = cells.trailing.hasAttribute('data-pinned')
-      ? Math.max(0, viewRight - cells.trailing.getBoundingClientRect().left)
-      : 0
+    // A phone has no trailing cell: it's in the row, but not drawn
+    const pinnedWidth =
+      cells.trailing.hasAttribute('data-pinned') && cells.trailing.getClientRects().length > 0
+        ? Math.max(0, viewRight - cells.trailing.getBoundingClientRect().left)
+        : 0
     const visibleRight = scroller.scrollLeft + scroller.clientWidth - pinnedWidth
     const table = scroller.querySelector('table')
 
     const next: ScrollState = {
+      paged: scroller.hasAttribute('data-paged'),
       keyWidth: cells.key.offsetWidth,
       scrollbarWidth: scroller.offsetWidth - scroller.clientWidth,
       pinnedWidth,
@@ -138,9 +144,19 @@ export const GridScrollControls = ({
 
   const buttonTop = Math.max(0, (state.headerHeight - 24) / 2)
   const fadeHeight = state.contentHeight
+  // Inside the corner cell, so a button never covers the first visible env's controls
+  const inCorner: CSSProperties = {
+    left: state.keyWidth - 6,
+    top: buttonTop,
+    transform: 'translateX(-100%)',
+  }
 
   // A render helper, not a component: a component defined here would remount on every scroll update
-  const renderScrollButton = (direction: 'left' | 'right', count: number) => {
+  const renderScrollButton = (
+    direction: 'left' | 'right',
+    count: number,
+    style?: CSSProperties
+  ) => {
     const label = `Scroll ${direction} — ${count} more environment${count === 1 ? '' : 's'}`
     return (
       <button
@@ -148,14 +164,11 @@ export const GridScrollControls = ({
         onClick={() => step(direction)}
         title={label}
         aria-label={label}
-        className="absolute z-10 flex h-6 items-center gap-1 rounded-full bg-zinc-100 px-2 text-2xs font-medium text-zinc-700 shadow-md ring-1 ring-inset ring-neutral-500/30 transition-colors hover:bg-white dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
-        style={
-          direction === 'left'
-            ? // Inside the corner cell, so it never covers the first visible env's controls
-              { left: state.keyWidth - 6, top: buttonTop, transform: 'translateX(-100%)' }
-            : // Over the partly hidden column at the right edge
-              { right: state.scrollbarWidth + state.pinnedWidth + 6, top: buttonTop }
-        }
+        className={clsx(
+          'flex h-6 items-center gap-1 rounded-full bg-zinc-100 px-2 text-2xs font-medium text-zinc-700 shadow-md ring-1 ring-inset ring-neutral-500/30 transition-colors hover:bg-white dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700',
+          style && 'absolute z-10'
+        )}
+        style={style}
       >
         {direction === 'left' && <FaChevronLeft className="text-[9px]" />}
         <span>{count}</span>
@@ -166,6 +179,18 @@ export const GridScrollControls = ({
 
   const fadeBase = 'pointer-events-none absolute top-0 z-10 w-8 from-zinc-900/15 to-transparent dark:from-black/50'
 
+  // A phone pages from env to env, so none is ever cut off at an edge: no fades, and both
+  // buttons sit in the corner cell, in place of its label
+  if (state.paged) {
+    if (state.hiddenLeft === 0 && state.hiddenRight === 0) return null
+    return (
+      <div className="absolute z-10 flex gap-1" style={inCorner}>
+        {state.hiddenLeft > 0 && renderScrollButton('left', state.hiddenLeft)}
+        {state.hiddenRight > 0 && renderScrollButton('right', state.hiddenRight)}
+      </div>
+    )
+  }
+
   return (
     <>
       {state.hiddenLeft > 0 && (
@@ -175,7 +200,7 @@ export const GridScrollControls = ({
             className={clsx(fadeBase, 'bg-gradient-to-r')}
             style={{ left: state.keyWidth, height: fadeHeight }}
           />
-          {renderScrollButton('left', state.hiddenLeft)}
+          {renderScrollButton('left', state.hiddenLeft, inCorner)}
         </>
       )}
       {state.hiddenRight > 0 && (
@@ -184,7 +209,11 @@ export const GridScrollControls = ({
             className={clsx(fadeBase, 'bg-gradient-to-l')}
             style={{ right: state.scrollbarWidth + state.pinnedWidth, height: fadeHeight }}
           />
-          {renderScrollButton('right', state.hiddenRight)}
+          {/* Over the partly hidden column at the right edge */}
+          {renderScrollButton('right', state.hiddenRight, {
+            right: state.scrollbarWidth + state.pinnedWidth + 6,
+            top: buttonTop,
+          })}
         </>
       )}
     </>

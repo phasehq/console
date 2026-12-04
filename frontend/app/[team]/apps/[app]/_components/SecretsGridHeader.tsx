@@ -339,14 +339,17 @@ const SecretsGridHeaderBase = ({
     onResize(columnId, clampWidth(width + step))
   }
   // A render helper, not a component: the handle must not remount mid-drag
-  const renderResizeHandle = (columnId: string, label: string) => (
+  const renderResizeHandle = (columnId: string, label: string, className?: string) => (
     <span
       role="separator"
       aria-orientation="vertical"
       aria-label={`Resize ${label}`}
       tabIndex={0}
       title="Drag to resize · double-click to reset"
-      className="group/resize absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize touch-none justify-end focus:outline-none"
+      className={clsx(
+        'group/resize absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize touch-none justify-end focus:outline-none',
+        className
+      )}
       onPointerDown={(e) => startResize(e, columnId)}
       onDoubleClick={() => onResize(columnId, null)}
       onKeyDown={(e) => resizeByKey(e, columnId)}
@@ -439,7 +442,8 @@ const SecretsGridHeaderBase = ({
                 )}
               </button>
             )}
-            <span className="text-2xs font-medium uppercase tracking-wide text-neutral-500 2xl:text-xs">
+            {/* A phone paging through its envs has their ‹ › buttons here instead */}
+            <span className="text-2xs font-medium uppercase tracking-wide text-neutral-500 2xl:text-xs [[data-paged]_&]:invisible">
               key
             </span>
           </div>
@@ -578,7 +582,12 @@ const SecretsGridHeaderBase = ({
               {...(tabStrip ? {} : dragProps(env.id))}
             >
               {dropIndicatorFor(env.id)}
-              {renderResizeHandle(envColumnId(env.id, checkedCount === 1), env.name)}
+              {/* None on a phone, where an env takes the room the key leaves */}
+              {renderResizeHandle(
+                envColumnId(env.id, checkedCount === 1),
+                env.name,
+                'max-md:hidden'
+              )}
               {/* A size container, so the sync icons can step down in a narrow column */}
               <div
                 className={clsx(
@@ -657,7 +666,7 @@ const SecretsGridHeaderBase = ({
         <th
           className={clsx(
             TH_BASE,
-            'z-20 border-l !border-r-0',
+            'z-20 border-l !border-r-0 max-md:hidden',
             closed.length > 0
               ? // Pinned to the view's right edge, over the columns that scroll under it
                 clsx('right-0 z-30', GRID_HEADER_BG_SOLID)

@@ -211,14 +211,16 @@ export const AppSecretsSkeleton = ({
                 style={
                   !env.checked
                     ? { width: SLIM_COLUMN_WIDTH }
-                    : custom !== undefined
-                      ? { width: `${clampColumnPx(custom)}px` }
-                      : undefined
+                    : layout.envColumnWidth
+                      ? { width: layout.envColumnWidth }
+                      : custom !== undefined
+                        ? { width: `${clampColumnPx(custom)}px` }
+                        : undefined
                 }
               />
             )
           })}
-          <col style={{ width: `${shape.trailingRem}rem` }} />
+          <col className="max-md:hidden" style={{ width: `${shape.trailingRem}rem` }} />
         </colgroup>
         <thead>
           <tr>
@@ -260,7 +262,9 @@ export const AppSecretsSkeleton = ({
                 </th>
               )
             )}
-            <th className={clsx(TH_BASE, GRID_HEADER_BG, 'z-20 border-l !border-r-0')}>
+            <th
+              className={clsx(TH_BASE, GRID_HEADER_BG, 'z-20 border-l !border-r-0 max-md:hidden')}
+            >
               <div className="h-9" />
             </th>
           </tr>

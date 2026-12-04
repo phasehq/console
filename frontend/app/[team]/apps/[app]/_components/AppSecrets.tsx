@@ -206,6 +206,7 @@ import {
   NEW_ENV_BUTTON_REM,
   NEW_ENV_COLUMN_REM,
   NEW_ENV_COLUMN_UPSELL_REM,
+  PHONE_MAX,
   SLIM_COLUMN_WIDTH,
   TRAILING_REM,
   clampColumnPx,
@@ -1422,6 +1423,11 @@ export const AppSecrets = ({
       keyCol.style.width = preview.keyColumnWidth
       const own = widths[columnId]
       if (col !== keyCol) col.style.width = own !== undefined ? `${clampColumnPx(own)}px` : ''
+      // On a phone a key drag resizes every env: each takes the room the key leaves
+      if (preview.envColumnWidth)
+        table
+          .querySelectorAll<HTMLTableColElement>('col[data-checked]')
+          .forEach((envCol) => (envCol.style.width = preview.envColumnWidth!))
       table.style.minWidth = preview.tableMinWidth
       table.style.width = preview.tableWidth
     },
@@ -2355,7 +2361,8 @@ export const AppSecrets = ({
   // Judged on the checked envs: hidden envs' secrets aren't in the grid
   const hasContent =
     visibleRows.length > 0 || visibleFolders.length > 0 || visibleDynamicSecrets.length > 0
-  const colSpan = columns.length + 2
+  // A phone has no trailing column: a cell that spanned one would add it back
+  const colSpan = columns.length + (viewport.width < PHONE_MAX ? 1 : 2)
 
   // Every env asked for is still decrypting (a link narrowed the grid to one of them): as on a
   // first load there is nothing of theirs to show yet. One that can't be decrypted: a failed load
@@ -3008,13 +3015,22 @@ export const AppSecrets = ({
           <div className="relative flex min-h-0 flex-1 flex-col" inert={savingAndFetching}>
           <div
             ref={gridScrollerRef}
-            className="isolate min-h-0 flex-1 overflow-auto [container-type:size]"
+            className={clsx(
+              'isolate min-h-0 flex-1 overflow-auto [container-type:size]',
+              // A phone with several envs pages through them: a swipe comes to rest with one env
+              // beside the key column, or a slim column at the right edge. Firefox skips a snap
+              // area that's out of view up or down, and the header row sits in the top scroll
+              // padding: each header's area reaches down the grid
+              layout.envColumnWidth &&
+                'snap-x snap-mandatory [&_th[data-checked]]:snap-start [&_th[data-env-column]:not([data-checked])]:snap-end [&_th[data-env-column]]:scroll-mb-[100cqh]'
+            )}
+            data-paged={layout.envColumnWidth ? '' : undefined}
             // Focus and scrollIntoView keep fields clear of the sticky header, the key
             // column and the scroll-right pill
             style={{
               scrollPaddingTop: '2.5rem',
               scrollPaddingLeft: layout.keyColumnInset,
-              scrollPaddingRight: '3rem',
+              scrollPaddingRight: layout.envColumnWidth ? 0 : '3rem',
             }}
           >
             <table
@@ -3044,17 +3060,20 @@ export const AppSecrets = ({
                     <col
                       key={column.env.id}
                       data-col-id={columnId}
+                      data-checked={column.checked ? '' : undefined}
                       style={
                         !column.checked
                           ? { width: SLIM_COLUMN_WIDTH }
-                          : custom !== undefined
-                            ? { width: `${clampColumnPx(custom)}px` }
-                            : undefined
+                          : layout.envColumnWidth
+                            ? { width: layout.envColumnWidth }
+                            : custom !== undefined
+                              ? { width: `${clampColumnPx(custom)}px` }
+                              : undefined
                       }
                     />
                   )
                 })}
-                <col style={{ width: `${trailingRem}rem` }} />
+                <col className="max-md:hidden" style={{ width: `${trailingRem}rem` }} />
               </colgroup>
               <SecretsGridHeader
                 columns={columns}

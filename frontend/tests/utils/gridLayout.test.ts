@@ -63,8 +63,10 @@ describe('gridLayout', () => {
 
   it('lets the menu floor win over the 40% cap on desktop, but not on phones', () => {
     const deep = { ...base, checkedCount: 3, maxTagCount: 6, maxRowDepth: 3 }
-    // 23.125rem = 370px, over 40% of 700px
-    expect(gridLayout({ ...deep, viewportWidth: 700 }).keyColumnWidth).toBe('376px')
+    // 23.125rem = 370px, over 40% of 800px
+    expect(gridLayout({ ...deep, viewportWidth: 800 }).keyColumnWidth).toBe('376px')
+    // Below md the cap holds
+    expect(gridLayout({ ...deep, viewportWidth: 700 }).keyColumnWidth).toBe('280px')
     expect(gridLayout({ ...deep, viewportWidth: 390 }).keyColumnWidth).toBe('160px')
   })
 
@@ -87,7 +89,26 @@ describe('gridLayout', () => {
   it('sizes from content on phones too, even with one env checked', () => {
     const layout = gridLayout({ ...base, checkedCount: 1, viewportWidth: 390 })
     expect(layout.keyColumnWidth).toBe('160px')
-    expect(layout.tableMinWidth).toBe('calc(160px + 22.25rem)')
+    // The env takes the rest of the screen; there's no trailing column
+    expect(layout.tableMinWidth).toBe('calc(160px + 10rem)')
+    expect(layout.tableWidth).toBe('100%')
+    expect(layout.envColumnWidth).toBeUndefined()
+  })
+
+  it('pages through several envs on a phone, each as wide as the room beside the key', () => {
+    const layout = gridLayout({ ...base, checkedCount: 3, slimCount: 1, viewportWidth: 390 })
+    expect(layout.envColumnWidth).toBe('max(10rem, 100cqw - 160px)')
+    // The slim column still counts
+    expect(layout.tableWidth).toBe('calc(160px + 3 * max(10rem, 100cqw - 160px) + 2.25rem)')
+    expect(layout.tableMinWidth).toBe(layout.tableWidth)
+    // A user-set key width leaves the envs the rest
+    expect(
+      gridLayout({ ...base, checkedCount: 3, viewportWidth: 390, customKeyPx: 120 }).envColumnWidth
+    ).toBe('max(10rem, 100cqw - 120px)')
+    // From md up the envs share the table as before
+    expect(
+      gridLayout({ ...base, checkedCount: 3, viewportWidth: 800 }).envColumnWidth
+    ).toBeUndefined()
   })
 
   it('keeps user-set env widths and lets the other envs share the rest', () => {

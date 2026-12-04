@@ -38,6 +38,8 @@ import {
   CellMenuDivider,
   CellMenuItem,
   LONG_PRESS_FIELD,
+  PAGING_INPUT,
+  focusOnTap,
   useCellMenu,
   useContextMenuOpener,
   useWidthVar,
@@ -342,6 +344,7 @@ const AppSecretRowComponent = ({
             ref={keyFieldRef}
             onMouseEnter={() => setKeyRailMounted(true)}
             onFocus={() => setKeyRailMounted(true)}
+            onClick={focusOnTap(keyInputRef)}
             {...keyContextMenu}
           >
             <input
@@ -350,6 +353,7 @@ const AppSecretRowComponent = ({
               className={clsx(
                 KEY_INPUT_STYLE,
                 LONG_PRESS_FIELD,
+                PAGING_INPUT,
                 tintFade(stagedForDelete || secretIsNew || modified),
                 keyTextColor,
                 // Medium weight + slight tracking keep JetBrains Mono legible at 12px
