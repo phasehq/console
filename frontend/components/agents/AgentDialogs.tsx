@@ -35,6 +35,7 @@ import { toastUnhandledError } from '@/utils/errors'
 import { organisationContext } from '@/contexts/organisationContext'
 import { ApiOrganisationPlanChoices } from '@/apollo/graphql'
 import { UpsellDialog } from '@/components/settings/organisation/UpsellDialog'
+import { ownValue } from '@/utils/agents/ownValue'
 import { PlanLabel } from '@/components/settings/organisation/PlanLabel'
 import { GetOrganisationPlan } from '@/graphql/queries/organisation/getOrganisationPlan.gql'
 import {
@@ -80,7 +81,7 @@ const CLI_HARNESS_FLAGS: Record<string, string> = {
 }
 
 const aiEnableCommand = (harnessType?: string) => {
-  const harness = harnessType ? CLI_HARNESS_FLAGS[harnessType.toLowerCase()] : undefined
+  const harness = harnessType ? ownValue(CLI_HARNESS_FLAGS, harnessType.toLowerCase()) : undefined
   return harness ? `phase ai enable --harness ${harness}` : 'phase ai enable'
 }
 

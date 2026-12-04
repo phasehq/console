@@ -847,6 +847,49 @@ describe('AgentEventLog leak protection', () => {
     expect(container.textContent).not.toContain('Allow host')
   })
 
+  // An event is whatever the Agent's machine sent. A name every object has is one more value
+  // not known here: it reads as words and never breaks the log.
+  test.each([
+    ['constructor', 'constructor', 'Constructor'],
+    ['__proto__', 'proto', 'Proto'],
+  ])(
+    'shows an event that says %s wherever a known value belongs',
+    async (name, words, sentence) => {
+      const detail = { harness: name, capture: name, severity: name, where: name, labels: name }
+      await renderLog([
+        leak('odd', 5, { outcome: name, reason: name, detail }),
+        leak('odd-censored', 4, { outcome: 'censored', reason: name, detail }),
+        {
+          ...REQUEST,
+          eventId: 'odd-request',
+          method: null,
+          eventType: name,
+          proxyDecision: name,
+          provider: name,
+          credentialAction: name,
+        },
+      ])
+
+      expect(cells('odd').slice(3, 6)).toEqual([
+        `Leak protection on a request to api.anthropic.com: ${words}, ${words}${sentence} severity${sentence} · ${sentence}`,
+        'Allow',
+        sentence,
+      ])
+      const leakPanel = expand('odd-censored')
+      expect(field(leakPanel, 'Tool')?.textContent).toBe(sentence)
+      expect(field(leakPanel, 'Token formats')?.textContent).toBe(sentence)
+      expect(field(leakPanel, 'Reason')?.textContent).toBe(sentence)
+
+      expect(cells('odd-request')[3]!.trim().startsWith(sentence)).toBe(true)
+      expect(cells('odd-request')[4]!.trim()).toBe(sentence)
+      const requestPanel = expand('odd-request')
+      expect(field(requestPanel, 'Provider')?.textContent?.trim()).toBe(sentence)
+      expect(field(requestPanel, 'Credential action')?.textContent?.trim()).toBe(sentence)
+
+      expect(container.textContent).not.toMatch(/function|native code|\[object/)
+    }
+  )
+
   test('shows a replaced canary as Working, in green', async () => {
     await renderLog([
       leak('canary', 6, {

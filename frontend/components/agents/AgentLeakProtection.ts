@@ -8,6 +8,7 @@ import { AGENT_WORD_SPELLINGS } from '@/components/agents/AgentEnums'
 import type { AgentEventRow } from '@/components/agents/AgentEventLogUtils'
 import { describeDuration } from '@/utils/agents/accessDuration'
 import { listWords } from '@/utils/agents/appAccess'
+import { ownValue } from '@/utils/agents/ownValue'
 
 export const LEAK_PROTECTION_EVENT = 'leak_protection'
 
@@ -199,7 +200,7 @@ const parts = (identifier: string) =>
 /** `body_over_limit` is "body over limit": an identifier not known here still reads as words. */
 const words = (identifier: string) =>
   parts(identifier)
-    .map((part) => SPELLINGS[part] ?? part)
+    .map((part) => ownValue(SPELLINGS, part) ?? part)
     .join(' ')
 
 /**
@@ -208,7 +209,7 @@ const words = (identifier: string) =>
  */
 const sentence = (identifier: string) =>
   parts(identifier)
-    .map((part, index) => SPELLINGS[part] ?? (index ? part : capitalise(part)))
+    .map((part, index) => ownValue(SPELLINGS, part) ?? (index ? part : capitalise(part)))
     .join(' ')
 
 const snakeCase = (key: string) => key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
@@ -252,7 +253,7 @@ const list = (detail: Detail, key: DetailKey) => {
 
 /** The name for a value that has one, else the value as words; '' for no value. */
 const named = (names: Record<string, string>, value?: string | null) =>
-  lower(value) ? names[lower(value)] ?? sentence(value || '') : ''
+  lower(value) ? ownValue(names, lower(value)) ?? sentence(value || '') : ''
 
 const secretValues = (found: number) =>
   found ? counted(found, 'secret value', 'secret values') : 'secret values'
@@ -279,7 +280,7 @@ type Unit = 'request' | 'message' | 'connection'
 const UNITS: readonly string[] = ['request', 'message', 'connection'] satisfies Unit[]
 
 const reasonWords = (reason: string | null | undefined, unit: Unit) => {
-  const known = REASONS[lower(reason)]
+  const known = ownValue(REASONS, lower(reason))
   if (!known) return lower(reason) === FOUND_REASON ? '' : words(reason || '')
   return unit === 'message' ? known.replace(/^the body /, 'it ') : known
 }
@@ -373,13 +374,15 @@ export const describeLeakProtection = (event: AgentEventRow): LeakProtection | n
   const replaced = given(detail, 'replacedCount') ?? (counts ? inventory + redactions : null)
 
   const canaries = outcome === 'canary' ? list(detail, 'labels').map(lower) : []
-  const sent = canaries.flatMap((label) => (CANARIES[label] ? [CANARIES[label]] : []))
+  const sent = canaries.flatMap((label) => ownValue(CANARIES, label) ?? [])
 
   const headline = (() => {
     if (outcome === 'canary')
       return `Replaced ${listWords(sent.map(({ name }) => name)) || 'a canary'} in ${to}`
     if (outcome === 'denied') {
-      const where = listWords(places.map((place) => BLOCKED_PLACES[place] ?? `its ${words(place)}`))
+      const where = listWords(
+        places.map((place) => ownValue(BLOCKED_PLACES, place) ?? `its ${words(place)}`)
+      )
       return `Blocked ${to} with ${someSecrets(found)} in ${where || 'it'}`
     }
     if (outcome === 'censored')
@@ -394,7 +397,7 @@ export const describeLeakProtection = (event: AgentEventRow): LeakProtection | n
       const where = signedOnly
         ? ['signed text']
         : [
-            ...places.map((place) => LEFT_PLACES[place] ?? `the ${words(place)}`),
+            ...places.map((place) => ownValue(LEFT_PLACES, place) ?? `the ${words(place)}`),
             ...(signed ? ['signed text'] : []),
           ]
       const total = found + signed
@@ -445,7 +448,7 @@ export const describeLeakProtection = (event: AgentEventRow): LeakProtection | n
     add(
       'Token formats',
       list(detail, 'labels')
-        .map((label) => LABELS[label.toLowerCase()] ?? sentence(label))
+        .map((label) => ownValue(LABELS, label.toLowerCase()) ?? sentence(label))
         .join(', ')
     )
   add('Not reading for', window ? pause(window) : '')
@@ -477,7 +480,7 @@ export const describeLeakProtection = (event: AgentEventRow): LeakProtection | n
     severity: severity
       ? {
           label: `${sentence(severity)} severity`,
-          tone: SEVERITY_TONES[severity] ?? 'neutral',
+          tone: ownValue(SEVERITY_TONES, severity) ?? 'neutral',
         }
       : null,
     outcome: named(OUTCOMES, blocked ? outcome : event.outcome) || 'Unknown',

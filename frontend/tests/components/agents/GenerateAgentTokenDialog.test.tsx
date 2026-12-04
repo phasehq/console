@@ -138,13 +138,13 @@ describe('MintAgentTokenDialog', () => {
     jest.clearAllMocks()
   })
 
-  const renderDialog = async () => {
+  const renderDialog = async (harnessType = 'codex') => {
     await act(async () => {
       root.render(
         <MintAgentTokenDialog
           agentId="agent-1"
           workflows={[{ id: 'workflow-1', name: 'Default' }]}
-          harnessType="codex"
+          harnessType={harnessType}
         />
       )
     })
@@ -223,6 +223,19 @@ describe('MintAgentTokenDialog', () => {
       'fresh-amber-signal'
     )
     expect(generateAgentName).toHaveBeenCalledTimes(2)
+  })
+
+  test('a harness the CLI has no flag for gets the command without one, whatever it is called', async () => {
+    await renderDialog('constructor')
+    await openDialog()
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('form button[type="submit"]')!.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(container.textContent).toContain('phase ai enable')
+    expect(container.textContent).not.toContain('--harness')
   })
 
   test('does not offer past dates for a custom expiry', async () => {

@@ -1,3 +1,5 @@
+import { ownValue } from '@/utils/agents/ownValue'
+
 // Brand and acronym spellings for words in enum-like values, e.g. aws_assume_role.
 export const AGENT_WORD_SPELLINGS: Record<string, string> = {
   api: 'API',
@@ -20,7 +22,7 @@ export const AGENT_WORD_SPELLINGS: Record<string, string> = {
 
 /** Title-case one lowercase word, keeping brand and acronym spellings. */
 export const agentWordLabel = (word: string) =>
-  AGENT_WORD_SPELLINGS[word] ?? `${word.charAt(0).toUpperCase()}${word.slice(1)}`
+  ownValue(AGENT_WORD_SPELLINGS, word) ?? `${word.charAt(0).toUpperCase()}${word.slice(1)}`
 
 /** Canonicalize enum-like strings returned through GraphQL String fields. */
 export const normalizeAgentEnum = (value?: string | null) => value?.trim().toUpperCase() || ''

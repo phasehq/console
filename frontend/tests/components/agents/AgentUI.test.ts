@@ -18,6 +18,13 @@ describe('humanizeAgentValue', () => {
     expect(humanizeAgentValue('REQUEST_APPROVAL')).toBe('Request Approval')
     expect(humanizeAgentValue(null)).toBe('Unknown')
   })
+
+  // An event type, a provider or a decision is whatever was sent.
+  test('a value named after something every object has reads as that word', () => {
+    expect(humanizeAgentValue('constructor')).toBe('Constructor')
+    expect(humanizeAgentValue('CONSTRUCTOR_ERROR')).toBe('Constructor Error')
+    expect(humanizeAgentValue('__proto__').trim()).toBe('Proto')
+  })
 })
 
 describe('agentCardSurface', () => {

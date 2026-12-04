@@ -39,6 +39,7 @@ import {
   type RowChoice,
 } from '@/utils/agents/accessPolicy'
 import { APP_CLASS_HINT, isAppConnection, listWords, policySummary } from '@/utils/agents/appAccess'
+import { ownValue } from '@/utils/agents/ownValue'
 
 /** `app`: an app Connection, whose four classes are the secrets API's and which takes no HTTP rules. */
 export type PolicyVariant = 'http' | 'app'
@@ -111,7 +112,7 @@ const MANAGED_NAME: Record<string, string> = { secret_guard: 'Secret guard' }
 
 /** A policy Phase applies, by its name. */
 export const managedPolicyName = (entry: ManagedPolicy) =>
-  MANAGED_NAME[entry.id] ??
+  ownValue(MANAGED_NAME, entry.id) ??
   entry.id.replace(/_/g, ' ').replace(/^./, (letter) => letter.toUpperCase())
 
 const ALWAYS_ON = 'Always on and cannot be turned off.'

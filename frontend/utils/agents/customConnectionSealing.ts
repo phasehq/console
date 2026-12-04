@@ -11,6 +11,7 @@ import {
   secretValueProblem,
   type HttpDefinition,
 } from '@/utils/agents/httpDefinition'
+import { ownValue } from '@/utils/agents/ownValue'
 
 export const SEALED_VALUE_VERSION = 1
 
@@ -25,12 +26,15 @@ export const sealedValuePlaintext = (
   const names = secretFieldNames(definition)
   const unknown = Object.keys(secrets).filter((name) => !names.includes(name))
   if (unknown.length > 0) throw new Error('A secret was entered for a field that does not exist.')
-  const fields: Record<string, string> = {}
-  for (const name of names) {
-    const value = secrets[name]
-    if (typeof value !== 'string' || value === '') throw new Error(`Enter the secret for ${name}.`)
-    fields[name] = value
-  }
+  // A field may be named after something every object has, such as `constructor`.
+  const fields = Object.fromEntries(
+    names.map((name) => {
+      const value = ownValue(secrets, name)
+      if (typeof value !== 'string' || value === '')
+        throw new Error(`Enter the secret for ${name}.`)
+      return [name, value]
+    })
+  )
   return JSON.stringify({
     v: SEALED_VALUE_VERSION,
     hosts: boundHosts(definition.hosts).map((rule) =>
@@ -48,8 +52,8 @@ export const secretsProblem = (
   secrets: Record<string, string>
 ): string => {
   for (const name of secretFieldNames(definition)) {
-    const value = secrets[name]
-    if (!value) return `Enter the secret for ${name}.`
+    const value = ownValue(secrets, name)
+    if (typeof value !== 'string' || value === '') return `Enter the secret for ${name}.`
     const problem = secretValueProblem(value, definition)
     if (problem) return problem
   }

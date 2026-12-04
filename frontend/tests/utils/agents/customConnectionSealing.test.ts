@@ -95,6 +95,32 @@ describe('the sealed plaintext', () => {
     expect(secretsProblem(bearer, {})).toBe('Enter the secret for token.')
     expect(secretsProblem(bearer, { token: 'short' })).toMatch(/at least 8 bytes/)
   })
+
+  // A field may be named after something every object has. The backend allows `constructor`.
+  describe.each(['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__'])(
+    'a secret field named %s',
+    (name) => {
+      const definition: HttpDefinition = {
+        ...bearer,
+        fields: [{ name, kind: 'secret', source: { type: 'sealed' } }],
+        injections: [{ type: 'header', name: 'Authorization', prefix: 'Bearer ', field: name }],
+      }
+
+      test('has no secret until one is entered for it', () => {
+        expect(secretsProblem(definition, {})).toBe(`Enter the secret for ${name}.`)
+        expect(() => sealedValuePlaintext(definition, {})).toThrow(`Enter the secret for ${name}.`)
+      })
+
+      test('takes the secret entered for it', () => {
+        const entered = Object.fromEntries([[name, 'real-secret']])
+        expect(secretsProblem(definition, entered)).toBe('')
+        expect(secretsProblem(definition, Object.fromEntries([[name, 'short']]))).toMatch(
+          /at least 8 bytes/
+        )
+        expect(JSON.parse(sealedValuePlaintext(definition, entered)).fields).toEqual(entered)
+      })
+    }
+  )
 })
 
 describe('sealing', () => {

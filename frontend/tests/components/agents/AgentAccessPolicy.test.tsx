@@ -579,6 +579,23 @@ describe('the access blocks in the details of a Connection', () => {
     await render({
       connection: {
         ...connection({
+  test('a managed policy this Console has no name for is named by its id, whatever the id', async () => {
+    await render({
+      connection: {
+        ...connection(null),
+        takesPolicy: true,
+        managedPolicies: [
+          { id: 'rate_guard', locked: true, rules: [] },
+          { id: 'constructor', locked: true, rules: [] },
+        ],
+      },
+    })
+    const name = (id: string) =>
+      container.querySelector(`[data-managed-policy="${id}"] p`)!.textContent
+    expect(name('rate_guard')).toBe('Rate guard')
+    expect(name('constructor')).toBe('Constructor')
+  })
+
           version: 1,
           default: 'ask',
           rules: [

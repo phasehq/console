@@ -3,6 +3,8 @@
  * The backend validator is the authority; `credential_minting` is never edited here.
  */
 
+import { ownValue } from '@/utils/agents/ownValue'
+
 export const POLICY_VERSION = 1
 
 export const EFFECTS = ['allow', 'ask', 'block'] as const
@@ -323,7 +325,7 @@ export const ruleRows = (rule: Pick<AdvancedRuleDraft, 'methods'>): OperationCla
   rule.methods.length === 0
     ? [...OPERATION_CLASSES]
     : OPERATION_CLASSES.filter((name) =>
-        rule.methods.some((method) => (METHOD_CLASS[method] ?? 'update') === name)
+        rule.methods.some((method) => (ownValue(METHOD_CLASS, method) ?? 'update') === name)
       )
 
 /**
