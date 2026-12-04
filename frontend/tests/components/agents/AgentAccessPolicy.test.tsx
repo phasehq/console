@@ -2,6 +2,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { useMutation } from '@apollo/client'
 import {
+  AWS_CLASS_NOTE,
   ConnectionPolicyBlocks,
   EditConnectionPolicyDialog,
   PolicyEditor,
@@ -116,6 +117,16 @@ describe('editing the access rules of a Connection', () => {
     // Managed rules are listed on the Connection, never offered as a choice.
     expect(text).not.toContain('Secret guard')
     expect(container.querySelector('[role="radiogroup"][aria-label*="Secret"]')).toBeNull()
+  })
+
+  test('on AWS the editor says what the rows mean there, and on no other service', async () => {
+    await open(connection(null, 'aws'))
+    expect(container.textContent).toContain(AWS_CLASS_NOTE)
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await open(connection(null))
+    expect(container.textContent).not.toContain('AWS sends most calls as POST')
   })
 
   test('rows follow Default until set, keep their own effect, and follow again on Default', async () => {
@@ -568,17 +579,6 @@ describe('the access blocks in the details of a Connection', () => {
     expect(container.textContent).not.toContain('Managed by Phase')
   })
 
-  test('a Connection that takes no rules shows neither block', async () => {
-    await render({
-      connection: { ...connection(null), takesPolicy: false, managedPolicies: [] },
-    })
-    expect(container.textContent).toBe('')
-  })
-
-  test('the Connection own rules read in compact form', async () => {
-    await render({
-      connection: {
-        ...connection({
   test('a managed policy this Console has no name for is named by its id, whatever the id', async () => {
     await render({
       connection: {
@@ -596,6 +596,42 @@ describe('the access blocks in the details of a Connection', () => {
     expect(name('constructor')).toBe('Constructor')
   })
 
+  test('rules that stop something on AWS are read beside what the rows mean there', async () => {
+    const restricting = {
+      version: 1,
+      default: 'allow',
+      rules: [{ class: 'delete', effect: 'block' }],
+    }
+    const shown = async (policy: unknown, serviceType?: string) => {
+      // Without Edit: the editor says it too, and this is what a reader sees.
+      await render({
+        canEdit: false,
+        connection: {
+          ...connection(policy, serviceType),
+          takesPolicy: true,
+          managedPolicies: MANAGED,
+        },
+      })
+      return container.textContent!.includes(AWS_CLASS_NOTE)
+    }
+
+    expect(await shown(restricting, 'aws')).toBe(true)
+    // Rules that stop nothing need no reading aid, and another service has none.
+    expect(await shown(null, 'aws')).toBe(false)
+    expect(await shown(restricting)).toBe(false)
+  })
+
+  test('a Connection that takes no rules shows neither block', async () => {
+    await render({
+      connection: { ...connection(null), takesPolicy: false, managedPolicies: [] },
+    })
+    expect(container.textContent).toBe('')
+  })
+
+  test('the Connection own rules read in compact form', async () => {
+    await render({
+      connection: {
+        ...connection({
           version: 1,
           default: 'ask',
           rules: [
