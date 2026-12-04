@@ -7,19 +7,12 @@ import { GetAppSecrets } from '@/graphql/queries/secrets/getAppSecrets.gql'
 import { KeyringContext } from '@/contexts/keyringContext'
 import { EnvironmentType, DynamicSecretType, SecretFolderType, SecretType } from '@/apollo/graphql'
 import { decryptDynamicSecretKeyNames } from '@/ee/utils/dynamicSecrets'
-import { buildAppSecretRows } from '@/utils/appSecrets'
+import { buildAppSecretRows, DynamicSecretGroup, groupDynamicSecrets } from '@/utils/appSecrets'
 import { filterEnvSelection } from '../_components/EnvSelectionProvider'
 import { useSecretsCache } from '../_components/SecretsCacheProvider'
 
-export type AppDynamicSecret = {
-  id: string
-  name: string
-  path: string
-  envs: {
-    env: EnvironmentType
-    dynamicSecret: DynamicSecretType | null
-  }[]
-}
+/** A dynamic secret across envs: one group per name, folder and key map */
+export type AppDynamicSecret = DynamicSecretGroup<EnvironmentType, DynamicSecretType>
 
 export type ProcessedAppSecrets = {
   /** Every environment of the app, in server order */
@@ -95,28 +88,8 @@ const buildDynamicSecrets = (
   appId: string,
   environments: EnvironmentType[],
   decrypted: Map<string, DecryptedEnv>
-): AppDynamicSecret[] => {
-  const keys = new Set<string>()
-  for (const env of environments) {
-    for (const ds of decrypted.get(env.id)?.dynamicSecrets ?? []) keys.add(`${ds.name}::${ds.path}`)
-  }
-
-  return Array.from(keys).map((namePathKey) => {
-    const [name, path] = namePathKey.split('::')
-    return {
-      id: `${appId}-${namePathKey}`,
-      name,
-      path,
-      envs: environments.map((env) => ({
-        env,
-        dynamicSecret:
-          decrypted
-            .get(env.id)
-            ?.dynamicSecrets.find((ds) => ds.name === name && ds.path === path) ?? null,
-      })),
-    }
-  })
-}
+): AppDynamicSecret[] =>
+  groupDynamicSecrets(appId, environments, (env) => decrypted.get(env.id)?.dynamicSecrets ?? [])
 
 /**
  * Fetches and decrypts every environment of an app, across every folder (the

@@ -26,33 +26,29 @@ interface AppDynamicSecretKeyRowProps {
   keyName: string
   /** Per-env presence of the parent dynamic secret. */
   envs: Array<{ env: EnvironmentType; dynamicSecret: DynamicSecretType | null }>
+  /** The dynamic secret's name */
+  name: string
+  /** Envs whose own of this name maps other keys, in a group of its own */
+  otherKeysEnvIds: readonly string[]
   columns: GridColumn[]
 }
 
 /**
  * One key from a dynamic secret's key_map. Values are minted on lease, so
  * there's nothing to edit — each env column shows whether a lease there
- * returns this key: the dynamic secret is set up in it, and maps the key.
+ * returns this key: the group's envs all map the same keys.
  */
 const AppDynamicSecretKeyRowBase = ({
   index,
   depth,
   keyName,
   envs,
+  name,
+  otherKeysEnvIds,
   columns,
 }: AppDynamicSecretKeyRowProps) => {
   const groupSetUp = useContext(GroupSetUpContext)
-  // Each env maps its own keys: set up there isn't enough for this one to be among them
-  const stateByEnv = new Map(
-    envs.map(({ env, dynamicSecret }) => [
-      env.id,
-      !dynamicSecret
-        ? ('none' as const)
-        : dynamicSecret.keyMap?.some((key) => key?.keyName === keyName)
-          ? ('mapped' as const)
-          : ('unmapped' as const),
-    ])
-  )
+  const setUpIn = new Set(envs.flatMap(({ env, dynamicSecret }) => (dynamicSecret ? [env.id] : [])))
 
   return (
     <tr className="group bg-zinc-100 dark:bg-zinc-800">
@@ -76,28 +72,24 @@ const AppDynamicSecretKeyRowBase = ({
       {columns.map((column) => {
         const { env } = column
         if (column.deleted) return <DeletedEnvCell key={env.id} column={column} />
-        const state = stateByEnv.get(env.id) ?? 'none'
-        const present = state === 'mapped'
 
         // A shown env still decrypting
         if (!column.checked) return <LoadingEnvCell key={env.id} envName={env.name} />
 
-        if (state === 'none') {
+        if (!setUpIn.has(env.id)) {
           return (
             <td key={env.id} className={GRID_CELL_BASE}>
               {groupSetUp?.envIds.has(env.id) ? (
                 <SetUpCell setUp={groupSetUp} envId={env.id} envName={env.name} />
               ) : (
-                <MissingCell title={`This dynamic secret isn't set up in ${env.name}`} />
+                <MissingCell
+                  title={
+                    otherKeysEnvIds.includes(env.id)
+                      ? `${name} maps other keys in ${env.name}`
+                      : `This dynamic secret isn't set up in ${env.name}`
+                  }
+                />
               )}
-            </td>
-          )
-        }
-
-        if (state === 'unmapped') {
-          return (
-            <td key={env.id} className={GRID_CELL_BASE}>
-              <MissingCell title={`A lease in ${env.name} doesn't return ${keyName}`} />
             </td>
           )
         }
@@ -128,5 +120,7 @@ export const AppDynamicSecretKeyRow = memo(
     prev.depth === next.depth &&
     prev.keyName === next.keyName &&
     prev.envs === next.envs &&
+    prev.name === next.name &&
+    prev.otherKeysEnvIds === next.otherKeysEnvIds &&
     prev.columns === next.columns
 )

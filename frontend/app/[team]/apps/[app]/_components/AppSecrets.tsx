@@ -138,7 +138,6 @@ import {
   referenceKeysOf,
   dirtyEnvIds,
   duplicateKeyRowIds,
-  dynamicKeyNames,
   flattenAppSecrets,
   folderFullPath,
   groupRotatingRows,
@@ -307,7 +306,6 @@ type TreeItem =
   | {
       kind: 'dynamicGroup'
       appDynamicSecret: AppDynamicSecret
-      keyNames: string[]
       depth: number
     }
 
@@ -1290,10 +1288,8 @@ export const AppSecrets = ({
         if (expanded) walk(fullPath, depth + 1)
       }
 
-      for (const appDynamicSecret of dynamicsByPath.get(path) ?? []) {
-        const keyNames = dynamicKeyNames(appDynamicSecret.envs, checkedSet)
-        items.push({ kind: 'dynamicGroup', appDynamicSecret, keyNames, depth })
-      }
+      for (const appDynamicSecret of dynamicsByPath.get(path) ?? [])
+        items.push({ kind: 'dynamicGroup', appDynamicSecret, depth })
 
       const levelRows = rowsByPath.get(path) ?? []
       const byId = new Map(levelRows.map((row) => [row.id, row]))
@@ -1347,8 +1343,9 @@ export const AppSecrets = ({
         item.appSecrets.forEach((row) => measureRow(row, item.depth))
         number(item.appSecrets[0]?.path, item.appSecrets.length)
       } else {
-        item.keyNames.forEach((name) => (keys = Math.max(keys, name.length + indent)))
-        number(item.appDynamicSecret.path, item.keyNames.length)
+        const { keyNames } = item.appDynamicSecret
+        keyNames.forEach((name) => (keys = Math.max(keys, name.length + indent)))
+        number(item.appDynamicSecret.path, keyNames.length)
       }
     }
     return {
@@ -2411,7 +2408,7 @@ export const AppSecrets = ({
           item.kind === 'folder'
             ? 'f'
             : item.kind === 'dynamicGroup'
-              ? 'g' + 'd'.repeat(item.keyNames.length)
+              ? 'g' + 'd'.repeat(item.appDynamicSecret.keyNames.length)
               : item.kind === 'group'
                 ? 'g' + 'r'.repeat(item.appSecrets.length)
                 : 's'
@@ -2558,6 +2555,7 @@ export const AppSecrets = ({
             columns={columns}
             environments={orderedEnvironments}
             sourceByEnvId={sourceByEnvId}
+            takenEnvIds={appDynamicSecret.otherKeysEnvIds}
             depth={item.depth}
             canSetUp={userCanCreateSecrets}
             onSetUp={handleGroupSetUp}
@@ -2572,13 +2570,15 @@ export const AppSecrets = ({
               )
             }}
           >
-            {item.keyNames.map((keyName) => (
+            {appDynamicSecret.keyNames.map((keyName) => (
               <AppDynamicSecretKeyRow
                 key={`${appDynamicSecret.id}-${keyName}`}
                 index={nextIndex(appDynamicSecret.path)}
                 depth={item.depth}
                 keyName={keyName}
                 envs={appDynamicSecret.envs}
+                name={appDynamicSecret.name}
+                otherKeysEnvIds={appDynamicSecret.otherKeysEnvIds}
                 columns={columns}
               />
             ))}

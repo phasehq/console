@@ -19,7 +19,7 @@ const qa = env('qa', 'QA')
 const columns = [dev, staging, prod].map((e) => ({ env: e, checked: true, pending: false }))
 columns.push({ env: qa, checked: false, pending: true })
 
-it('marks a key only where a lease returns it', async () => {
+it('marks a key where a lease returns it, and says why it is missing elsewhere', async () => {
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
@@ -33,10 +33,12 @@ it('marks a key only where a lease returns it', async () => {
             keyName="AWS_IAM_USERNAME"
             envs={[
               { env: dev, dynamicSecret: dynamicSecret('AWS_IAM_USERNAME', 'AWS_ACCESS_KEY_ID') },
-              { env: staging, dynamicSecret: dynamicSecret('AWS_ACCESS_KEY_ID') },
+              { env: staging, dynamicSecret: null },
               { env: prod, dynamicSecret: null },
-              { env: qa, dynamicSecret: dynamicSecret('AWS_IAM_USERNAME') },
+              { env: qa, dynamicSecret: dynamicSecret('AWS_IAM_USERNAME', 'AWS_ACCESS_KEY_ID') },
             ]}
+            name="AWS IAM credentials"
+            otherKeysEnvIds={['staging']}
             columns={columns}
           />
         </tbody>
@@ -46,10 +48,10 @@ it('marks a key only where a lease returns it', async () => {
 
   const [, inDev, inStaging, inProd, inQa] = [...container.querySelectorAll('td')]
   expect(inDev.textContent).toContain('••••••')
-  // Set up in Staging, where a lease returns other keys
+  // Staging's own maps other keys, in a group of its own
   expect(inStaging.textContent).not.toContain('•')
   expect(inStaging.querySelector('[title]')?.getAttribute('title')).toBe(
-    "A lease in Staging doesn't return AWS_IAM_USERNAME"
+    'AWS IAM credentials maps other keys in Staging'
   )
   expect(inProd.querySelector('[title]')?.getAttribute('title')).toBe(
     "This dynamic secret isn't set up in Production"
@@ -85,6 +87,8 @@ it('leaves the lane of an env that is scheduled for deletion empty', async () =>
             depth={0}
             keyName="AWS_IAM_USERNAME"
             envs={[{ env: dev, dynamicSecret: dynamicSecret('AWS_IAM_USERNAME') }]}
+            name="AWS IAM credentials"
+            otherKeysEnvIds={[]}
             columns={[
               { env: dev, checked: true, pending: false },
               { env: staging, checked: false, pending: false, deleted },

@@ -46,6 +46,8 @@ interface AppSecretGroupProps {
   environments: EnvironmentType[]
   /** The group's instance id in each env it's set up in */
   sourceByEnvId: ReadonlyMap<string, string>
+  /** Envs holding another of its name and folder, which set-up there would clash with */
+  takenEnvIds?: readonly string[]
   depth: number
   canSetUp: boolean
   /** Stable across renders: the set-up context reaches every row in the group */
@@ -65,6 +67,7 @@ export const AppSecretGroup = ({
   columns,
   environments,
   sourceByEnvId,
+  takenEnvIds,
   depth,
   canSetUp,
   onSetUp,
@@ -75,7 +78,10 @@ export const AppSecretGroup = ({
   // An env that is still loading may turn out to have it: no gap to set up until that is known
   const loadingEnvIds = new Set(columns.filter((c) => c.pending).map((c) => c.env.id))
   const missingEnvIds = environments
-    .filter((env) => !sourceByEnvId.has(env.id) && !loadingEnvIds.has(env.id))
+    .filter(
+      (env) =>
+        !sourceByEnvId.has(env.id) && !loadingEnvIds.has(env.id) && !takenEnvIds?.includes(env.id)
+    )
     .map((env) => env.id)
   const missingKey = canSetUp && sourceId ? missingEnvIds.join(',') : ''
 
