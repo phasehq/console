@@ -32,6 +32,7 @@ from api.utils.agent_credentials import (
 )
 from api.utils.agents import create_agent_workflow
 from backend.graphene.agents.mutations import (
+    DeleteAgentConnectionMutation,
     FulfillAgentRequestMutation,
     GrantAgentWorkflowMutation,
     RevokeAgentWorkflowGrantMutation,
@@ -282,6 +283,32 @@ def test_an_expired_grant_takes_no_requests_but_keeps_its_late_events(space):
         space.client, [_late_event("stray", foreign)], batch_id="another-grant"
     )
     refused(stray, "agent_event_grant_not_found", 404)
+
+
+def test_a_deleted_connection_keeps_its_late_events(space):
+    kept = custom_connection(
+        space, bearer_definition(host="api.kept.example"), name="Kept"
+    )
+    other = grant(space, kept)
+    DeleteAgentConnectionMutation.mutate(
+        None, space.info, connection_id=space.connection.id
+    )
+    space.connection.refresh_from_db()
+    assert space.connection.deleted_at is not None
+
+    # The proxy ships events after the calls they describe, and resends a
+    # batch the Console refuses. One for a call made before its Connection was
+    # deleted is recorded, and does not hold back the events sent with it.
+    events = post_events(
+        space.client,
+        [_late_event("late", space.grant), _late_event("beside", other)],
+        batch_id="after-delete",
+    )
+
+    assert events.status_code == 202, events.content
+    recorded = AgentEvent.objects.get(event_id="late")
+    assert str(recorded.connection_id) == str(space.connection.id)
+    assert str(AgentEvent.objects.get(event_id="beside").connection_id) == str(kept.id)
 
 
 def test_ending_lapsed_grants_leaves_the_others_alone(space):
