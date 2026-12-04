@@ -76,6 +76,13 @@ def test_a_decoded_path_is_kept_as_written(path):
         ("/v1/admin", "/v1;x/admin", False),
         ("/v1/admin", "/v1/admins", False),
         ("/v1/admin", "/", False),
+        ("/v1/admin", "/v1/admin.json", True),
+        ("/v1/admin", "/v1/Admin.JSON/", True),
+        ("/v1/admin.json", "/v1/admin.json", True),
+        ("/v1/admin", "/v1/admin.xml", False),
+        ("/v1/admin", "/v1/admin.json.json", False),
+        ("/v1/admin/", "/v1/admin/.json", False),
+        ("/", "/.json", False),
     ],
 )
 def test_a_path_is_matched_loosely_the_way_the_proxy_does(pattern, path, matches):

@@ -308,11 +308,19 @@ def _without_path_parameters(value):
     return value if parameters < 0 else value[:parameters]
 
 
+def _without_json_ending(value):
+    plain = value[: -len(".json")]
+    if value.casefold().endswith(".json") and plain and not plain.endswith("/"):
+        return plain
+    return None
+
+
 def loose_glob_match(pattern: str, value: str) -> bool:
     """Match a path the way the proxy matches a rule that stops a call.
 
-    Letter case, one trailing slash and a ";params" tail on the last segment
-    are also left out, so a respelled path does not get past the rule.
+    Letter case, one trailing slash, a ";params" tail on the last segment and
+    a ".json" ending are also left out, so a respelled path does not get past
+    the rule.
     """
 
     if glob_match(pattern, value):
@@ -322,7 +330,10 @@ def loose_glob_match(pattern: str, value: str) -> bool:
     value = _without_path_parameters(value)
     if len(value) > 1 and value.endswith("/"):
         value = _without_path_parameters(value[:-1])
-    return _folded_glob(pattern).match(value) is not None
+    if _folded_glob(pattern).match(value) is not None:
+        return True
+    plain = _without_json_ending(value)
+    return plain is not None and _folded_glob(pattern).match(plain) is not None
 
 
 def _literal_path(pattern):
