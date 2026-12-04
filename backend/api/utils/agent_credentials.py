@@ -8,6 +8,7 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+import math
 import re
 import threading
 from urllib.parse import urlsplit
@@ -403,12 +404,15 @@ def resolve_agent_credential(authentication, caller, *, grant=None):
     )
 
 
-# Reused per (caller, grant, revision): the proxy refreshes every few seconds.
-# The caller is the Agent token, or the member for a person's login.
+# Reused per (caller, grant and its end, revision): the proxy refreshes every
+# few seconds. The caller is the Agent token, or the member for a person's login.
 _ASSUMED_ROLES = OrderedDict()
 _ASSUMED_ROLES_LOCK = threading.Lock()
 _ASSUMED_ROLES_MAX_ENTRIES = 1024
 _ASSUMED_ROLE_RENEWAL_MARGIN = timedelta(minutes=10)
+# AWS issues no role session shorter than fifteen minutes, and an hour unasked.
+_ROLE_SESSION_SHORTEST = timedelta(minutes=15)
+_ROLE_SESSION_LONGEST = timedelta(hours=1)
 _STS_CLIENT_CONFIG = Config(
     connect_timeout=5,
     read_timeout=10,
@@ -427,15 +431,35 @@ def _role_session_name(caller):
     ]
 
 
+def _role_session_seconds(grant, now):
+    """How long a role session is asked to last: no longer than the grant has
+    left, as far as AWS issues one that short. None leaves a grant with no end
+    to AWS's hour."""
+
+    if grant.expires_at is None:
+        return None
+    left = min(max(grant.expires_at - now, _ROLE_SESSION_SHORTEST), _ROLE_SESSION_LONGEST)
+    return math.ceil(left.total_seconds())
+
+
 def _assumed_role_for_caller(material, authentication, caller, grant):
     from api.utils.syncing.aws.auth import assume_aws_role
 
-    key = (caller.id, str(grant.id), str(authentication.revision))
+    # A grant whose end was moved is given a session of its own.
+    key = (caller.id, str(grant.id), str(authentication.revision), grant.expires_at)
     now = timezone.now()
     with _ASSUMED_ROLES_LOCK:
         cached = _ASSUMED_ROLES.get(key)
         if cached is not None:
-            if cached["Expiration"] - now > _ASSUMED_ROLE_RENEWAL_MARGIN:
+            remaining = cached["Expiration"] - now
+            # Keys that last to the grant's end are kept to it: renewing them
+            # could only make keys that outlive the grant by longer.
+            to_the_end = (
+                grant.expires_at is not None
+                and cached["Expiration"] >= grant.expires_at
+                and remaining > timedelta(0)
+            )
+            if to_the_end or remaining > _ASSUMED_ROLE_RENEWAL_MARGIN:
                 _ASSUMED_ROLES.move_to_end(key)
                 return cached
             del _ASSUMED_ROLES[key]
@@ -446,6 +470,7 @@ def _assumed_role_for_caller(material, authentication, caller, grant):
         material.get("external_id"),
         role_session_name=_role_session_name(caller),
         client_config=_STS_CLIENT_CONFIG,
+        duration_seconds=_role_session_seconds(grant, now),
     )
     if isinstance(assumed.get("Expiration"), datetime):
         with _ASSUMED_ROLES_LOCK:

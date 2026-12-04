@@ -200,3 +200,98 @@ def test_the_name_given_to_aws_stays_within_what_aws_accepts(caller_id):
 
     assert re.fullmatch(r"[\w+=,.@-]{2,64}", name), name
     assert name.startswith("phase-agent-")
+
+
+# How long the keys last, beside when the grant ends
+
+
+def _timed_aws(monkeypatch):
+    """Stand in for AWS: keys last as long as asked, an hour unasked."""
+
+    asked = []
+
+    def assume(role_arn, region=None, external_id=None, **options):
+        seconds = options.get("duration_seconds")
+        asked.append(seconds)
+        return {
+            **_assumed_keys(role_arn),
+            "Expiration": timezone.now() + timedelta(seconds=seconds or 3600),
+        }
+
+    monkeypatch.setattr("api.utils.syncing.aws.auth.assume_aws_role", assume)
+    return asked
+
+
+def _end_grant_in(role, **left):
+    role.grant.expires_at = timezone.now() + timedelta(**left)
+    role.grant.save(update_fields=["expires_at"])
+
+
+def _resolve(role):
+    return resolve_agent_credential(role.credential, role.caller, grant=role.grant)
+
+
+def test_a_grant_with_no_end_is_left_to_awss_hour(role, monkeypatch):
+    asked = _timed_aws(monkeypatch)
+
+    _resolve(role)
+
+    assert asked == [None]
+
+
+def test_keys_for_a_grant_that_ends_within_the_hour_end_with_it(role, monkeypatch):
+    asked = _timed_aws(monkeypatch)
+    _end_grant_in(role, minutes=40)
+
+    resolved = _resolve(role)
+
+    [seconds] = asked
+    assert 40 * 60 - 5 <= seconds <= 40 * 60
+    assert resolved.expires_at <= role.grant.expires_at + timedelta(seconds=1)
+
+
+def test_keys_last_no_longer_than_an_hour_whenever_the_grant_ends(role, monkeypatch):
+    asked = _timed_aws(monkeypatch)
+    _end_grant_in(role, days=7)
+
+    _resolve(role)
+
+    assert asked == [3600]
+
+
+def test_aws_issues_no_keys_shorter_than_fifteen_minutes(role, monkeypatch):
+    asked = _timed_aws(monkeypatch)
+    _end_grant_in(role, minutes=5)
+
+    _resolve(role)
+
+    assert asked == [900]
+
+
+def test_keys_that_last_to_the_grants_end_are_not_renewed(role, monkeypatch):
+    asked = _timed_aws(monkeypatch)
+    _end_grant_in(role, minutes=20)
+    first = _resolve(role)
+
+    # Inside the last ten minutes, where keys for a longer grant are renewed.
+    [cached] = agent_credentials._ASSUMED_ROLES.values()
+    cached["Expiration"] = role.grant.expires_at
+    late = role.grant.expires_at - timedelta(minutes=2)
+    monkeypatch.setattr(timezone, "now", lambda: late)
+    again = _resolve(role)
+
+    assert len(asked) == 1
+    assert again.material == first.material
+
+
+def test_a_grant_whose_end_moved_is_given_new_keys(role, monkeypatch):
+    asked = _timed_aws(monkeypatch)
+    _resolve(role)
+
+    # A member shortens the grant: the hour-long keys are not handed out again.
+    _end_grant_in(role, minutes=30)
+    resolved = _resolve(role)
+
+    assert len(asked) == 2 and asked[0] is None
+    assert 30 * 60 - 5 <= asked[1] <= 30 * 60
+    assert resolved.expires_at <= role.grant.expires_at + timedelta(seconds=1)
