@@ -473,9 +473,11 @@ const AppSecretRowComponent = ({
                     label={
                       stagedForDelete
                         ? 'Restore secret'
-                        : inHiddenEnvs
-                          ? 'Delete from shown environments'
-                          : 'Delete secret'
+                        : !inHiddenEnvs
+                          ? 'Delete secret'
+                          : checkedColumns.length === 1
+                            ? `Delete from ${checkedColumns[0].env.name}`
+                            : 'Delete from shown environments'
                     }
                     onClick={() => deleteKey(clientAppSecret.id)}
                     danger
