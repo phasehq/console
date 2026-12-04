@@ -130,7 +130,7 @@ class AppAccess(ActionHandler):
                 "action must list environments by name (environments) or by id "
                 "(environmentIds)."
             )
-        if action["access"] not in ACCESS_LEVELS:
+        if not isinstance(action["access"], str) or action["access"] not in ACCESS_LEVELS:
             raise ActionError("action.access must be read or read_write.")
         try:
             app = require_sse(

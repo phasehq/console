@@ -13,7 +13,6 @@ from urllib.parse import quote, urlencode
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
-from djangorestframework_camel_case.parser import CamelCaseJSONParser
 from djangorestframework_camel_case.render import CamelCaseJSONRenderer
 from djangorestframework_camel_case.util import camelize
 from nacl.encoding import RawEncoder
@@ -60,6 +59,7 @@ from api.utils.request_actions import (
     fit_title,
 )
 from api.views.agents.base import (
+    AgentJSONParser,
     AgentRuntimeError,
     SCHEMA_VERSION,
     authentication_error_response,
@@ -133,7 +133,7 @@ class AgentRuntimeAPIView(APIView):
     authentication_classes = [AgentAPIAuthentication]
     permission_classes = [IsAuthenticated, IsIPAllowed]
     throttle_classes = [PlanBasedRateThrottle]
-    parser_classes = [CamelCaseJSONParser]
+    parser_classes = [AgentJSONParser]
     renderer_classes = [CamelCaseJSONRenderer]
 
     def handle_exception(self, exc):
@@ -713,7 +713,10 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
             raise AgentRuntimeError(
                 "action_required", f"A {kind} request must carry an action."
             )
-        elif kind not in {AgentRequest.SETUP, AgentRequest.CREDENTIAL_UPDATE}:
+        elif not isinstance(kind, str) or kind not in {
+            AgentRequest.SETUP,
+            AgentRequest.CREDENTIAL_UPDATE,
+        }:
             raise AgentRuntimeError(
                 "invalid_request_kind",
                 "kind must be setup or credential_update.",
@@ -802,6 +805,13 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
         credential_name = request.data.get("credential_name", "")
         credential_id = request.data.get("credential_id")
         connection_id = request.data.get("connection_id")
+        if credential_provider is not None and not isinstance(
+            credential_provider, str
+        ):
+            raise AgentRuntimeError(
+                "credential_provider_not_supported",
+                "credentialProvider must be a string.",
+            )
 
         connection = None
         grant = None

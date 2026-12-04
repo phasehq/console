@@ -13,7 +13,6 @@ import re
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from djangorestframework_camel_case.parser import CamelCaseJSONParser
 from djangorestframework_camel_case.render import CamelCaseJSONRenderer
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -32,6 +31,7 @@ from api.utils.agent_config.access_policy import (
     validate_match,
 )
 from api.views.agents.base import (
+    AgentJSONParser,
     AgentRuntimeError,
     SCHEMA_VERSION,
     authentication_error_response,
@@ -126,7 +126,7 @@ _EVENT_FIELDS = {
 }
 
 
-class BoundedAgentEventJSONParser(CamelCaseJSONParser):
+class BoundedAgentEventJSONParser(AgentJSONParser):
     """Camel-case parser that caps the decoded request before JSON parsing."""
 
     def parse(self, stream, media_type=None, parser_context=None):

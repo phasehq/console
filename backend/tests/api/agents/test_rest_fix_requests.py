@@ -248,3 +248,62 @@ def test_a_caller_with_read_still_gets_the_request(space):
     assert repeated.json()["cooldown"] is True
     assert cancelled.json()["markdown"] == "Connect this Workflow to AWS."
     assert cancelled.json()["status"] == "cancelled"
+
+
+# --- A malformed body is the caller's mistake, never a server error -----------
+
+
+@pytest.mark.parametrize(
+    "body,code",
+    [
+        ({"kind": ["setup"], "markdown": "x"}, "invalid_request_kind"),
+        ({"kind": {"setup": 1}, "markdown": "x"}, "invalid_request_kind"),
+        (
+            {
+                "kind": "setup",
+                "serviceType": "aws",
+                "credentialProvider": ["aws"],
+                "credentialName": "AWS",
+                "markdown": "x",
+            },
+            "credential_provider_not_supported",
+        ),
+        (
+            {
+                "action": {
+                    "type": "agent_connection.app_access",
+                    "version": 1,
+                    "appName": "anything",
+                    "environments": ["Development"],
+                    "access": ["read"],
+                }
+            },
+            "invalid_request_action",
+        ),
+    ],
+)
+def test_a_member_of_the_wrong_type_is_refused_and_not_retried(space, body, code):
+    response = ask(space.client, **body)
+
+    assert response.status_code == 400, response.data
+    assert response.data["error"]["code"] == code
+    assert response.data["error"]["retryable"] is False
+    assert AgentRequest.objects.count() == 0
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "/v1/agents/requests/",
+        "/v1/agents/runtime/config/",
+        "/v1/agents/runtime/events/",
+    ],
+)
+def test_a_body_nested_too_deeply_is_malformed_json(space, endpoint):
+    body = '{"client": ' + "[" * 100_000 + "]" * 100_000 + "}"
+
+    response = space.client.post(endpoint, body, content_type="application/json")
+
+    assert response.status_code == 400, response.data
+    assert response.data["error"]["code"] == "parse_error"
+    assert response.data["error"]["retryable"] is False

@@ -9,12 +9,14 @@ import re
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.http import Http404
 from django.utils import timezone
+from djangorestframework_camel_case.parser import CamelCaseJSONParser
 from rest_framework import status
 from rest_framework.exceptions import (
     APIException,
     AuthenticationFailed,
     NotAuthenticated,
     NotFound,
+    ParseError,
     PermissionDenied,
     Throttled,
 )
@@ -40,6 +42,19 @@ class AgentRuntimeError(Exception):
     http_status: int = status.HTTP_400_BAD_REQUEST
     retryable: bool = False
     details: dict | None = None
+
+
+class AgentJSONParser(CamelCaseJSONParser):
+    """The Agent API's JSON parser: a body nested too deeply to read is a
+    malformed body, as any other JSON that cannot be parsed is."""
+
+    def parse(self, stream, media_type=None, parser_context=None):
+        try:
+            return super().parse(
+                stream, media_type=media_type, parser_context=parser_context
+            )
+        except RecursionError as exc:
+            raise ParseError("JSON parse error - nested too deeply") from exc
 
 
 def error_response(exc):
