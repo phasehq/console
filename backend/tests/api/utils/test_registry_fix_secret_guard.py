@@ -60,6 +60,26 @@ _MINTING_CALLS = {
         ("POST", "/api/v4/projects/42/deploy_keys/7/enable"),
         ("POST", "/api/v4/user/keys"),
         ("POST", "/api/v4/users/3/keys"),
+        # A service account's token is a personal access token by another route.
+        ("POST", "/api/v4/groups/9/service_accounts/57/personal_access_tokens"),
+        (
+            "POST",
+            "/api/v4/groups/9/service_accounts/57/personal_access_tokens/7/rotate",
+        ),
+        ("POST", "/api/v4/projects/42/service_accounts/57/personal_access_tokens"),
+        (
+            "POST",
+            "/api/v4/projects/42/service_accounts/57/personal_access_tokens/7/rotate",
+        ),
+        # A reset hands back the new token, as registering a runner does.
+        ("POST", "/api/v4/runners/12/reset_authentication_token"),
+        ("POST", "/api/v4/runners/reset_authentication_token"),
+        ("POST", "/api/v4/runners/reset_registration_token"),
+        ("POST", "/api/v4/projects/42/runners/reset_registration_token"),
+        ("POST", "/api/v4/groups/9/runners/reset_registration_token"),
+        ("POST", "/api/v4/projects/42/cluster_agents/5/tokens"),
+        # A self-managed GitLab may serve the API below a path of its own.
+        ("POST", "/gitlab/api/v4/projects/42/cluster_agents/5/tokens"),
         # A respelled path reaches the same route.
         ("POST", "/API/v4/Projects/42/access_tokens/"),
     ],
@@ -69,8 +89,20 @@ _MINTING_CALLS = {
         ("POST", "/client/v4/accounts/acc1/tokens"),
         ("PUT", "/client/v4/accounts/acc1/tokens/abc123/value"),
         ("POST", "/client/v4/accounts/acc1/r2/temp-access-credentials"),
+        ("POST", "/client/v4/accounts/acc1/access/service_tokens"),
+        ("POST", "/client/v4/zones/z1/access/service_tokens"),
+        ("POST", "/client/v4/accounts/acc1/access/service_tokens/st1/rotate"),
+        # A tunnel's token is read, not made: it is what runs the connector.
+        ("GET", "/client/v4/accounts/acc1/cfd_tunnel/t1/token"),
+        ("GET", "/client/v4/accounts/acc1/warp_connector/t1/token"),
+        ("POST", "/client/v4/accounts/acc1/stream/keys"),
     ],
-    "vercel": [("POST", "/v3/user/tokens")],
+    "vercel": [
+        ("POST", "/v3/user/tokens"),
+        ("POST", "/v1/projects/prj_1/token"),
+        # Called with an empty body, it makes a new bypass secret.
+        ("PATCH", "/v1/projects/prj_1/protection-bypass"),
+    ],
     "supabase": [("POST", "/v1/projects/abcdefghij/api-keys")],
     "github": [
         ("POST", "/app/installations/1/access_tokens"),
@@ -96,6 +128,23 @@ _MINTING_CALLS = {
         ("POST", "/api/v3/repos/acme/app/keys"),
         ("POST", "/user/keys"),
         ("POST", "/api/v3/user/keys"),
+        # GitHub answers on a repository's or an organisation's numeric id as
+        # it does on its name.
+        ("POST", "/repositories/1296269/actions/runners/registration-token"),
+        ("POST", "/repositories/1296269/actions/runners/generate-jitconfig"),
+        ("POST", "/repositories/1296269/keys"),
+        ("POST", "/organizations/9919/actions/runners/registration-token"),
+        ("POST", "/organizations/9919/actions/runners/generate-jitconfig"),
+        ("POST", "/api/v3/repositories/1296269/actions/runners/registration-token"),
+        ("POST", "/api/v3/repositories/1296269/actions/runners/generate-jitconfig"),
+        ("POST", "/api/v3/repositories/1296269/keys"),
+        ("POST", "/api/v3/organizations/9919/actions/runners/registration-token"),
+        ("POST", "/api/v3/organizations/9919/actions/runners/generate-jitconfig"),
+        ("POST", "/ghe/api/v3/repositories/1296269/keys"),
+        ("POST", "/ghe/api/v3/organizations/9919/actions/runners/registration-token"),
+        # An Enterprise Server site administrator's token to act as another user.
+        ("POST", "/api/v3/admin/users/octocat/authorizations"),
+        ("POST", "/ghe/api/v3/admin/users/octocat/authorizations"),
     ],
 }
 _OTHER_CALLS = {
@@ -110,14 +159,41 @@ _OTHER_CALLS = {
         ("DELETE", "/api/v4/projects/42/deploy_keys/7"),
         ("GET", "/api/v4/user/keys"),
         ("DELETE", "/api/v4/user/keys/7"),
+        # Making a service account hands back no token.
+        ("POST", "/api/v4/groups/9/service_accounts"),
+        ("GET", "/api/v4/groups/9/service_accounts"),
+        (
+            "DELETE",
+            "/api/v4/groups/9/service_accounts/57/personal_access_tokens/7",
+        ),
+        ("GET", "/api/v4/runners/12"),
+        ("POST", "/api/v4/runners/verify"),
+        ("POST", "/api/v4/projects/42/cluster_agents"),
+        ("GET", "/api/v4/projects/42/cluster_agents/5/tokens"),
+        ("DELETE", "/api/v4/projects/42/cluster_agents/5/tokens/1"),
     ],
     "cloudflare": [
         ("GET", "/client/v4/user/tokens"),
         ("PUT", "/client/v4/user/tokens/abc123"),
         ("GET", "/client/v4/user/tokens/verify"),
         ("POST", "/client/v4/zones/z1/dns_records"),
+        ("GET", "/client/v4/accounts/acc1/access/service_tokens"),
+        # A refresh extends a service token and hands back no secret.
+        ("POST", "/client/v4/accounts/acc1/access/service_tokens/st1/refresh"),
+        ("DELETE", "/client/v4/accounts/acc1/access/service_tokens/st1"),
+        ("GET", "/client/v4/accounts/acc1/cfd_tunnel/t1"),
+        ("GET", "/client/v4/accounts/acc1/cfd_tunnel/t1/configurations"),
+        ("POST", "/client/v4/accounts/acc1/cfd_tunnel/t1/token"),
+        ("GET", "/client/v4/accounts/acc1/stream/keys"),
+        ("DELETE", "/client/v4/accounts/acc1/stream/keys/k1"),
     ],
-    "vercel": [("GET", "/v5/user/tokens"), ("POST", "/v13/deployments")],
+    "vercel": [
+        ("GET", "/v5/user/tokens"),
+        ("POST", "/v13/deployments"),
+        ("GET", "/v9/projects/prj_1"),
+        ("POST", "/v10/projects/prj_1/env"),
+        ("GET", "/v1/projects/prj_1/token"),
+    ],
     "supabase": [
         ("GET", "/v1/projects/abcdefghij/api-keys"),
         ("POST", "/v1/projects"),
@@ -131,6 +207,13 @@ _OTHER_CALLS = {
         ("POST", "/user/repos"),
         ("GET", "/user/keys"),
         ("DELETE", "/user/keys/7"),
+        ("GET", "/repositories/1296269"),
+        ("GET", "/repositories/1296269/keys"),
+        ("POST", "/repositories/1296269/issues"),
+        ("GET", "/organizations/9919/actions/runners"),
+        ("POST", "/organizations/9919/repos"),
+        ("POST", "/api/v3/admin/users"),
+        ("DELETE", "/api/v3/admin/users/octocat/authorizations"),
     ],
 }
 
@@ -177,6 +260,24 @@ def test_the_aws_guard_stops_grafana_service_account_and_gamelift_compute_tokens
         "operation": "grafana:CreateWorkspaceServiceAccountToken",
         "services": ["grafana"],
     } in aws["secret_guard"]["paths"]
+
+
+@pytest.mark.parametrize(
+    "service,operation",
+    [
+        # A fleet instance's SSH key or password, and credentials for a
+        # session on one or for a build's upload.
+        ("gamelift", "GetInstanceAccess"),
+        ("gamelift", "GetComputeAccess"),
+        ("gamelift", "RequestUploadCredentials"),
+        ("lightsail", "GetRelationalDatabaseMasterUserPassword"),
+        ("lightsail", "CreateContainerServiceRegistryLogin"),
+    ],
+)
+def test_an_aws_operation_that_hands_back_a_credential_is_guarded(service, operation):
+    operations = REGISTRY.get_service("aws")["secret_guard"]["operations"]
+
+    assert operation in operations[service]
 
 
 def _aws_guard_stops(service, method, path, query=(), host=None):

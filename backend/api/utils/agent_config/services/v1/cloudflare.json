@@ -54,6 +54,36 @@
         "method": "POST",
         "pattern": "/client/v4/accounts/*/r2/temp-access-credentials",
         "operation": "Cloudflare R2 temporary access credentials"
+      },
+      {
+        "method": "POST",
+        "pattern": "/client/v4/accounts/*/access/service_tokens",
+        "operation": "Cloudflare Access service token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/client/v4/zones/*/access/service_tokens",
+        "operation": "Cloudflare Access service token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/client/v4/accounts/*/access/service_tokens/*/rotate",
+        "operation": "Cloudflare Access service token rotation"
+      },
+      {
+        "method": "GET",
+        "pattern": "/client/v4/accounts/*/cfd_tunnel/*/token",
+        "operation": "Cloudflare Tunnel token"
+      },
+      {
+        "method": "GET",
+        "pattern": "/client/v4/accounts/*/warp_connector/*/token",
+        "operation": "Cloudflare WARP Connector token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/client/v4/accounts/*/stream/keys",
+        "operation": "Cloudflare Stream signing key"
       }
     ]
   },
