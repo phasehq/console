@@ -17,6 +17,7 @@ from api.utils.access.roles import (
     normalize_custom_role_permissions,
     validate_custom_role_permissions,
 )
+from api.utils.agents import retire_unusable_agent_tokens
 from api.utils.audit_logging import log_audit_event, get_actor_info_from_graphql
 from api.utils.rest import get_resolver_request_meta
 from backend.graphene.types import NetworkAccessPolicyType, RoleType, IdentityType
@@ -182,6 +183,9 @@ class UpdateCustomRoleMutation(graphene.Mutation):
             role.color = color
             role.permissions = permissions
             role.save()
+            # Agent tokens its holders can no longer use are retired with the
+            # change, so giving the permission back does not revive them.
+            retire_unusable_agent_tokens(role=role)
 
         actor_type, actor_id, actor_metadata = get_actor_info_from_graphql(info, organisation=organisation)
         ip_address, user_agent = get_resolver_request_meta(info.context)

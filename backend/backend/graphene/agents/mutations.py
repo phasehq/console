@@ -81,6 +81,7 @@ from api.utils.agents import (
     create_agent_with_default_workflow,
     create_agent_workflow,
     mint_agent_token,
+    retire_unusable_agent_tokens,
     retire_unused_setup_connection,
 )
 from api.utils.agent_request_reviewers import (
@@ -624,6 +625,12 @@ def _membership_workflows(agent, workflow_ids, actor, *, held=(), lock=False):
 
 
 def _set_membership_workflows(membership, workflows, assigned_by):
+    # A token the member minted here and cannot use as things stand (minted
+    # under a role with access to every Agent, since changed) is retired before
+    # any Workflow is added: being assigned gives access, never an old token.
+    retire_unusable_agent_tokens(
+        member=membership.member, agent_id=membership.agent_id
+    )
     selected_ids = {str(workflow.id) for workflow in workflows}
     existing = list(
         AgentWorkflowMembership.objects.select_for_update().filter(

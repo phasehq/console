@@ -36,6 +36,7 @@ from api.utils.access.permissions import (
     user_has_permission,
 )
 from api.utils.access.roles import OWNER_ROLE_KEY, role_has_managed_key
+from api.utils.agents import retire_unusable_agent_tokens
 from api.utils.audit_logging import log_audit_event, get_actor_info, get_member_display_name
 from api.utils.crypto import decrypt_asymmetric, get_server_keypair
 from api.utils.environments import _ed25519_pk_to_curve25519, _wrap_env_secrets_for_key
@@ -338,6 +339,9 @@ class PublicMemberDetailView(APIView):
         old_role_name = member.role.name
         member.role = new_role
         member.save()
+        # Tokens the member minted under the old role and cannot use under the
+        # new one are retired now, so no later change brings them back.
+        retire_unusable_agent_tokens(member=member)
 
         actor_type, actor_id, actor_meta = get_actor_info(request)
         ip_address, user_agent = get_resolver_request_meta(request)

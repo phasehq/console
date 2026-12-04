@@ -23,6 +23,7 @@ from api.utils.access.roles import (
     validate_custom_role_permissions as _validate_permissions,
     prune_retired_permissions,
 )
+from api.utils.agents import retire_unusable_agent_tokens
 from api.utils.audit_logging import log_audit_event, get_actor_info, build_change_values
 from api.utils.rest import (
     METHOD_TO_ACTION,
@@ -383,6 +384,10 @@ class PublicRoleDetailView(APIView):
                 role.permissions = permissions
 
             role.save()
+            if permissions is not None:
+                # Agent tokens its holders can no longer use are retired with
+                # the change, so giving the permission back does not revive them.
+                retire_unusable_agent_tokens(role=role)
 
         # Audit log
         if old_values:

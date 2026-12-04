@@ -18,7 +18,11 @@ from api.models import (
     Organisation,
     OrganisationMember,
 )
-from api.utils.access.permissions import role_has_global_access, role_has_permission
+from api.utils.access.permissions import (
+    account_can_access_workflow,
+    role_has_global_access,
+    role_has_permission,
+)
 from api.utils.crypto import (
     ed25519_to_kx,
     random_hex,
@@ -176,6 +180,44 @@ def retire_member_agent_authentication(
         updated_at=now,
         wrapped_key_share="",
     )
+
+
+@transaction.atomic
+def retire_unusable_agent_tokens(*, member=None, role=None, agent_id=None):
+    """Retire the live Agent tokens whose creator can no longer run their
+    Workflow, among those ``member`` minted, the holders of ``role`` minted,
+    or both narrowed to one Agent.
+
+    A token is checked against its creator each time it is used, so one whose
+    creator lost the access it needs already fails. Retiring it when that
+    access is lost, and again before any is given back, keeps it from working
+    a second time: the member mints a new one. Returns how many were retired.
+    """
+
+    tokens = AgentToken.objects.filter(
+        deleted_at__isnull=True, created_by__isnull=False
+    ).select_related("created_by__role", "workflow__agent")
+    if member is not None:
+        tokens = tokens.filter(created_by_id=member.id)
+    if role is not None:
+        tokens = tokens.filter(created_by__role_id=role.id)
+    if agent_id is not None:
+        tokens = tokens.filter(workflow__agent_id=agent_id)
+
+    retired = 0
+    decided = set()
+    for token in tokens:
+        key = (token.created_by_id, token.workflow_id)
+        if key in decided:
+            continue
+        decided.add(key)
+        if not account_can_access_workflow(
+            token.created_by, token.workflow, "create", resource="AgentSessions"
+        ):
+            retired += retire_member_agent_authentication(
+                member_id=token.created_by_id, workflow_id=token.workflow_id
+            )
+    return retired
 
 
 @transaction.atomic
