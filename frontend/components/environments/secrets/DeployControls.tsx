@@ -903,8 +903,9 @@ const PendingChanges = ({ deploying, ...props }: ChoiceProps & { deploying: bool
         leaveFrom="opacity-100"
         leaveTo="opacity-0"
       >
-        {/* The top padding bridges the gap, so moving onto the card keeps it open */}
-        <div className="absolute right-0 top-full z-50 pt-2">
+        {/* The top padding bridges the gap, so moving onto the card keeps it open. A phone has
+            no hover: a tap opens the dialog */}
+        <div className="absolute right-0 top-full z-50 pt-2 max-md:hidden">
           <div className={clsx(PANEL, '!w-[min(28rem,calc(100vw-2rem))]')}>
             <ChangesCard
               {...props}
@@ -1076,27 +1077,40 @@ export const DeployControls = ({
   )
 
   return (
-    <div className="flex min-w-0 items-center justify-end">
+    <>
+      {/* Outside the controls, which a phone hides: a live region that only just appeared can
+          go unannounced */}
       <span role="status" aria-live="polite" className="sr-only">
         {announcement}
       </span>
-      <Transition
-        show={Boolean(line)}
-        enter="transition-opacity duration-200"
-        enterFrom="opacity-0"
-        enterTo="opacity-100"
-        leave="transition-opacity duration-150"
-        leaveFrom="opacity-100"
-        leaveTo="opacity-0"
+      <div
+        className={clsx(
+          'flex min-w-0 items-center justify-end',
+          // On a phone it floats above the tab bar while there's a deploy to make or follow, and
+          // is gone otherwise: the toolbar there has no room for a settled pill
+          pending || following || unread
+            ? 'max-md:fixed max-md:bottom-[calc(var(--mobile-tabbar-height)+1rem)] max-md:right-4 max-md:z-30 max-md:gap-1 max-md:rounded-full max-md:bg-white max-md:p-1 max-md:shadow-lg max-md:ring-1 max-md:ring-neutral-500/20 dark:max-md:bg-zinc-900'
+            : 'max-md:hidden'
+        )}
       >
-        <div className="flex min-w-0 items-center text-xs lg:pr-2">
-          {line ?? lastLine.current}
+        <Transition
+          show={Boolean(line)}
+          enter="transition-opacity duration-200"
+          enterFrom="opacity-0"
+          enterTo="opacity-100"
+          leave="transition-opacity duration-150"
+          leaveFrom="opacity-100"
+          leaveTo="opacity-0"
+        >
+          <div className="flex min-w-0 items-center text-xs lg:pr-2">
+            {line ?? lastLine.current}
+          </div>
+        </Transition>
+        {/* A fixed slot, so the count beside the resizing button stays put */}
+        <div className="flex min-w-[8.625rem] shrink-0 justify-end max-md:min-w-0 lg:min-w-[8.75rem]">
+          <Pill tone={pending ? 'primary' : 'quiet'}>{face}</Pill>
         </div>
-      </Transition>
-      {/* A fixed slot, so the count beside the resizing button stays put */}
-      <div className="flex min-w-[8.625rem] shrink-0 justify-end lg:min-w-[8.75rem]">
-        <Pill tone={pending ? 'primary' : 'quiet'}>{face}</Pill>
       </div>
-    </div>
+    </>
   )
 }

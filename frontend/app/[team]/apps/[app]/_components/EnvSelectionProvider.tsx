@@ -15,6 +15,7 @@ import { EnvironmentType } from '@/apollo/graphql'
 import { ENV_SELECTION_PARAM } from '@/utils/appLinks'
 
 const storageKey = (appId: string) => `phase-env-selection-${appId}`
+const phoneStartKey = (appId: string) => `phase-env-phone-start-${appId}`
 
 const readStorage = (appId: string): string[] | null => {
   if (typeof window === 'undefined') return null
@@ -101,6 +102,11 @@ type EnvSelectionContextType = {
   /** How many other envs `soloEnv` brings back once this env is the only one shown */
   restoreCount: (envId: string, allEnvIds: string[]) => number
   showAllEnvs: () => void
+  /**
+   * Narrows the selection to its first env, the first time a phone opens the app: once per app,
+   * and never over a link's envs. The others come back from the Environments menu
+   */
+  startOnOneEnv: (allEnvIds: string[]) => void
   /** Carries an env selection from the URL onto an in-app link */
   withEnvSelection: (href: string) => string
 }
@@ -111,6 +117,7 @@ const EnvSelectionContext = createContext<EnvSelectionContextType>({
   soloEnv: () => {},
   restoreCount: () => 0,
   showAllEnvs: () => {},
+  startOnOneEnv: () => {},
   withEnvSelection: (href) => href,
 })
 
@@ -221,6 +228,26 @@ export const EnvSelectionProvider = ({
     apply(null)
   }, [apply])
 
+  // Also kept in memory: where storage can't remember it, a choice made since must still stand
+  const startedRef = useRef(new Set<string>())
+  const startOnOneEnv = useCallback(
+    (allEnvIds: string[]) => {
+      if (startedRef.current.has(appId)) return
+      startedRef.current.add(appId)
+      if (urlSelection) return
+      try {
+        if (localStorage.getItem(phoneStartKey(appId))) return
+        localStorage.setItem(phoneStartKey(appId), '1')
+      } catch {
+        // Storage can be unavailable: then once per visit
+      }
+      const shown = shownOf(allEnvIds)
+      // As a tap on its name in the Environments menu would: tapping it again shows the rest
+      if (shown.length > 1) soloEnv(shown[0], allEnvIds)
+    },
+    [appId, urlSelection, shownOf, soloEnv]
+  )
+
   const withEnvSelection = useCallback(
     (href: string) => {
       if (!urlSelection) return href
@@ -239,6 +266,7 @@ export const EnvSelectionProvider = ({
       soloEnv,
       restoreCount,
       showAllEnvs,
+      startOnOneEnv,
       withEnvSelection,
     }),
     [
@@ -247,6 +275,7 @@ export const EnvSelectionProvider = ({
       soloEnv,
       restoreCount,
       showAllEnvs,
+      startOnOneEnv,
       withEnvSelection,
     ]
   )

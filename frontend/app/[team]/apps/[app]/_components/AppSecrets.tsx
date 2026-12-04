@@ -506,6 +506,7 @@ export const AppSecrets = ({
     soloEnv,
     restoreCount,
     showAllEnvs,
+    startOnOneEnv,
     withEnvSelection,
   } = useEnvSelection()
 
@@ -564,6 +565,15 @@ export const AppSecrets = ({
 
   const allEnvIdsKey = orderedEnvironments.map((env) => env.id).join(',')
   const allEnvIds = useMemo(() => (allEnvIdsKey ? allEnvIdsKey.split(',') : []), [allEnvIdsKey])
+
+  // A phone starts on one env, judged once as the envs first load: the others page sideways
+  // once shown again
+  const startedRef = useRef(false)
+  useEffect(() => {
+    if (startedRef.current || allEnvIds.length === 0) return
+    startedRef.current = true
+    if (window.innerWidth < PHONE_MAX) startOnOneEnv(allEnvIds)
+  }, [allEnvIds, startOnOneEnv])
 
   // An env that is scheduled for deletion keeps a slim column where it stood, to restore it from
   const deletedEnvs = useDeletedEnvironments(app, userCanReadEnvironments)
@@ -2808,7 +2818,8 @@ export const AppSecrets = ({
             </div>
           </div>
 
-          <div className="flex min-w-0 items-center sm:pr-4 md:ml-auto">
+          {/* No box on a phone, where the controls float or are gone */}
+          <div className="flex min-w-0 items-center max-md:contents sm:pr-4 md:ml-auto">
             <DeployControls {...deployControls} />
           </div>
         </div>
@@ -2906,7 +2917,7 @@ export const AppSecrets = ({
             // While loading, the real controls hold their places, switched off; a deploy replaces what they'd edit
             inert={loadingGrid || savingAndFetching}
             className={clsx(
-              'flex flex-col gap-2 [container-type:inline-size] lg:flex-row lg:items-center lg:justify-between',
+              'flex flex-col gap-2 [container-type:inline-size] max-md:flex-row max-md:items-center max-md:justify-between lg:flex-row lg:items-center lg:justify-between',
               loadingGrid && 'opacity-60'
             )}
           >
@@ -2925,7 +2936,8 @@ export const AppSecrets = ({
                 </div>
               </Button>
 
-              <label className="flex items-center gap-2 sm:pl-2 sm:border-l border-neutral-500/20 cursor-pointer select-none">
+              {/* A phone has no hover */}
+              <label className="flex items-center gap-2 sm:pl-2 sm:border-l border-neutral-500/20 cursor-pointer select-none max-md:hidden">
                 <Switch
                   checked={revealOnHover}
                   onChange={setRevealOnHover}
@@ -3022,6 +3034,8 @@ export const AppSecrets = ({
             ref={gridScrollerRef}
             className={clsx(
               'isolate min-h-0 flex-1 overflow-auto [container-type:size]',
+              // Room to scroll the last row clear of a phone's floating deploy controls
+              'max-md:pb-14',
               // A phone with several envs pages through them: a swipe comes to rest with one env
               // beside the key column, or a slim column at the right edge. Firefox skips a snap
               // area that's out of view up or down, and the header row sits in the top scroll
@@ -3031,11 +3045,12 @@ export const AppSecrets = ({
             )}
             data-paged={layout.envColumnWidth ? '' : undefined}
             // Focus and scrollIntoView keep fields clear of the sticky header, the key
-            // column and the scroll-right pill
+            // column and the scroll-right pill. A phone has no pill at its right edge, and a
+            // value spans the rest of the screen: right padding would scroll it on every tap
             style={{
               scrollPaddingTop: '2.5rem',
               scrollPaddingLeft: layout.keyColumnInset,
-              scrollPaddingRight: layout.envColumnWidth ? 0 : '3rem',
+              scrollPaddingRight: viewport.width < PHONE_MAX ? 0 : '3rem',
             }}
           >
             <table

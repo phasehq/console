@@ -79,14 +79,18 @@ export const EnvironmentsMenu = ({
             </button>
           </div>
           {/* A name shows only that env; its switch shows or hides it beside the others. Each
-              lights up on its own, so a row never reads as one target */}
+              lights up on its own, so a row never reads as one target. Taller on a phone, for
+              a finger */}
           <ul>
             {environments.map((env) => {
               const checked = checkedEnvIds.has(env.id)
               const isOnlyShown = checked && checkedCount === 1
               const lockReason = isOnlyShown ? 'At least one environment stays shown' : undefined
               return (
-                <li key={env.id} className="flex items-center justify-between gap-2 py-px text-xs">
+                <li
+                  key={env.id}
+                  className="flex items-center justify-between gap-2 py-px text-xs max-md:min-h-[42px]"
+                >
                   <PopoverButton
                     as="button"
                     type="button"
@@ -99,7 +103,7 @@ export const EnvironmentsMenu = ({
                         : `Show only ${env.name}`
                     }
                     className={clsx(
-                      'flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left transition-colors focus:outline-none',
+                      'flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left transition-colors focus:outline-none max-md:self-stretch',
                       isOnlyShown
                         ? 'cursor-default'
                         : clsx(
@@ -122,7 +126,7 @@ export const EnvironmentsMenu = ({
                       if (!lockReason) onToggle(env.id)
                     }}
                     className={clsx(
-                      'mr-0.5 flex shrink-0 rounded-full p-1 transition-colors',
+                      'mr-0.5 flex shrink-0 rounded-full p-1 transition-colors max-md:p-2',
                       lockReason ? 'cursor-not-allowed' : clsx('cursor-pointer', MENU_LIT_ON_HOVER)
                     )}
                   >
@@ -145,7 +149,7 @@ export const EnvironmentsMenu = ({
                 type="button"
                 onClick={onNewEnvironment}
                 className={clsx(
-                  'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-emerald-700 transition-colors focus:outline-none dark:text-emerald-400',
+                  'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-emerald-700 transition-colors focus:outline-none max-md:py-3 dark:text-emerald-400',
                   MENU_LIT_ON_HOVER,
                   'data-[focus]:bg-zinc-100 dark:data-[focus]:bg-zinc-700'
                 )}

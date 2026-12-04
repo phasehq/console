@@ -93,4 +93,47 @@ describe('EnvSelectionProvider', () => {
     await act(async () => selection.soloEnv('dev', ALL))
     expect(selection.selectedEnvIds).toEqual(['dev'])
   })
+
+  describe('starting a phone on one environment', () => {
+    // A fresh page: the provider forgets what it did, storage doesn't
+    const reopen = (key: string) =>
+      act(async () =>
+        root.render(
+          <EnvSelectionProvider key={key} appId="app-1">
+            <Probe />
+          </EnvSelectionProvider>
+        )
+      )
+
+    it('narrows to the first environment shown, with the way back to the others', async () => {
+      await act(async () => selection.startOnOneEnv(ALL))
+      expect(selection.selectedEnvIds).toEqual(['staging'])
+      expect(selection.restoreCount('staging', ALL)).toBe(1)
+      await act(async () => selection.soloEnv('staging', ALL))
+      expect(selection.selectedEnvIds).toEqual(['prod', 'staging'])
+    })
+
+    it('does so once per app: environments shown again since stay shown', async () => {
+      await act(async () => selection.startOnOneEnv(ALL))
+      await act(async () => selection.showAllEnvs())
+      await act(async () => selection.startOnOneEnv(ALL))
+      expect(selection.selectedEnvIds).toBeNull()
+
+      await reopen('later')
+      await act(async () => selection.startOnOneEnv(ALL))
+      expect(selection.selectedEnvIds).toBeNull()
+    })
+
+    it("leaves a link's environments as they are, and starts on one the next time", async () => {
+      window.history.replaceState(null, '', '/acme/apps/app-1?envs=dev,prod')
+      await reopen('link')
+      await act(async () => selection.startOnOneEnv(ALL))
+      expect(selection.selectedEnvIds).toEqual(['dev', 'prod'])
+
+      window.history.replaceState(null, '', '/acme/apps/app-1')
+      await reopen('later')
+      await act(async () => selection.startOnOneEnv(ALL))
+      expect(selection.selectedEnvIds).toEqual(['staging'])
+    })
+  })
 })

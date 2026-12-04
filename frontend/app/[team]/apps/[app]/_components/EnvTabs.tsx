@@ -291,7 +291,12 @@ export const EnvTabStrip = ({
   }, [environments, activeId, dirtyEnvIds])
 
   return (
-    <div ref={rowRef} className="relative flex h-9 min-w-0 flex-1 items-stretch">
+    // A phone's column is narrower than the open tab and "+N more" together: there the strip
+    // scrolls on its own, rather than make the grid scroll sideways
+    <div
+      ref={rowRef}
+      className="relative flex h-9 min-w-0 flex-1 items-stretch max-md:overflow-x-auto max-md:[scrollbar-width:none]"
+    >
       {environments
         .filter((env) => !folded.includes(env.id))
         .map((env) =>
@@ -327,23 +332,25 @@ export const EnvTabStrip = ({
           />
         </div>
       )}
-      {/* The closed tabs at their own widths, out of sight, to work out which fit */}
+      {/* The closed tabs at their own widths, out of sight, to work out which fit. Clipped, so
+          they add nothing to what scrolls */}
       <div
-        ref={measureRef}
         aria-hidden
         inert
-        className="pointer-events-none invisible absolute left-0 top-0 flex h-9 items-center"
+        className="pointer-events-none invisible absolute inset-0 overflow-hidden"
       >
-        {closed.map((env) => (
-          <div key={env.id} data-env-id={env.id} className="flex shrink-0">
-            <InactiveEnvTab
-              env={env}
-              onShowOnly={onShowOnly}
-              onToggle={onToggle}
-              dirty={dirtyEnvIds?.has(env.id)}
-            />
-          </div>
-        ))}
+        <div ref={measureRef} className="absolute left-0 top-0 flex h-9 items-center">
+          {closed.map((env) => (
+            <div key={env.id} data-env-id={env.id} className="flex shrink-0">
+              <InactiveEnvTab
+                env={env}
+                onShowOnly={onShowOnly}
+                onToggle={onToggle}
+                dirty={dirtyEnvIds?.has(env.id)}
+              />
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   )
