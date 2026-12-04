@@ -32,6 +32,7 @@ import {
   CellMenu,
   CellMenuDivider,
   CellMenuItem,
+  LONG_PRESS_FIELD,
   useCellMenu,
   useContextMenuOpener,
   useWidthVar,
@@ -234,7 +235,7 @@ const EnvValueCellBase = ({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const menu = useCellMenu()
   const moreRef = useRef<HTMLButtonElement>(null)
-  const contextMenu = useContextMenuOpener(menu, textareaRef)
+  const contextMenu = useContextMenuOpener(menu, textareaRef, moreRef)
   const rootRef = useRef<HTMLDivElement>(null)
   const railRef = useRef<HTMLDivElement>(null)
   const railButtonsRef = useRef<HTMLSpanElement>(null)
@@ -440,7 +441,12 @@ const EnvValueCellBase = ({
         >
           <MaskedTextarea
             ref={textareaRef}
-            className={clsx(INPUT_BASE_STYLE, tintFade(stagedForDelete || isNew || valueModified), textColor)}
+            className={clsx(
+              INPUT_BASE_STYLE,
+              LONG_PRESS_FIELD,
+              tintFade(stagedForDelete || isNew || valueModified),
+              textColor
+            )}
             value={isSealedAndSaved ? '' : value}
             onChange={(next) => {
               handleValueChange(next)

@@ -37,6 +37,7 @@ import {
   CellMenu,
   CellMenuDivider,
   CellMenuItem,
+  LONG_PRESS_FIELD,
   useCellMenu,
   useContextMenuOpener,
   useWidthVar,
@@ -195,7 +196,7 @@ const AppSecretRowComponent = ({
   const keyInputRef = useRef<HTMLInputElement>(null)
   const keyMenu = useCellMenu()
   const keyMoreRef = useRef<HTMLButtonElement>(null)
-  const keyContextMenu = useContextMenuOpener(keyMenu, keyInputRef)
+  const keyContextMenu = useContextMenuOpener(keyMenu, keyInputRef, keyMoreRef)
   const keyFieldRef = useRef<HTMLDivElement>(null)
   // Inside the key field, its marks and buttons sit over the key's end: the key stops short of
   // them, by their measured widths
@@ -348,6 +349,7 @@ const AppSecretRowComponent = ({
               disabled={stagedForDelete || !userCanUpdateSecrets}
               className={clsx(
                 KEY_INPUT_STYLE,
+                LONG_PRESS_FIELD,
                 tintFade(stagedForDelete || secretIsNew || modified),
                 keyTextColor,
                 // Medium weight + slight tracking keep JetBrains Mono legible at 12px
