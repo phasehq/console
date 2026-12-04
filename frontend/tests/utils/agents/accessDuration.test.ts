@@ -1,5 +1,6 @@
 import {
   UNTIL_REVOKED,
+  accessEndsGrantArgs,
   accessEndsValue,
   customSeconds,
   describeDuration,
@@ -52,6 +53,61 @@ describe('how long access lasts', () => {
     const future = accessEndsValue({ choice: 'custom', custom: '2099-06-15T12:00' }, NOW)
     expect(future.problem).toBe('')
     expect(future.expiresAt).toMatch(/^2099-/)
+  })
+
+  test('a choice that is not one of the offered ones is a problem, never until revoked', () => {
+    for (const choice of ['requested', 'constructor', ''])
+      expect(accessEndsValue({ choice: choice as 'requested', custom: '' }, NOW)).toEqual({
+        expiresAt: null,
+        problem: 'Choose when access ends.',
+      })
+  })
+})
+
+describe('what a new grant is sent with', () => {
+  test('until revoked sends no expiry, and a span sends a time from now', () => {
+    expect(accessEndsGrantArgs(UNTIL_REVOKED, NOW)).toEqual({ args: {}, problem: '' })
+    expect(accessEndsGrantArgs({ choice: '1h', custom: '' }, NOW)).toEqual({
+      args: { expiresAt: '2026-11-14T11:00:00.000Z' },
+      problem: '',
+    })
+  })
+
+  test('a custom time sends that time while it is still ahead', () => {
+    const custom = { choice: 'custom' as const, custom: '2026-11-14T10:05' }
+    const at = new Date(custom.custom).valueOf()
+
+    expect(accessEndsGrantArgs(custom, at - 60_000)).toEqual({
+      args: { expiresAt: new Date(at).toISOString() },
+      problem: '',
+    })
+  })
+
+  test('a custom time that has passed since it was picked sends nothing at all', () => {
+    const custom = { choice: 'custom' as const, custom: '2026-11-14T10:05' }
+    const at = new Date(custom.custom).valueOf()
+
+    // Not `{}`: that would be a grant with no expiry.
+    for (const now of [at, at + 1, at + 3600_000])
+      expect(accessEndsGrantArgs(custom, now)).toEqual({
+        args: null,
+        problem: 'Choose a time in the future.',
+      })
+  })
+
+  test('a custom time that was never filled in, or cannot be read, sends nothing', () => {
+    for (const custom of ['', 'soon'])
+      expect(accessEndsGrantArgs({ choice: 'custom', custom }, NOW)).toEqual({
+        args: null,
+        problem: 'Choose when access ends.',
+      })
+  })
+
+  test('a choice that is not one of the offered ones sends nothing', () => {
+    expect(accessEndsGrantArgs({ choice: 'requested', custom: '' }, NOW)).toEqual({
+      args: null,
+      problem: 'Choose when access ends.',
+    })
   })
 })
 

@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { useMutation } from '@apollo/client'
 import { GrantWorkflowDialog } from '@/components/agents/AgentDialogs'
 import { EditGrantExpiryDialog } from '@/components/agents/AgentGrantExtras'
+import { toLocalInputValue } from '@/utils/agents/accessDuration'
 import { buttonNamed, settle } from './customConnectionTestKit'
 
 jest.mock('@/graphql/mutations/agents/manageAgents.gql', () => ({
@@ -157,6 +158,48 @@ describe('granting a Connection to a Workflow', () => {
     expect(Date.parse((await submit()).expiresAt)).toBeGreaterThan(Date.now())
   })
 
+  test('a custom time that passes while the dialog is open is refused, not sent as no expiry', async () => {
+    await render()
+    await choose('workflow-grant-ends', 'custom')
+    const custom = container.querySelector<HTMLInputElement>('input[type="datetime-local"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        custom,
+        toLocalInputValue(new Date(Date.now() + 120_000))
+      )
+      custom.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(buttonNamed(container, 'Grant access')!.disabled).toBe(false)
+    expect(container.textContent).not.toContain('Choose a time in the future')
+
+    // Ten minutes go by with the dialog left open, then the click.
+    const later = Date.now() + 600_000
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(later)
+    try {
+      await act(async () => buttonNamed(container, 'Grant access')!.click())
+      await act(async () => {})
+
+      expect(grant).not.toHaveBeenCalled()
+      expect(container.querySelector('[role="alert"]')!.textContent).toBe(
+        'Choose a time in the future.'
+      )
+      expect(buttonNamed(container, 'Grant access')!.disabled).toBe(true)
+
+      // A new time ahead of now is granted with that time.
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          custom,
+          toLocalInputValue(new Date(later + 3600_000))
+        )
+        custom.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(buttonNamed(container, 'Grant access')!.disabled).toBe(false)
+      expect(Date.parse((await submit()).expiresAt)).toBeGreaterThan(later)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   test('access rules are not part of granting: they belong to the Connection', async () => {
     await render()
     expect(buttonNamed(container, 'Access rules')).toBeUndefined()
@@ -229,6 +272,36 @@ describe('changing when a grant ends', () => {
     })
     const variables = await save()
     expect(Date.parse(variables.expiresAt)).toBeGreaterThan(Date.now() + 23 * 3600_000)
+  })
+
+  test('a custom time that passes while the dialog is open is refused and says why', async () => {
+    await open(null)
+    await act(async () => {
+      const element = container.querySelector<HTMLSelectElement>('select')!
+      element.value = 'custom'
+      element.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const custom = container.querySelector<HTMLInputElement>('input[type="datetime-local"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        custom,
+        toLocalInputValue(new Date(Date.now() + 120_000))
+      )
+      custom.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(buttonNamed(container, 'Save')!.disabled).toBe(false)
+
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000)
+    try {
+      await act(async () => buttonNamed(container, 'Save')!.click())
+      await act(async () => {})
+
+      expect(grant).not.toHaveBeenCalled()
+      expect(container.textContent).toContain('Choose a time in the future.')
+      expect(buttonNamed(container, 'Save')!.disabled).toBe(true)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   test('starts on the end the grant has', async () => {

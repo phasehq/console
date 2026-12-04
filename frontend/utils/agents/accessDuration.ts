@@ -94,8 +94,24 @@ export const accessEndsValue = (
     return { expiresAt: new Date(at).toISOString(), problem: '' }
   }
   const preset = DURATION_CHOICES.find((choice) => choice.value === ends.choice)
-  if (!preset) return { expiresAt: null, problem: '' }
+  // Only "until revoked" may stand for no expiry.
+  if (!preset) return { expiresAt: null, problem: 'Choose when access ends.' }
   return { expiresAt: new Date(now + preset.seconds * 1000).toISOString(), problem: '' }
+}
+
+/**
+ * What an "Access ends" choice sends with a new grant: no expiry for until revoked, the
+ * time otherwise. `args` is null when the choice cannot be used, so a custom time that has
+ * passed since it was picked is refused and never sent as no expiry.
+ */
+export const accessEndsGrantArgs = (
+  ends: AccessEnds,
+  now = Date.now()
+): { args: { expiresAt?: string } | null; problem: string } => {
+  if (ends.choice === 'forever') return { args: {}, problem: '' }
+  const { expiresAt, problem } = accessEndsValue(ends, now)
+  if (!expiresAt) return { args: null, problem: problem || 'Choose when access ends.' }
+  return { args: { expiresAt }, problem: '' }
 }
 
 // --- The "Grant access for" field of an approval -------------------------
