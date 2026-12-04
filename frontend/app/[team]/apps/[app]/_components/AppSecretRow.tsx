@@ -26,7 +26,6 @@ import {
   GRID_KEY_ROW_HOVER,
   GRID_ROW_BG,
   GRID_TRAILING_CELL,
-  GRID_TRAY,
   NEW_ENV_CELL,
   GROUP_ACCENT,
   GridColumn,
@@ -38,10 +37,8 @@ import {
   CellMenu,
   CellMenuDivider,
   CellMenuItem,
-  CellActionsMode,
   useCellMenu,
   useContextMenuOpener,
-  useSelectedCell,
   useWidthVar,
 } from './CellActions'
 import { LoadingEnvCell } from './LoadingEnvCell'
@@ -75,8 +72,6 @@ interface AppSecretRowProps {
   revealedEnvIds: ReadonlySet<string>
   /** Env whose value cell should flash (deep links) */
   highlightedEnvId: string | null
-  /** Where the key's and values' actions show (?actions=) */
-  actionsMode: CellActionsMode
   /** Base app-level permissions, computed once by the grid */
   canUpdateSecrets: boolean
   canDeleteSecrets: boolean
@@ -107,7 +102,6 @@ const AppSecretRowComponent = ({
   revealOnHover,
   revealedEnvIds,
   highlightedEnvId,
-  actionsMode,
   canUpdateSecrets,
   canDeleteSecrets,
   canCreateLockbox,
@@ -122,8 +116,8 @@ const AppSecretRowComponent = ({
   logReads,
 }: AppSecretRowProps) => {
   const { activeOrganisation: organisation } = useContext(organisationContext)
-  // The key menu (tags and comment dialogs) mounts on first hover/focus, like the value menus
-  const [keyTrayMounted, setKeyTrayMounted] = useState(false)
+  // The key's buttons (tags and comment dialogs) mount on first hover/focus, like the values'
+  const [keyRailMounted, setKeyRailMounted] = useState(false)
 
   const clientByEnv = useMemo(
     () => new Map(clientAppSecret.envs.map((entry) => [entry.env.id!, entry])),
@@ -203,16 +197,12 @@ const AppSecretRowComponent = ({
   const keyMoreRef = useRef<HTMLButtonElement>(null)
   const keyContextMenu = useContextMenuOpener(keyMenu, keyInputRef)
   const keyFieldRef = useRef<HTMLDivElement>(null)
-  const { selected: keySelected, select: selectKey } = useSelectedCell(
-    keyFieldRef,
-    actionsMode === 'focus'
-  )
   // Inside the key field, its marks and buttons sit over the key's end: the key stops short of
   // them, by their measured widths
   const keyMarksRef = useRef<HTMLDivElement>(null)
   const keyRailRef = useRef<HTMLDivElement>(null)
-  useWidthVar('--marks', keyMarksRef, keyFieldRef, actionsMode === 'inline')
-  useWidthVar('--rail', keyRailRef, keyFieldRef, actionsMode === 'inline' && keyTrayMounted)
+  useWidthVar('--marks', keyMarksRef, keyFieldRef, true)
+  useWidthVar('--rail', keyRailRef, keyFieldRef, keyRailMounted)
 
   // Focus new keys right away (imports arrive in bulk, so they don't steal focus)
   useEffect(() => {
@@ -240,8 +230,8 @@ const AppSecretRowComponent = ({
     [updateTags, updateComment]
   )
 
-  // Tags, comment and delete, as each layout shows them
-  const keyActions = (labelFrom: LabelFrom, withDelete = true) => (
+  // Tags and comment, in the key's buttons and its menu
+  const keyActions = (labelFrom: LabelFrom) => (
     <>
       {organisation && (
         <TagsDialog
@@ -268,25 +258,6 @@ const AppSecretRowComponent = ({
           labelFrom={labelFrom}
           size="sm"
         />
-      )}
-      {withDelete && userCanDeleteSecrets && (
-        <Button
-          title={
-            stagedForDelete
-              ? 'Restore this secret'
-              : inHiddenEnvs
-                ? 'Delete this secret from the shown environments'
-                : 'Delete this secret'
-          }
-          variant="danger"
-          size="sm"
-          tabIndex={-1}
-          onClick={() => deleteKey(clientAppSecret.id)}
-        >
-          <span className="flex h-5 items-center">
-            {stagedForDelete ? <FaUndo /> : <FaTrashAlt />}
-          </span>
-        </Button>
       )}
     </>
   )
@@ -364,19 +335,12 @@ const AppSecretRowComponent = ({
                 ? 'ring-1 ring-red-500'
                 : isDuplicate
                   ? 'ring-1 ring-amber-500'
-                  : 'ring-zinc-500 focus-within:ring-1',
-              // Still lit while one of its dialogs has the focus
-              keySelected && 'bg-zinc-200 ring-1 dark:bg-zinc-700'
+                  : 'ring-zinc-500 focus-within:ring-1'
             )}
             ref={keyFieldRef}
-            onMouseEnter={() => setKeyTrayMounted(true)}
-            onFocus={() => {
-              setKeyTrayMounted(true)
-              selectKey()
-            }}
-            // A click on a key that can't be edited still selects it
-            tabIndex={actionsMode === 'focus' ? -1 : undefined}
-            {...(actionsMode === 'inline' ? keyContextMenu : {})}
+            onMouseEnter={() => setKeyRailMounted(true)}
+            onFocus={() => setKeyRailMounted(true)}
+            {...keyContextMenu}
           >
             <input
               ref={keyInputRef}
@@ -387,31 +351,26 @@ const AppSecretRowComponent = ({
                 keyTextColor,
                 // Medium weight + slight tracking keep JetBrains Mono legible at 12px
                 'font-medium tracking-wide',
-                actionsMode === 'inline' &&
-                  'pr-[calc(var(--marks,0px)+0.5rem)] group-focus-within/key:pr-[calc(var(--rail,0px)+0.25rem)]'
+                'pr-[calc(var(--marks,0px)+0.5rem)] group-focus-within/key:pr-[calc(var(--rail,0px)+0.25rem)]'
               )}
               value={clientAppSecret.key}
               onChange={handleUpdateKey}
               onBlur={() => {
                 // Back to the key's start once editing ends
-                if (actionsMode === 'inline' && keyInputRef.current)
-                  keyInputRef.current.scrollLeft = 0
+                if (keyInputRef.current) keyInputRef.current.scrollLeft = 0
               }}
               onKeyDown={(e) => {
-                // Skip the hover menu's controls, like the single-env key field
+                // Skip the key's buttons, like the single-env key field
                 if (e.key === 'Tab' && !e.shiftKey && focusNextGridField(e.currentTarget))
                   e.preventDefault()
               }}
               title={isDuplicate ? 'Another secret uses this key in the same environment' : undefined}
             />
 
+            {/* On the key's line, however tall the row */}
             <div
               ref={keyMarksRef}
-              className={clsx(
-                'pointer-events-none absolute right-1 flex items-center gap-1 text-2xs opacity-100 group-focus-within/key:opacity-0 group-hover/key:opacity-0',
-                // On the key's line, however tall the row
-                actionsMode === 'inline' ? 'top-0 h-9' : 'top-1/2 -translate-y-1/2'
-              )}
+              className="pointer-events-none absolute right-1 top-0 flex h-9 items-center gap-1 text-2xs opacity-100 group-focus-within/key:opacity-0 group-hover/key:opacity-0"
             >
               <div className="flex items-center gap-0.5">
                 {secretTags.map((tag) => (
@@ -421,24 +380,9 @@ const AppSecretRowComponent = ({
               {secretComment.length > 0 && <FaHashtag className="text-emerald-500" />}
             </div>
 
-            {/* Rises above the row on hover so it never covers the key. The key column
-                hugs its content, so the menu may overhang into the first env column */}
-            {actionsMode === 'tray' && keyTrayMounted && (
-              <div
-                className={clsx(
-                  'absolute bottom-full left-0 flex w-max min-w-full items-center gap-1 font-sans',
-                  GRID_TRAY,
-                  // Hidden, it sits over the key — it must not take clicks meant for the field
-                  'pointer-events-none translate-y-full opacity-0 transition ease group-focus-within/key:pointer-events-auto group-focus-within/key:translate-y-0 group-focus-within/key:opacity-100 group-hover/key:pointer-events-auto group-hover/key:translate-y-0 group-hover/key:opacity-100'
-                )}
-              >
-                {keyActions('2xl')}
-              </div>
-            )}
-
             {/* Inside the key field, where its tag and comment marks sit; the rest in its menu. As
                 wide as the field, it measures it: a narrow key column keeps only ⋯ */}
-            {actionsMode === 'inline' && keyTrayMounted && (
+            {keyRailMounted && (
               <div className="pointer-events-none absolute inset-x-1 top-0 flex h-9 items-center justify-end font-sans [container-type:inline-size]">
                 <div
                   ref={keyRailRef}
@@ -452,7 +396,7 @@ const AppSecretRowComponent = ({
                   )}
                 >
                   <span className="hidden items-center gap-px [@container_(min-width:12rem)]:flex">
-                    {keyActions('never', false)}
+                    {keyActions('never')}
                   </span>
                   {/* Too narrow for tags and comment: their marks stay, beside ⋯ */}
                   {(secretTags.length > 0 || secretComment.length > 0) && (
@@ -487,55 +431,43 @@ const AppSecretRowComponent = ({
                 </div>
               </div>
             )}
-            {actionsMode === 'inline' && (
-              <CellMenu menu={keyMenu} label={clientAppSecret.key || 'Key'} anchorRef={keyMoreRef}>
+            <CellMenu menu={keyMenu} label={clientAppSecret.key || 'Key'} anchorRef={keyMoreRef}>
+              <CellMenuItem
+                icon={FaCopy}
+                label="Copy key"
+                onClick={() =>
+                  navigator.clipboard
+                    .writeText(clientAppSecret.key)
+                    .then(() => toast.info('Copied', { autoClose: 1500 }))
+                }
+              />
+              {/* Also here for a key column too narrow to show them */}
+              {keyActions('always')}
+              {!isRotating && (
                 <CellMenuItem
-                  icon={FaCopy}
-                  label="Copy key"
-                  onClick={() =>
-                    navigator.clipboard
-                      .writeText(clientAppSecret.key)
-                      .then(() => toast.info('Copied', { autoClose: 1500 }))
-                  }
+                  icon={selected ? FaCheckSquare : FaRegSquare}
+                  label={selected ? 'Deselect' : 'Select'}
+                  onClick={() => toggleSelected(clientAppSecret.id, false)}
                 />
-                {/* Also here for a key column too narrow to show them */}
-                {keyActions('always', false)}
-                {!isRotating && (
+              )}
+              {userCanDeleteSecrets && (
+                <>
+                  <CellMenuDivider />
                   <CellMenuItem
-                    icon={selected ? FaCheckSquare : FaRegSquare}
-                    label={selected ? 'Deselect' : 'Select'}
-                    onClick={() => toggleSelected(clientAppSecret.id, false)}
+                    icon={stagedForDelete ? FaUndo : FaTrashAlt}
+                    label={
+                      stagedForDelete
+                        ? 'Restore secret'
+                        : inHiddenEnvs
+                          ? 'Delete from shown environments'
+                          : 'Delete secret'
+                    }
+                    onClick={() => deleteKey(clientAppSecret.id)}
+                    danger
                   />
-                )}
-                {userCanDeleteSecrets && (
-                  <>
-                    <CellMenuDivider />
-                    <CellMenuItem
-                      icon={stagedForDelete ? FaUndo : FaTrashAlt}
-                      label={stagedForDelete ? 'Restore secret' : 'Delete secret'}
-                      onClick={() => deleteKey(clientAppSecret.id)}
-                      danger
-                    />
-                  </>
-                )}
-              </CellMenu>
-            )}
-
-            {/* Under the key once it's clicked, in the cell's flow. Pressing a button keeps the
-                focus in the field (see the value cell's bar) */}
-            {actionsMode === 'focus' && keyTrayMounted && (
-              <div
-                className={clsx(
-                  'flex-wrap items-center gap-1 pb-0.5 pt-1 font-sans',
-                  keySelected ? 'flex' : 'hidden'
-                )}
-                onMouseDown={(e) => {
-                  if (e.currentTarget.contains(e.target as Node)) e.preventDefault()
-                }}
-              >
-                {keyActions('always')}
-              </div>
-            )}
+                </>
+              )}
+            </CellMenu>
 
             {renameSkipsEnvs.length > 0 && (
               <div
@@ -576,7 +508,6 @@ const AppSecretRowComponent = ({
               envRevealed={revealedEnvIds.has(env.id)}
               revealOnHover={revealOnHover}
               highlighted={highlightedEnvId === env.id}
-              actionsMode={actionsMode}
               canUpdateSecrets={canUpdateSecrets}
               canDeleteSecrets={canDeleteSecrets}
               canCreateLockbox={canCreateLockbox}
@@ -633,7 +564,6 @@ const areAppSecretRowsEqual = (prev: AppSecretRowProps, next: AppSecretRowProps)
   prev.revealOnHover === next.revealOnHover &&
   prev.revealedEnvIds === next.revealedEnvIds &&
   prev.highlightedEnvId === next.highlightedEnvId &&
-  prev.actionsMode === next.actionsMode &&
   prev.canUpdateSecrets === next.canUpdateSecrets &&
   prev.canDeleteSecrets === next.canDeleteSecrets &&
   prev.canCreateLockbox === next.canCreateLockbox &&

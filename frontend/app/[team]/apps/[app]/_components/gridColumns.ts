@@ -20,8 +20,8 @@ export const GRID_CELL_BASE = 'h-full p-0 border-b border-r border-neutral-500/2
 export const GRID_ROW_BG = 'bg-zinc-100 dark:bg-zinc-800'
 /** A row's key cell lights up while any cell in the row is hovered (rows are `group`s) */
 export const GRID_KEY_ROW_HOVER = 'group-hover:bg-zinc-200 dark:group-hover:bg-zinc-700'
-/** Sticky first column (pair with a background); raised while active so its hover menu can rise over the header */
-export const GRID_KEY_CELL = 'sticky left-0 z-30 border-l hover:z-[45] focus-within:z-[45]'
+/** Sticky first column (pair with a background) */
+export const GRID_KEY_CELL = 'sticky left-0 z-30 border-l'
 /** The last column, after the envs: the new-environment column (`NEW_ENV_CELL`) */
 export const GRID_TRAILING_CELL = 'border-l !border-r-0'
 /** Marks the cells of the new-environment column: the grid opens the dialog from any of them */
@@ -29,9 +29,6 @@ export const NEW_ENV_CELL = { 'data-new-env-cell': '' }
 /** The lane of an env that is scheduled for deletion: struck out, as nothing in it can be read or edited */
 export const GRID_DELETED_LANE =
   'bg-[repeating-linear-gradient(135deg,transparent_0_5px,rgb(113_113_122/0.22)_5px_6px)] dark:bg-[repeating-linear-gradient(135deg,transparent_0_5px,rgb(255_255_255/0.09)_5px_6px)]'
-/** A field's hover menu: the hovered field's own fill, lifted off the row it covers */
-export const GRID_TRAY =
-  'rounded-t-md border border-b-0 border-neutral-500/20 bg-zinc-200 p-1 shadow-[0_-6px_16px_-6px_rgb(0_0_0/0.3)] dark:bg-zinc-700'
 
 /** Line down the left of a rotating/dynamic group, from its header through its rows */
 export const GROUP_ACCENT =
@@ -39,8 +36,7 @@ export const GROUP_ACCENT =
 
 // Widths in rem
 const KEY_MIN_SINGLE = 10
-// Env columns always fit their value's hover menu (seven buttons at most): icon-only
-// below xl, labelled (History, Override, Copy) from xl up
+// Env columns' least widths, wider from xl up: room to read a value beside its buttons
 const ENV_MIN = 19.5
 const ENV_MIN_XL = 28
 // About as wide as a row is tall
@@ -69,8 +65,8 @@ const SANS_CHAR_EM = 0.6
 const KEY_CELL_CHROME_REM = 3.75
 // Chevron, folder icon, gaps and padding
 const FOLDER_CELL_CHROME_REM = 3.25
-// The key's hover menu (type, tags, comment, delete; measured) must fit inside the column. It
-// starts after the row-number gutter and the row's folder indent; Tags and Comment gain labels at 2xl
+// The key column's floor past the row-number gutter and the row's folder indent: room for a key
+// beside its tag and comment buttons, wider at 2xl
 const KEY_MENU_REM = 13.75
 const KEY_MENU_REM_2XL = 19.875
 const KEY_MENU_INSET_REM = 1.625
@@ -112,7 +108,7 @@ export type GridLayoutInput = {
   trailingRem: number
 }
 
-/** Width the key column needs for the widest key hover menu on screen */
+/** The key column's floor for the rows on screen: their deepest indent and most tag dots */
 export const keyMenuFloorRem = (
   is2xl: boolean,
   maxTagCount: number,
@@ -165,7 +161,7 @@ export const gridLayout = ({
 
   // Table columns treat calc()/min() mixing % and lengths as auto, so each width is one unit
   if (checkedCount <= 1 && viewportWidth >= 640) {
-    // The key's third of the table must still hold its hover menu
+    // The key's third of the table keeps the key column's floor
     const minRem = Math.ceil(
       Math.max((envsRem + fixedRem) / (2 / 3), KEY_MIN_SINGLE * 3, floorRem * 3)
     )
@@ -210,8 +206,8 @@ export const gridLayout = ({
     FOLDER_CELL_CHROME_REM + longestFolderChars * fontRem * SANS_CHAR_EM
   )
   const floorPx = floorRem * rootFontPx
-  // Long keys stop at 40% of the viewport (or 30rem) so values keep room. The menu floor wins
-  // over that cap except on phones, where the menu may overhang the first env column instead.
+  // Long keys stop at 40% of the viewport (or 30rem) so values keep room. The floor wins over
+  // that cap except on phones
   const capPx = Math.min(KEY_MAX_REM * rootFontPx, 0.4 * viewportWidth)
   const fittedPx = Math.min(Math.max(contentRem * rootFontPx, floorPx), capPx)
   const keyPx = viewportWidth >= 640 ? Math.max(fittedPx, floorPx) : fittedPx

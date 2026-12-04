@@ -32,7 +32,7 @@ const HOVER_BG = 'group-hover:bg-zinc-50 dark:group-hover:bg-zinc-700/80'
 // A 24px target; four of them and their padding still sit inside the row
 const ACTION_BOX =
   'flex h-6 w-6 items-center justify-center rounded text-[11px] text-neutral-600 dark:text-neutral-400'
-// Lit a step lighter than the menu under the pointer, as the field hover menus' controls are
+// Lit a step lighter than the row under the pointer, as the fields' buttons are
 const ACTION = clsx(
   ACTION_BOX,
   'hover:bg-white/60 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-zinc-100'

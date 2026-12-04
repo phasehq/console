@@ -70,7 +70,6 @@ describe('EnvValueCell', () => {
       envRevealed={false}
       revealOnHover={false}
       highlighted={false}
-      actionsMode="tray"
       canUpdateSecrets
       canDeleteSecrets
       canCreateLockbox
@@ -108,15 +107,20 @@ describe('EnvValueCell', () => {
   })
 
   describe("the value's type", () => {
+    // In the cell's menu, which renders into the page's body
     const typeButton = (label: string) =>
-      container.querySelector<HTMLButtonElement>(`button[title="Change secret type to ${label}"]`)
-    // The menu mounts once the cell is pointed at
-    const openMenu = () =>
-      act(async () => {
+      document.querySelector<HTMLButtonElement>(`button[title="Change secret type to ${label}"]`)
+    // Its buttons mount once the cell is pointed at; the type is in the menu ⋯ opens
+    const openMenu = async () => {
+      await act(async () => {
         container
           .querySelector('.group\\/cell')!
           .dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
       })
+      await act(async () =>
+        container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click()
+      )
+    }
 
     it('is set for this env alone, from its menu', async () => {
       await render(saved('s3cret'), saved('s3cret'))

@@ -14,16 +14,6 @@ import clsx from 'clsx'
 import { IconType } from 'react-icons'
 import { MENU_SURFACE } from '@/components/common/menuStyles'
 
-/**
- * Where a key's and a value's actions show, a prototype switch (?actions=): the menu that rises
- * over the row above on hover (tray), the frequent ones inside the cell and the rest in a menu
- * (inline), or a toolbar under the field once it is clicked (focus).
- */
-export type CellActionsMode = 'tray' | 'inline' | 'focus'
-
-export const parseCellActionsMode = (param: string | null | undefined): CellActionsMode =>
-  param === 'inline' || param === 'focus' ? param : 'tray'
-
 type MenuPlace = { x: number; y: number; alignRight: boolean; anchorTop?: number }
 
 /** A cell's menu, opened from its ⋯ button or at the pointer by a right-click */
@@ -186,39 +176,6 @@ export const useContextMenuOpener = (
       menu.openAt(e.clientX, e.clientY)
     },
   }
-}
-
-/**
- * Focus layout: the cell clicked last stays selected, its bar open, until focus or a click lands
- * elsewhere. Its dialogs and menus don't count: they render outside it, and a dialog hands the
- * focus back to its button, which must still be showing
- */
-export const useSelectedCell = (rootRef: RefObject<HTMLElement | null>, enabled: boolean) => {
-  const [selected, setSelected] = useState(false)
-  useEffect(() => {
-    if (!enabled || !selected) return
-    const elsewhere = (target: EventTarget | null) =>
-      target instanceof Element &&
-      target !== document.body &&
-      !rootRef.current?.contains(target) &&
-      !target.closest('[role="dialog"], [role="menu"], #headlessui-portal-root')
-    const onFocusIn = (e: FocusEvent) => {
-      if (elsewhere(e.target)) setSelected(false)
-    }
-    const onPointerDown = (e: MouseEvent) => {
-      if (elsewhere(e.target)) setSelected(false)
-    }
-    document.addEventListener('focusin', onFocusIn)
-    document.addEventListener('mousedown', onPointerDown, true)
-    return () => {
-      document.removeEventListener('focusin', onFocusIn)
-      document.removeEventListener('mousedown', onPointerDown, true)
-    }
-  }, [enabled, selected, rootRef])
-  const select = useCallback(() => {
-    if (enabled) setSelected(true)
-  }, [enabled])
-  return { selected: enabled && selected, select }
 }
 
 /**
