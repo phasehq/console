@@ -1,6 +1,8 @@
 """A proxy event dated after its arrival is stored at its arrival, so it can
-never sort above events that happen later. The batch is accepted either way,
-since the proxy keeps resending a refused one."""
+never sort above events that happen later, and so is one dated before its
+Workflow was made, which could sort below everything or not be read back at
+all. The batch is accepted either way, since the proxy keeps resending a
+refused one."""
 
 from datetime import timedelta
 from uuid import uuid4
@@ -8,7 +10,7 @@ from uuid import uuid4
 import pytest
 from django.utils import timezone
 
-from api.models import AgentEvent
+from api.models import AgentEvent, AgentWorkflow
 
 from .app_secrets import (
     app_connection,
@@ -24,6 +26,15 @@ from .custom_connections import fetch_config, graphql, member_client, post_event
 NEWEST_PAGE = """query($o: ID!, $a: ID!) {
   agentEvents(organisationId: $o, agentId: $a, order: "newest", limit: 25) {
     events { eventType eventId }
+  }
+}"""
+
+ONE_AT_A_TIME = """query($o: ID!, $a: ID!, $order: String!, $before: String) {
+  agentEvents(
+    organisationId: $o, agentId: $a, order: $order, limit: 1, before: $before
+  ) {
+    events { eventId }
+    nextCursor
   }
 }"""
 
@@ -81,7 +92,10 @@ def test_an_event_dated_after_it_arrives_is_stored_at_its_arrival(reporting):
 
 @pytest.mark.django_db
 def test_an_event_dated_before_it_arrives_keeps_its_own_time(reporting):
-    earlier = (timezone.now() - timedelta(minutes=5)).replace(microsecond=0)
+    AgentWorkflow.objects.filter(id=reporting.workflow.id).update(
+        created_at=timezone.now() - timedelta(days=40)
+    )
+    earlier = (timezone.now() - timedelta(days=30)).replace(microsecond=0)
 
     response = _post(
         reporting.client,
@@ -90,6 +104,51 @@ def test_an_event_dated_before_it_arrives_keeps_its_own_time(reporting):
 
     assert response.status_code == 202, response.content
     assert AgentEvent.objects.get(event_id="on-time-1").proxy_created_at == earlier
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "created_at",
+    [
+        "0001-01-01T00:00:00Z",
+        # Before year 1 once it is put in UTC: the database stores that, and
+        # nothing reads it back.
+        "0001-01-01T00:00:00+14:00",
+        "1969-12-31T23:59:59Z",
+        "2020-06-01T12:00:00Z",
+    ],
+)
+def test_an_event_dated_before_its_workflow_is_stored_at_its_arrival(
+    reporting, created_at
+):
+    before = timezone.now()
+
+    response = _post(
+        reporting.client, [_proxy_event(eventId="early-1", createdAt=created_at)]
+    )
+
+    assert response.status_code == 202, response.content
+    assert response.json()["accepted"] == 1
+    stored = AgentEvent.objects.get(event_id="early-1")
+    assert before <= stored.proxy_created_at <= timezone.now()
+    # The log pages past it in both orders.
+    for order in ("newest", "oldest"):
+        variables = {
+            "o": str(reporting.organisation.id),
+            "a": str(reporting.agent.id),
+            "order": order,
+        }
+        page = graphql(reporting, ONE_AT_A_TIME, **variables)
+        assert page.errors is None, page.errors
+        assert page.data["agentEvents"]["events"] == [{"eventId": "early-1"}]
+        following = graphql(
+            reporting,
+            ONE_AT_A_TIME,
+            before=page.data["agentEvents"]["nextCursor"],
+            **variables,
+        )
+        assert following.errors is None, following.errors
+        assert following.data["agentEvents"]["events"] == []
 
 
 @pytest.mark.django_db

@@ -583,6 +583,7 @@ def persist_event_batch(caller, events):
         seen = set()
         duplicates = 0
         rows = []
+        arrived = timezone.now()
         for event in events:
             event_id = event["event_id"]
             if event_id in existing_ids or event_id in seen:
@@ -591,6 +592,12 @@ def persist_event_batch(caller, events):
             seen.add(event_id)
             event_data = dict(event)
             grant_id = event_data.pop("grant_id")
+            # No event is older than its Workflow. A time that says so would
+            # sort below everything a member looks at, and one from before the
+            # calendar starts could not be read back at all, so it is stored
+            # as the time it arrived.
+            if event_data["proxy_created_at"] < workflow.created_at:
+                event_data["proxy_created_at"] = arrived
             rows.append(
                 AgentEvent(
                     organisation_id=workflow.organisation_id,
