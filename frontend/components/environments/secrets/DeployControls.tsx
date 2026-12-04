@@ -1102,7 +1102,14 @@ export const DeployControls = ({
           leaveFrom="opacity-100"
           leaveTo="opacity-0"
         >
-          <div className="flex min-w-0 items-center text-xs lg:pr-2">
+          {/* A phone shows only the pending count: it hides the other lines, and their empty box
+              would still take a gap beside the pill */}
+          <div
+            className={clsx(
+              'flex min-w-0 items-center text-xs lg:pr-2',
+              (unread || !pending) && 'max-md:hidden'
+            )}
+          >
             {line ?? lastLine.current}
           </div>
         </Transition>
