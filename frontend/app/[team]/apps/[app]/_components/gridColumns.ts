@@ -38,8 +38,8 @@ export const GROUP_ACCENT =
 // Widths in rem
 const KEY_MIN_SINGLE = 10
 // Env columns' least widths, wider from xl up: room to read a value beside its buttons
-const ENV_MIN = 19.5
-const ENV_MIN_XL = 28
+const ENV_MIN = 17
+const ENV_MIN_XL = 24
 // A phone's lone value column: what it keeps when the key is long, its buttons inside the cell
 const ENV_MIN_PHONE = 10
 /** Below Tailwind's md: a phone, where one env shows at a time and the table fits the screen */
@@ -71,9 +71,10 @@ const KEY_CELL_CHROME_REM = 3.75
 // Chevron, folder icon, gaps and padding
 const FOLDER_CELL_CHROME_REM = 3.25
 // The key column's floor past the row-number gutter and the row's folder indent: room for a key
-// beside its tag and comment buttons, wider at 2xl
-const KEY_MENU_REM = 13.75
-const KEY_MENU_REM_2XL = 19.875
+// beside its tag and comment buttons, which show from 12rem (AppSecretRow). Wider at 2xl, where
+// keys are set larger
+const KEY_MENU_REM = 12
+const KEY_MENU_REM_2XL = 13
 const KEY_MENU_INSET_REM = 1.625
 // Row numbers are JetBrains Mono at text-2xs: 0.6em of 0.75rem a digit
 const ROW_NUMBER_DIGIT_REM = 0.45

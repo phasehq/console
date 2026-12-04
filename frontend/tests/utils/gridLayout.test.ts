@@ -26,45 +26,47 @@ describe('gridLayout', () => {
   it('keeps the single-env proportions with one env checked', () => {
     const layout = gridLayout({ ...base, checkedCount: 1 })
     expect(layout.keyColumnWidth).toBe('33.333%')
-    // The key's third still holds its hover menu: 3 × 16.875rem
-    expect(layout.tableMinWidth).toBe('51rem')
+    // The key's third still holds the key column's floor: 3 × 15.125rem
+    expect(layout.tableMinWidth).toBe('46rem')
   })
 
   it('fits the key column to the longest key with several envs checked', () => {
     // 3.75rem chrome + 1.5rem gutter + 40 chars × 0.75rem × 0.625 = 24rem = 384px
     const layout = gridLayout({ ...base, checkedCount: 3, longestKeyChars: 40 })
     expect(layout.keyColumnWidth).toBe('384px')
-    // From xl up every env column keeps 28rem for its labelled value menu, plus the trailing column
-    expect(layout.tableMinWidth).toBe('calc(384px + 86.75rem)')
+    // From xl up every env column keeps 24rem, plus the trailing column
+    expect(layout.tableMinWidth).toBe('calc(384px + 74.75rem)')
   })
 
-  it('narrows env columns to the icon-only value menu below xl', () => {
+  it('narrows env columns below xl', () => {
     const layout = gridLayout({ ...base, checkedCount: 3, viewportWidth: 1200 })
-    expect(layout.tableMinWidth).toBe('calc(272px + 61.25rem)')
+    expect(layout.tableMinWidth).toBe('calc(248px + 53.75rem)')
   })
 
-  it("never goes below the width the key's hover menu needs", () => {
-    // 1.625rem inset + 1.5rem gutter + 13.75rem menu = 270px → 272px
-    expect(gridLayout({ ...base, checkedCount: 4, longestKeyChars: 4 }).keyColumnWidth).toBe('272px')
-    // Wider at 2xl, where Tags and Comment show their labels
+  it("never goes below the room the key's buttons need", () => {
+    // 1.625rem inset + 1.5rem gutter + 12rem = 242px → 248px
+    expect(gridLayout({ ...base, checkedCount: 4, longestKeyChars: 4 }).keyColumnWidth).toBe(
+      '248px'
+    )
+    // Wider at 2xl, where keys are set larger
     expect(
       gridLayout({ ...base, checkedCount: 4, longestKeyChars: 4, viewportWidth: 1600 }).keyColumnWidth
-    ).toBe('368px')
+    ).toBe('264px')
   })
 
   it("widens for the shown rows' tag dots and folder indent", () => {
-    // + 0.25rem + 4 dots × 0.5625rem + 2 levels × 1rem = 21.375rem = 342px → 344px
+    // + 0.25rem + 4 dots × 0.5625rem + 2 levels × 1rem = 19.625rem = 314px → 320px
     expect(
       gridLayout({ ...base, checkedCount: 3, maxTagCount: 4, maxRowDepth: 2 }).keyColumnWidth
-    ).toBe('344px')
+    ).toBe('320px')
     // More than four tags add a "+N" instead of more dots
-    expect(gridLayout({ ...base, checkedCount: 3, maxTagCount: 9 }).keyColumnWidth).toBe('328px')
+    expect(gridLayout({ ...base, checkedCount: 3, maxTagCount: 9 }).keyColumnWidth).toBe('296px')
   })
 
-  it('lets the menu floor win over the 40% cap on desktop, but not on phones', () => {
+  it("lets the key's floor win over the 40% cap on desktop, but not on phones", () => {
     const deep = { ...base, checkedCount: 3, maxTagCount: 6, maxRowDepth: 3 }
-    // 23.125rem = 370px, over 40% of 800px
-    expect(gridLayout({ ...deep, viewportWidth: 800 }).keyColumnWidth).toBe('376px')
+    // 21.375rem = 342px, over 40% of 800px
+    expect(gridLayout({ ...deep, viewportWidth: 800 }).keyColumnWidth).toBe('344px')
     // Below md the cap holds
     expect(gridLayout({ ...deep, viewportWidth: 700 }).keyColumnWidth).toBe('280px')
     expect(gridLayout({ ...deep, viewportWidth: 390 }).keyColumnWidth).toBe('160px')
@@ -113,8 +115,8 @@ describe('gridLayout', () => {
 
   it('keeps user-set env widths and lets the other envs share the rest', () => {
     const layout = gridLayout({ ...base, checkedCount: 3, longestKeyChars: 40, customWidthsPx: [600] })
-    // 384px key + 600px + 2 × 28rem + 2.75rem trailing; the auto columns still stretch
-    expect(layout.tableMinWidth).toBe('calc(984px + 58.75rem)')
+    // 384px key + 600px + 2 × 24rem + 2.75rem trailing; the auto columns still stretch
+    expect(layout.tableMinWidth).toBe('calc(984px + 50.75rem)')
     expect(layout.tableWidth).toBe('100%')
   })
 
@@ -142,29 +144,29 @@ describe('gridLayout', () => {
     expect(filling.keyColumnInset).toBe('33.333%')
 
     // Dragged, the table stops at its columns. The key keeps the width it had: a third of the
-    // grid, or of the table's 51rem minimum where the grid is narrower
+    // grid, or of the table's 46rem minimum where the grid is narrower
     const dragged = gridLayout({ ...base, checkedCount: 1, customWidthsPx: [700] })
-    expect(dragged.keyColumnWidth).toBe('max(33.333cqw, 17rem)')
-    expect(dragged.tableWidth).toBe('calc(max(33.333cqw, 17rem) + 700px + 2.75rem)')
+    expect(dragged.keyColumnWidth).toBe('max(33.333cqw, 15.333rem)')
+    expect(dragged.tableWidth).toBe('calc(max(33.333cqw, 15.333rem) + 700px + 2.75rem)')
     expect(dragged.tableMinWidth).toBe(dragged.tableWidth)
     // The scroller can't measure itself in cqw: its scroll padding reads the same third as a percentage
-    expect(dragged.keyColumnInset).toBe('max(33.333%, 17rem)')
+    expect(dragged.keyColumnInset).toBe('max(33.333%, 15.333rem)')
   })
 
   it("counts the hidden envs' slim columns in a dragged single env's table", () => {
     const layout = gridLayout({ ...base, checkedCount: 1, slimCount: 2, customWidthsPx: [700] })
-    // 2 × 2.25rem slim + 2.75rem trailing; the minimum's third grows with them (53rem / 3)
-    expect(layout.tableWidth).toBe('calc(max(33.333cqw, 17.667rem) + 700px + 7.25rem)')
+    // 2 × 2.25rem slim + 2.75rem trailing; the minimum's third grows with them (47rem / 3)
+    expect(layout.tableWidth).toBe('calc(max(33.333cqw, 15.667rem) + 700px + 7.25rem)')
   })
 
   it('uses a user-set key width in place of the fitted one', () => {
     const layout = gridLayout({ ...base, checkedCount: 3, longestKeyChars: 40, customKeyPx: 150 })
     expect(layout.keyColumnWidth).toBe('150px')
-    expect(layout.tableMinWidth).toBe('calc(150px + 86.75rem)')
+    expect(layout.tableMinWidth).toBe('calc(150px + 74.75rem)')
     // ...and in place of the single-env ⅓
     const single = gridLayout({ ...base, checkedCount: 1, customKeyPx: 150 })
     expect(single.keyColumnWidth).toBe('150px')
-    expect(single.tableMinWidth).toBe('calc(150px + 30.75rem)')
+    expect(single.tableMinWidth).toBe('calc(150px + 26.75rem)')
     // ...and beside a dragged single env, where both widths are the user's
     const both = gridLayout({ ...base, checkedCount: 1, customKeyPx: 150, customWidthsPx: [700] })
     expect(both.keyColumnWidth).toBe('150px')
@@ -173,13 +175,13 @@ describe('gridLayout', () => {
 
   it('makes room for the new-environment column', () => {
     const layout = gridLayout({ ...base, checkedCount: 3, longestKeyChars: 40, trailingRem: 10.5 })
-    expect(layout.tableMinWidth).toBe('calc(384px + 94.5rem)')
+    expect(layout.tableMinWidth).toBe('calc(384px + 82.5rem)')
   })
 
   it('reserves room for slim (hidden) env columns', () => {
     const layout = gridLayout({ ...base, checkedCount: 2, slimCount: 2, longestKeyChars: 40 })
-    // 2 × 28rem + 2 × 2.25rem slim + 2.75rem trailing
-    expect(layout.tableMinWidth).toBe('calc(384px + 63.25rem)')
+    // 2 × 24rem + 2 × 2.25rem slim + 2.75rem trailing
+    expect(layout.tableMinWidth).toBe('calc(384px + 55.25rem)')
   })
 })
 
