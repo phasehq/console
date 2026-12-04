@@ -16,22 +16,15 @@ from api.utils.access.permissions import (
 logger = logging.getLogger(__name__)
 
 
-# Regex patterns to detect references.
-# Note: The `(?!\{)` negative lookahead intentionally excludes double-brace syntax
-# (for example, `${{...}}`) to avoid conflicting with Railway and similar third-party
-# service variable references that use that format.
-# The capture groups exclude `{` and `}` so a single reference can never span
-# across an adjacent ${...} reference. Without this, a dot-less local ref placed
-# before a dotted ref (e.g. "${LOCAL}-${env.KEY}") makes the dotted pattern's
-# leading group greedily consume up to the later dot, producing a bogus match.
-CROSS_APP_ENV_PATTERN = re.compile(r"\$\{(?!\{)([^{}]+?)::([^{}]+?)\.([^{}]+?)\}")
-CROSS_ENV_PATTERN = re.compile(r"\$\{(?!\{)(?![^{}]*::)([^{}.]+?)\.([^{}]+?)\}")
-LOCAL_REF_PATTERN = re.compile(r"\$\{(?!\{)([^{}.]+?)\}")
-
-# One ${...} with no brace inside: every reference the three patterns above
-# find is one of these. Unlike them it cannot backtrack, so it is safe on a
-# value an Agent supplies. `_classify_reference` then reads the text between
-# the braces the way those patterns do.
+# References are found with this one pattern: a ${...} with no brace inside.
+# `_classify_reference` then reads the text between the braces as a local
+# (${KEY}), cross-env (${ENV.KEY}) or cross-app (${APP::ENV.KEY}) reference.
+# No brace inside leaves double-brace syntax (for example, `${{...}}`) alone,
+# which Railway and similar third-party services use for their own variables,
+# and keeps a reference from spanning an adjacent one ("${LOCAL}-${env.KEY}").
+# The scan is linear in the length of the value, so it is safe on any stored
+# value and on one an Agent supplies. A pattern for each kind of reference
+# backtracks, in cubic time on some values: do not bring those back.
 _REFERENCE_BODY_PATTERN = re.compile(r"\$\{([^{}]+)\}")
 
 # Upper bound on how deep nested secret references are resolved. Cycles are
@@ -364,8 +357,9 @@ def resolve_secret_value(
 
 def _classify_reference(body):
     """
-    Read the text between a reference's braces as CROSS_APP_ENV_PATTERN,
-    CROSS_ENV_PATTERN and LOCAL_REF_PATTERN do.
+    Read the text between a reference's braces: KEY is a local reference,
+    ENV.KEY a cross-env one and APP::ENV.KEY a cross-app one. An app name may
+    hold dots, and a key may hold dots and a folder path.
 
     Returns ("app", app, env, key), ("env", env, key) or ("local", key), or
     None when the text is not a reference.
@@ -729,8 +723,11 @@ def get_referenced_environment_ids(source_env_id, name_ctx):
         except Exception:
             continue
 
+        # One linear scan: a stored value can be any text.
+        cross_app, cross_env, _ = split_references(value)
+
         # Cross-app references: ${APP::ENV.KEY}
-        for ref_app, ref_env, _ in CROSS_APP_ENV_PATTERN.findall(value):
+        for ref_app, ref_env in cross_app:
             app_key = ref_app.lower()
             if app_key in ambiguous_apps:
                 # Can't unambiguously resolve which app is meant — skip.
@@ -743,7 +740,7 @@ def get_referenced_environment_ids(source_env_id, name_ctx):
                 referenced.add(env_id)
 
         # Cross-env references: ${ENV.KEY} (same app)
-        for ref_env, _ in CROSS_ENV_PATTERN.findall(value):
+        for ref_env in cross_env:
             env_id = envs_by_app_name.get((source_app_id, ref_env.lower()))
             if env_id:
                 referenced.add(env_id)
