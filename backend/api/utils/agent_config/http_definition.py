@@ -43,6 +43,10 @@ PRESETS = frozenset({"bearer", "basic", "headers", "query"})
 REQUIRED_CLIENT_FEATURES = ("injection_list", "when_absent")
 
 _FIELD_NAME = re.compile(r"^[a-z][a-z0-9]{0,31}$")
+# A JavaScript client finds this name on every plain object, so a map keyed by
+# field name would answer with a function where no field was set. It is the
+# only such name the pattern above lets through.
+_RESERVED_FIELD_NAMES = frozenset({"constructor"})
 _ENVIRONMENT_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _DECOY_PREFIX = re.compile(r"^[A-Za-z0-9_-]{0,16}$")
 _HEADER_TOKEN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
@@ -288,6 +292,10 @@ def _validate_fields(value, location):
             raise DefinitionError(
                 f"{field_location}.name: expected lower-case letters and digits, "
                 "starting with a letter, at most 32 characters"
+            )
+        if name in _RESERVED_FIELD_NAMES:
+            raise DefinitionError(
+                f"{field_location}.name: {name} is reserved, use another name"
             )
         if name in names:
             raise DefinitionError(f"{field_location}.name: duplicate field {name!r}")
