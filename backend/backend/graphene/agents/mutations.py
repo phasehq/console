@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from contextlib import contextmanager
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timezone as datetime_timezone
 import hmac
 from uuid import uuid4
 
@@ -174,10 +174,13 @@ def _parse_expiry(value):
         raise GraphQLError("expiresAt must be an ISO-8601 timestamp")
     try:
         result = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
+        if timezone.is_naive(result):
+            result = timezone.make_aware(result)
+        # Stored in UTC: a time whose offset carries it past the last year a
+        # timestamp can hold would be saved and then never read back.
+        result = result.astimezone(datetime_timezone.utc)
+    except (ValueError, OverflowError) as exc:
         raise GraphQLError("expiresAt must be an ISO-8601 timestamp") from exc
-    if timezone.is_naive(result):
-        result = timezone.make_aware(result)
     if result <= timezone.now():
         raise GraphQLError("expiresAt must be in the future")
     return result
