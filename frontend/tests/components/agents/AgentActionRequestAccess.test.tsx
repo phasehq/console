@@ -319,6 +319,58 @@ describe('reviewing requests for access, renewals and context', () => {
       expect(text).toContain('1 day')
     })
 
+    test('names no app for a Connection that is not about one', async () => {
+      await open(renewRequest())
+
+      expect(container.textContent).not.toContain('Environments')
+    })
+
+    test('shows the app and the environments the renewed access reaches', async () => {
+      const request = renewRequest()
+      request.actionReview = {
+        ...request.actionReview!,
+        current: {
+          name: 'Orders secrets',
+          state: 'expired',
+          expiresAt: '2026-11-13T10:00:00Z',
+          app: { id: 'app-1', name: 'Orders' },
+          appRestricted: false,
+          environments: [
+            { id: 'env-1', name: 'Development', envType: 'DEV' },
+            { id: 'env-2', name: 'Production', envType: 'PROD' },
+          ],
+          hiddenEnvironmentCount: 0,
+        },
+      }
+      await open(request)
+
+      const text = container.textContent!
+      expect(text).toContain('Orders')
+      expect(text).toContain('Development')
+      expect(text).toContain('Production')
+    })
+
+    test('says so when the viewer cannot see the app a renewal is about', async () => {
+      const request = renewRequest()
+      request.actionReview = {
+        ...request.actionReview!,
+        current: {
+          name: 'App secrets',
+          state: 'expired',
+          expiresAt: '2026-11-13T10:00:00Z',
+          app: null,
+          appRestricted: true,
+          environments: [],
+          hiddenEnvironmentCount: 2,
+        },
+      }
+      await open(request)
+
+      const text = container.textContent!
+      expect(text).toContain("An app you can't access")
+      expect(text).toContain("2 environments you can't access")
+    })
+
     test('offers until revoked, and sends it', async () => {
       await open(renewRequest())
       expect(select('-duration').value).toBe('24h')

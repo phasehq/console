@@ -162,6 +162,17 @@ export function RenewDetails({ review }: { review: RenewReview }) {
         <Field label="Requested for">
           {review.durationSeconds ? describeDuration(review.durationSeconds) : 'Not stated'}
         </Field>
+        {(review.app || review.visibility.appRestricted) && (
+          <>
+            <Field label="App">{review.app ? review.app.name : <WithheldApp />}</Field>
+            <Field label="Environments">
+              <AppEnvironments
+                environments={review.environments}
+                hiddenEnvironmentCount={review.visibility.hiddenEnvironmentCount}
+              />
+            </Field>
+          </>
+        )}
       </dl>
     </div>
   )

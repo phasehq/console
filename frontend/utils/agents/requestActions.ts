@@ -92,6 +92,11 @@ export type RenewReview = {
   state: 'active' | 'expired' | 'revoked' | 'none'
   expiresAt: string | null
   durationSeconds: number | null
+  /** On an app Connection: the app and the environments the renewed access reaches. */
+  app: AppRef | null
+  environments: EnvironmentRef[]
+  /** What of the app the viewer may not see; `app` is null when it is restricted. */
+  visibility: AppVisibility
 }
 
 export type ContextReview = { current: string; requested: string }
@@ -205,6 +210,9 @@ const readRenewReview = (value: Record<string, unknown>): RenewReview => {
       : 'none',
     expiresAt: current && typeof current.expiresAt === 'string' ? current.expiresAt : null,
     durationSeconds: seconds(requested.durationSeconds),
+    app: current ? readAppRef(current.app) : null,
+    environments: current ? readEnvironmentRefs(current.environments) : [],
+    visibility: readAppVisibility(current),
   }
 }
 

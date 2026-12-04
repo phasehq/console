@@ -170,7 +170,26 @@ describe('requests for access, renewals and context', () => {
       state: 'expired',
       expiresAt: '2026-11-13T00:00:00Z',
       durationSeconds: 86400,
+      app: null,
+      environments: [],
+      visibility: { appRestricted: false, hiddenEnvironmentCount: 0 },
     })
+    // On an app Connection the review carries what the renewed access reaches.
+    const app = readActionReview({
+      type: 'agent_grant.renew',
+      title: 'Renew access to Orders secrets',
+      current: {
+        name: 'Orders secrets',
+        state: 'expired',
+        app: { id: 'app-1', name: 'Orders' },
+        environments: [{ id: 'env-1', name: 'Production', envType: 'PROD' }],
+        hiddenEnvironmentCount: 1,
+      },
+      requested: {},
+    })?.renew
+    expect(app?.app).toEqual({ id: 'app-1', name: 'Orders' })
+    expect(app?.environments.map((environment) => environment.name)).toEqual(['Production'])
+    expect(app?.visibility).toEqual({ appRestricted: false, hiddenEnvironmentCount: 1 })
     expect(
       readActionReview({ type: 'agent_grant.renew', current: { state: 'weird' }, requested: {} })
         ?.renew?.state
