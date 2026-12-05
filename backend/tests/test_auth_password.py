@@ -10,7 +10,7 @@ from datetime import timedelta
 from unittest.mock import patch, MagicMock
 
 from django.core.cache import cache
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -22,6 +22,7 @@ from api.views.auth_password import (
     resend_verification,
     email_check,
     invite_lookup,
+    _is_valid_email,
 )
 
 
@@ -71,6 +72,50 @@ def _make_get(path):
     request = factory.get(path)
     _add_session_to_request(request)
     return request
+
+
+class EmailValidationTest(unittest.TestCase):
+    """Cloud accepts only a plain ASCII address, so mail goes to the domain
+    the disposable email check looked at. Self-hosted keeps the basic check."""
+
+    def test_self_hosted_keeps_the_basic_check(self):
+        self.assertTrue(_is_valid_email("alice@example.com"))
+        self.assertTrue(_is_valid_email("alice@m\u00fcller.de"))
+        self.assertFalse(_is_valid_email("not-an-email"))
+        self.assertFalse(_is_valid_email("alice@localhost"))
+
+    @override_settings(APP_HOST="cloud")
+    def test_cloud_accepts_plain_addresses(self):
+        emails = (
+            "alice@example.com",
+            "a.b+tag_1@sub.example.co.uk",
+            "alice@xn--5nx.cc",
+        )
+        for email in emails:
+            with self.subTest(email=email):
+                self.assertTrue(_is_valid_email(email))
+
+    @override_settings(APP_HOST="cloud")
+    def test_cloud_rejects_addresses_that_hide_the_domain(self):
+        emails = (
+            "<bob@mailinator.com>",
+            "x <bob@mailinator.com>",
+            "bob@mailinator.com (x@example.com)",
+            "bob@mailinator.com,x@example.com",
+            "bob@mailinator.com.",
+            "bob@mailinator.com\u3002",
+            "bob@mailinator\uff0ecom",
+            "bob@example.com\uff20mailinator.com",
+            "bob@mail\u00adinator.com",
+            '"bob@mailinator.com"@example.com',
+            "=?utf-8?q?=62ob=40mailinator.com=3e@example.com",
+            "bob@localhost",
+            "not-an-email",
+            "a@" + "a." * 20000 + "com",
+        )
+        for email in emails:
+            with self.subTest(email=email[:50]):
+                self.assertFalse(_is_valid_email(email))
 
 
 # ---------------------------------------------------------------------------
@@ -174,6 +219,78 @@ class PasswordRegisterTest(_ThrottleClearMixin, unittest.TestCase):
 
         self.assertEqual(response.status_code, 403)
         User.objects.create_user.assert_not_called()
+
+    @override_settings(APP_HOST="cloud")
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_rejects_disposable_domain_on_cloud(self, mock_get_user):
+        """Cloud refuses a disposable domain, including its subdomains."""
+        User = MagicMock()
+        mock_get_user.return_value = User
+
+        emails = ("bob@mailinator.com", "bob@inbox.mailinator.com", "bob@[192.0.2.1]")
+        for email in emails:
+            with self.subTest(email=email):
+                payload = dict(self.VALID_PAYLOAD, email=email)
+                request = _make_post("/auth/password/register/", payload)
+                response = password_register(request)
+
+                self.assertEqual(response.status_code, 403)
+                self.assertIn("email domain", json.loads(response.content)["error"])
+
+        User.objects.filter.assert_not_called()
+        User.objects.create_user.assert_not_called()
+
+    @override_settings(APP_HOST="cloud")
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_rejects_addresses_that_hide_the_domain_on_cloud(
+        self, mock_get_user
+    ):
+        """Cloud accepts only a plain address, so the domain that is checked
+        is the one the verification email goes to."""
+        User = MagicMock()
+        mock_get_user.return_value = User
+
+        emails = (
+            "<bob@mailinator.com>",
+            "bob@mailinator.com (x@example.com)",
+            "bob@mailinator.com\u3002",
+            "bob@example.com\uff20mailinator.com",
+            "a@" + "a." * 20000 + "com",
+        )
+        for email in emails:
+            with self.subTest(email=email[:40]):
+                payload = dict(self.VALID_PAYLOAD, email=email)
+                request = _make_post("/auth/password/register/", payload)
+                response = password_register(request)
+
+                self.assertEqual(response.status_code, 400)
+
+        User.objects.filter.assert_not_called()
+        User.objects.create_user.assert_not_called()
+
+    @patch("api.views.auth_password._smtp_configured", return_value=True)
+    @patch("api.views.auth_password.transaction")
+    @patch("api.views.auth_password._send_verification_email")
+    @patch("api.views.auth_password.EmailVerification")
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_disposable_block_is_cloud_only(
+        self, mock_get_user, mock_ev, mock_send_email, mock_tx, mock_smtp
+    ):
+        """Self-hosted accepts disposable domains; Cloud still accepts others."""
+        User = MagicMock()
+        User.objects.filter.return_value.exists.return_value = False
+        mock_get_user.return_value = User
+
+        cases = (("self", "bob@mailinator.com"), ("cloud", "bob@example.com"))
+        for app_host, email in cases:
+            with self.subTest(app_host=app_host), override_settings(APP_HOST=app_host):
+                payload = dict(self.VALID_PAYLOAD, email=email)
+                request = _make_post("/auth/password/register/", payload)
+                response = password_register(request)
+
+                self.assertEqual(response.status_code, 201)
+
+        self.assertEqual(User.objects.create_user.call_count, 2)
 
 
 # ---------------------------------------------------------------------------
