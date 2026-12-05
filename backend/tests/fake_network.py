@@ -171,6 +171,7 @@ class FakeNetwork:
         if tls:
             self.ca_bundle, chain = _certificate(list(tls))
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_cert_chain(chain)
             context.sni_callback = lambda sock, name, ctx: self.sni.append(name)
             self._servers.append(self._start_server(context))
