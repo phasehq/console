@@ -138,7 +138,6 @@ import {
   referenceKeysOf,
   dirtyEnvIds,
   duplicateKeyRowIds,
-  dynamicKeyNames,
   flattenAppSecrets,
   folderFullPath,
   groupRotatingRows,
@@ -152,6 +151,7 @@ import {
   searchedFolders,
   selectionExport,
   selectionTraits,
+  sharedValueType,
   restoreAppSecretEntries,
   revertAppSecretEntries,
   rotationSourceByEnv,
@@ -202,8 +202,11 @@ import { useSecretsCache } from './SecretsCacheProvider'
 import {
   GRID_TABLE,
   GridColumn,
+  MORE_TABS_COLUMN_REM,
+  NEW_ENV_BUTTON_REM,
   NEW_ENV_COLUMN_REM,
   NEW_ENV_COLUMN_UPSELL_REM,
+  PHONE_MAX,
   SLIM_COLUMN_WIDTH,
   TRAILING_REM,
   clampColumnPx,
@@ -303,7 +306,6 @@ type TreeItem =
   | {
       kind: 'dynamicGroup'
       appDynamicSecret: AppDynamicSecret
-      keyNames: string[]
       depth: number
     }
 
@@ -347,9 +349,8 @@ const newEnvSecret = (
 })
 
 /**
- * The app's secrets editor: one grid with a column per environment. Checked
- * envs are edited side by side; unchecked ones collapse to slim presence
- * columns. Every edit applies to the checked envs only.
+ * The app's secrets editor: one grid with a column per shown environment, edited
+ * side by side. Hidden envs take no room. Every edit applies to the shown envs only.
  */
 export const AppSecrets = ({
   team,
@@ -499,8 +500,15 @@ export const AppSecrets = ({
     return () => controller.abort()
   }, [])
 
-  const { selectedEnvIds, toggleEnv, soloEnv, showAllEnvs, setDirtyEnvIds, withEnvSelection } =
-    useEnvSelection()
+  const {
+    selectedEnvIds,
+    toggleEnv,
+    soloEnv,
+    restoreCount,
+    showAllEnvs,
+    startOnOneEnv,
+    withEnvSelection,
+  } = useEnvSelection()
 
   const router = useRouter()
   // Like a link to another folder: with undeployed changes it asks first
@@ -509,12 +517,6 @@ export const AppSecrets = ({
     if (unsavedChanges && !deploySaved) leaveDialogRef.current?.open(go)
     else go()
   }
-
-  // Envs with undeployed changes can't be hidden until they're deployed or discarded
-  useEffect(() => {
-    setDirtyEnvIds(dirtyEnvSet)
-  }, [dirtyEnvSet, setDirtyEnvIds])
-  useEffect(() => () => setDirtyEnvIds(NO_DIRTY_ENVS), [setDirtyEnvIds])
 
   const {
     environments,
@@ -557,9 +559,21 @@ export const AppSecrets = ({
   }, checkedEnvironments.length > 0)
   const checkedKey = checkedEnvironments.map((env) => env.id).join(',')
   const checkedSet = useMemo(() => new Set(checkedKey ? checkedKey.split(',') : []), [checkedKey])
+  // Content-keyed like the checked set: rows compare it by reference
+  const pendingKey = pendingEnvIds.join(',')
+  const pendingSet = useMemo(() => new Set(pendingKey ? pendingKey.split(',') : []), [pendingKey])
 
   const allEnvIdsKey = orderedEnvironments.map((env) => env.id).join(',')
   const allEnvIds = useMemo(() => (allEnvIdsKey ? allEnvIdsKey.split(',') : []), [allEnvIdsKey])
+
+  // A phone starts on one env, judged once as the envs first load: the others page sideways
+  // once shown again
+  const startedRef = useRef(false)
+  useEffect(() => {
+    if (startedRef.current || allEnvIds.length === 0) return
+    startedRef.current = true
+    if (window.innerWidth < PHONE_MAX) startOnOneEnv(allEnvIds)
+  }, [allEnvIds, startOnOneEnv])
 
   // An env that is scheduled for deletion keeps a slim column where it stood, to restore it from
   const deletedEnvs = useDeletedEnvironments(app, userCanReadEnvironments)
@@ -567,9 +581,10 @@ export const AppSecrets = ({
   const openDeleted =
     (openDeletedId && deletedEnvs.environments.find((env) => env.id === openDeletedId)) || null
 
-  // Content-keyed: every data publish brings fresh env objects, and rows reference-compare this
+  // Content-keyed: every data publish brings fresh env objects, and rows reference-compare this.
+  // Hidden envs take no room; a shown env still decrypting keeps a slim place until it can be edited
   const columnsDraft: GridColumn[] = withDeletedColumns(
-    orderedEnvironments.map((env) => ({
+    filterEnvSelection(orderedEnvironments, selectedEnvIds).map((env) => ({
       env,
       checked: checkedSet.has(env.id),
       pending: pendingEnvIds.includes(env.id),
@@ -579,6 +594,10 @@ export const AppSecrets = ({
   const columnsKey = columnsSignature(columnsDraft)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const columns = useMemo(() => columnsDraft, [columnsKey])
+  // With one env shown, its header says how many envs a click on its name brings back
+  const shownEnvIds = columns.filter((column) => !column.deleted).map((column) => column.env.id)
+  const isolatedRestoreCount =
+    shownEnvIds.length === 1 ? restoreCount(shownEnvIds[0], allEnvIds) : 0
   const viewport = useViewportMetrics()
   const gridScrollerRef = useRef<HTMLDivElement>(null)
 
@@ -798,6 +817,29 @@ export const AppSecrets = ({
     [updateCheckedEntries]
   )
 
+  const handleUpdateValueType = useCallback(
+    (id: string, envId: string, type: ApiSecretTypeChoices) => {
+      // A saved sealed value can never change type
+      const saved = entryFor(serverByIdRef.current.get(id), envId)?.secret
+      if (saved?.type === ApiSecretTypeChoices.Sealed) return
+      setClientAppSecrets((prev) =>
+        prev.map((row) =>
+          row.id !== id
+            ? row
+            : {
+                ...row,
+                envs: row.envs.map((entry) =>
+                  entry.env.id === envId && entry.secret
+                    ? { ...entry, secret: { ...entry.secret, type } }
+                    : entry
+                ),
+              }
+        )
+      )
+    },
+    []
+  )
+
   const handleUpdateSecretTags = useCallback(
     (id: string, tags: SecretTagType[]) => updateCheckedEntries(id, (secret) => ({ ...secret, tags })),
     [updateCheckedEntries]
@@ -831,12 +873,12 @@ export const AppSecrets = ({
       setClientAppSecrets((prev) =>
         prev.map((row) => {
           if (row.id !== id) return row
-          // Inherit the key-level type, tags and comment from the row's other values
+          // Tags and comment are the key's, from its values in the shown envs
           const source =
             row.envs.find((entry) => entry.secret && editableEnvIdsRef.current.has(entry.env.id!))
               ?.secret ?? row.envs.find((entry) => entry.secret)?.secret
           const secret = newEnvSecret(environment, row.key, row.path ?? secretPath, {
-            type: source?.type ?? ApiSecretTypeChoices.Secret,
+            type: sharedValueType(row),
             tags: source?.tags ?? [],
             comment: source?.comment ?? '',
           })
@@ -1258,10 +1300,8 @@ export const AppSecrets = ({
         if (expanded) walk(fullPath, depth + 1)
       }
 
-      for (const appDynamicSecret of dynamicsByPath.get(path) ?? []) {
-        const keyNames = dynamicKeyNames(appDynamicSecret.envs, checkedSet)
-        items.push({ kind: 'dynamicGroup', appDynamicSecret, keyNames, depth })
-      }
+      for (const appDynamicSecret of dynamicsByPath.get(path) ?? [])
+        items.push({ kind: 'dynamicGroup', appDynamicSecret, depth })
 
       const levelRows = rowsByPath.get(path) ?? []
       const byId = new Map(levelRows.map((row) => [row.id, row]))
@@ -1289,7 +1329,7 @@ export const AppSecrets = ({
   ])
 
   // The key column fits the longest key or folder name on screen, indent included
-  // ...and its secret rows' hover menus: they start after the row's indent and show its tags
+  // ...and its secret rows' buttons: they start after the row's indent and show its tags
   const measured = useMemo(() => {
     let keys = 0
     let folders = 0
@@ -1315,8 +1355,9 @@ export const AppSecrets = ({
         item.appSecrets.forEach((row) => measureRow(row, item.depth))
         number(item.appSecrets[0]?.path, item.appSecrets.length)
       } else {
-        item.keyNames.forEach((name) => (keys = Math.max(keys, name.length + indent)))
-        number(item.appDynamicSecret.path, item.keyNames.length)
+        const { keyNames } = item.appDynamicSecret
+        keyNames.forEach((name) => (keys = Math.max(keys, name.length + indent)))
+        number(item.appDynamicSecret.path, keyNames.length)
       }
     }
     return {
@@ -1344,11 +1385,17 @@ export const AppSecrets = ({
     organisation?.plan === ApiOrganisationPlanChoices.Fr
       ? ApiOrganisationPlanChoices.Pr
       : ApiOrganisationPlanChoices.En
-  const trailingRem = !userCanCreateEnvironments
-    ? TRAILING_REM
-    : newEnvPaywalled
-      ? NEW_ENV_COLUMN_UPSELL_REM
-      : NEW_ENV_COLUMN_REM
+  // With several envs shown, the closed tabs fold into "+N more" in the trailing column, beside a
+  // + for a new environment
+  const foldsClosedTabs =
+    shownEnvIds.length > 1 && orderedEnvironments.some((env) => !shownEnvIds.includes(env.id))
+  const trailingRem = foldsClosedTabs
+    ? MORE_TABS_COLUMN_REM + (userCanCreateEnvironments ? NEW_ENV_BUTTON_REM : 0)
+    : !userCanCreateEnvironments
+      ? TRAILING_REM
+      : newEnvPaywalled
+        ? NEW_ENV_COLUMN_UPSELL_REM
+        : NEW_ENV_COLUMN_REM
 
   const layoutFor = (widths: Record<string, number>) =>
     gridLayout({
@@ -1389,6 +1436,11 @@ export const AppSecrets = ({
       keyCol.style.width = preview.keyColumnWidth
       const own = widths[columnId]
       if (col !== keyCol) col.style.width = own !== undefined ? `${clampColumnPx(own)}px` : ''
+      // On a phone a key drag resizes every env: each takes the room the key leaves
+      if (preview.envColumnWidth)
+        table
+          .querySelectorAll<HTMLTableColElement>('col[data-checked]')
+          .forEach((envCol) => (envCol.style.width = preview.envColumnWidth!))
       table.style.minWidth = preview.tableMinWidth
       table.style.width = preview.tableWidth
     },
@@ -1778,7 +1830,7 @@ export const AppSecrets = ({
 
   /**
    * Encrypts every new or modified value with its env's keys and sends one
-   * bulk create/update/delete. Values are only ever in the checked envs.
+   * bulk create/update/delete, for every env: a hidden one keeps its changes.
    */
   const handleBulkUpdateSecrets = async () => {
     const userKxKeys = {
@@ -1957,10 +2009,11 @@ export const AppSecrets = ({
       return false
     }
 
+    // Hidden envs keep their changes, so the rows a deploy changes reach past the ones shown
     const refErrors = deployReferenceErrors(
       clientAppSecrets,
       alignedServerRows,
-      checkedSet,
+      new Set([...checkedSet, ...dirtyEnvSet]),
       referenceContext
     )
     if (refErrors.length > 0) {
@@ -2237,53 +2290,55 @@ export const AppSecrets = ({
 
   // Permissions come with the organisation; until then, assume the usual menu rather than swap it in late
   const offersNewSecret = userCanCreateSecrets || (fetching && !organisation)
-  const newSecretMenu = offersNewSecret ? (
-    <SplitButton
-      variant="primary"
-      aria-label="New Secret"
-      onClick={() => handleAddNewClientSecret()}
-      menuContent={
-        <div className="flex w-max flex-col gap-0.5">
-          {userCanCreateRotation && (
-            <NewMenuItem icon={FaArrowsRotate} onClick={() => handleNewGroup('rotation')}>
-              Rotating Secret
-              {!allowRotatingSecrets && <PlanLabel plan={ApiOrganisationPlanChoices.Pr} />}
+  const renderNewSecretMenu = (label: ReactNode, classString?: string) =>
+    offersNewSecret ? (
+      <SplitButton
+        variant="primary"
+        aria-label="New Secret"
+        classString={classString}
+        onClick={() => handleAddNewClientSecret()}
+        menuContent={
+          <div className="flex w-max flex-col gap-0.5">
+            {userCanCreateRotation && (
+              <NewMenuItem icon={FaArrowsRotate} onClick={() => handleNewGroup('rotation')}>
+                Rotating Secret
+                {!allowRotatingSecrets && <PlanLabel plan={ApiOrganisationPlanChoices.Pr} />}
+              </NewMenuItem>
+            )}
+            <NewMenuItem icon={FaBolt} onClick={() => handleNewGroup('dynamic')}>
+              Dynamic Secret
+              {!allowDynamicSecrets && <PlanLabel plan={ApiOrganisationPlanChoices.En} />}
             </NewMenuItem>
-          )}
-          <NewMenuItem icon={FaBolt} onClick={() => handleNewGroup('dynamic')}>
-            Dynamic Secret
-            {!allowDynamicSecrets && <PlanLabel plan={ApiOrganisationPlanChoices.En} />}
-          </NewMenuItem>
-          <NewMenuItem
-            icon={FaLink}
-            onClick={() => handleAddNewClientSecret('', ApiSecretTypeChoices.Secret, '${')}
-          >
-            Reference a secret
-          </NewMenuItem>
-          <NewMenuItem icon={FaFolderPlus} onClick={() => newFolderDialogRef.current?.openModal()}>
-            New Folder
-          </NewMenuItem>
-          {userCanCreateEnvironments && (
             <NewMenuItem
-              icon={TbColumnInsertRight}
-              onClick={() => newEnvironmentRef.current?.openModal()}
+              icon={FaLink}
+              onClick={() => handleAddNewClientSecret('', ApiSecretTypeChoices.Secret, '${')}
             >
-              New Environment
-              {newEnvPaywalled && <PlanLabel plan={newEnvPlan} />}
+              Reference a secret
             </NewMenuItem>
-          )}
-          <NewMenuItem icon={TbDownload} onClick={() => importDialogRef.current?.openModal()}>
-            Import secrets
-          </NewMenuItem>
-        </div>
-      }
-    >
-      <FaPlus />{' '}
-      <span className="hidden sm:inline">
-        <span className="hidden xl:inline">New </span>Secret
-      </span>
-    </SplitButton>
-  ) : null
+            <NewMenuItem
+              icon={FaFolderPlus}
+              onClick={() => newFolderDialogRef.current?.openModal()}
+            >
+              New Folder
+            </NewMenuItem>
+            {userCanCreateEnvironments && (
+              <NewMenuItem
+                icon={TbColumnInsertRight}
+                onClick={() => newEnvironmentRef.current?.openModal()}
+              >
+                New Environment
+                {newEnvPaywalled && <PlanLabel plan={newEnvPlan} />}
+              </NewMenuItem>
+            )}
+            <NewMenuItem icon={TbDownload} onClick={() => importDialogRef.current?.openModal()}>
+              Import secrets
+            </NewMenuItem>
+          </div>
+        }
+      >
+        <FaPlus /> {label}
+      </SplitButton>
+    ) : null
 
   const selectionBar = selecting ? (
     <SelectionBar
@@ -2321,7 +2376,8 @@ export const AppSecrets = ({
   // Judged on the checked envs: hidden envs' secrets aren't in the grid
   const hasContent =
     visibleRows.length > 0 || visibleFolders.length > 0 || visibleDynamicSecrets.length > 0
-  const colSpan = columns.length + 2
+  // A phone has no trailing column: a cell that spanned one would add it back
+  const colSpan = columns.length + (viewport.width < PHONE_MAX ? 1 : 2)
 
   // Every env asked for is still decrypting (a link narrowed the grid to one of them): as on a
   // first load there is nothing of theirs to show yet. One that can't be decrypted: a failed load
@@ -2372,7 +2428,7 @@ export const AppSecrets = ({
           item.kind === 'folder'
             ? 'f'
             : item.kind === 'dynamicGroup'
-              ? 'g' + 'd'.repeat(item.keyNames.length)
+              ? 'g' + 'd'.repeat(item.appDynamicSecret.keyNames.length)
               : item.kind === 'group'
                 ? 'g' + 'r'.repeat(item.appSecrets.length)
                 : 's'
@@ -2407,6 +2463,7 @@ export const AppSecrets = ({
       toggleRowSelected,
       revealOnHover,
       revealedEnvIds,
+      pendingSet,
       userCanUpdateSecrets,
       userCanDeleteSecrets,
       userCanCreateLockbox,
@@ -2461,18 +2518,18 @@ export const AppSecrets = ({
             revealOnHover={revealOnHover}
             revealedEnvIds={revealedEnvIds}
             highlightedEnvId={highlightedEnvId}
+            pendingEnvIds={pendingSet}
             canUpdateSecrets={userCanUpdateSecrets}
             canDeleteSecrets={userCanDeleteSecrets}
             canCreateLockbox={userCanCreateLockbox}
             updateKey={handleUpdateSecretKey}
-            updateType={handleUpdateSecretType}
+            updateValueType={handleUpdateValueType}
             updateTags={handleUpdateSecretTags}
             updateComment={handleUpdateSecretComment}
             updateValue={handleUpdateSecretValue}
             addEnvValue={handleAddNewEnvValue}
             deleteEnvValue={stageEnvValueForDelete}
             deleteKey={handleStageClientSecretForDelete}
-            showEnv={handleToggleEnv}
             logReads={logSecretReads}
           />
         )
@@ -2492,7 +2549,6 @@ export const AppSecrets = ({
             onToggle={toggleFolder}
             href={withEnvSelection(`${basePath}${appFolderRoute(item.fullPath)}`)}
             columns={columns}
-            showEnv={handleToggleEnv}
             addFolderIn={userCanCreateSecrets ? handleAddFolderIn : undefined}
             editFolder={userCanUpdateSecrets ? handleRequestEditFolder : undefined}
             deleteFolder={userCanDeleteSecrets ? handleRequestDeleteFolder : undefined}
@@ -2519,6 +2575,7 @@ export const AppSecrets = ({
             columns={columns}
             environments={orderedEnvironments}
             sourceByEnvId={sourceByEnvId}
+            takenEnvIds={appDynamicSecret.otherKeysEnvIds}
             depth={item.depth}
             canSetUp={userCanCreateSecrets}
             onSetUp={handleGroupSetUp}
@@ -2533,15 +2590,16 @@ export const AppSecrets = ({
               )
             }}
           >
-            {item.keyNames.map((keyName) => (
+            {appDynamicSecret.keyNames.map((keyName) => (
               <AppDynamicSecretKeyRow
                 key={`${appDynamicSecret.id}-${keyName}`}
                 index={nextIndex(appDynamicSecret.path)}
                 depth={item.depth}
                 keyName={keyName}
                 envs={appDynamicSecret.envs}
+                name={appDynamicSecret.name}
+                otherKeysEnvIds={appDynamicSecret.otherKeysEnvIds}
                 columns={columns}
-                showEnv={handleToggleEnv}
               />
             ))}
           </AppSecretGroup>
@@ -2675,15 +2733,24 @@ export const AppSecrets = ({
         }
       >
         {userCanCreateSecrets && (
-          <div className="flex items-center gap-4">
-            <Button variant="outline" onClick={() => importDialogRef.current?.openModal()}>
+          // A phone has no room for the three in a row: there they stack, one width and height
+          <div className="flex w-full max-w-[16rem] flex-col gap-2 sm:w-auto sm:max-w-none sm:flex-row sm:items-center sm:gap-4">
+            <Button
+              variant="outline"
+              classString="max-sm:py-2"
+              onClick={() => importDialogRef.current?.openModal()}
+            >
               <TbDownload /> Import secrets
             </Button>
-            <Button variant="outline" onClick={() => newFolderDialogRef.current?.openModal()}>
+            <Button
+              variant="outline"
+              classString="max-sm:py-2"
+              onClick={() => newFolderDialogRef.current?.openModal()}
+            >
               <FaFolderPlus /> New Folder
             </Button>
             {/* The whole menu: rotating and dynamic secrets start here too when there is no toolbar */}
-            {newSecretMenu}
+            {renderNewSecretMenu('New Secret', 'max-sm:py-2')}
           </div>
         )}
       </EmptyState>
@@ -2707,6 +2774,10 @@ export const AppSecrets = ({
               onToggle={handleToggleEnv}
               onSolo={handleSoloEnv}
               onShowAll={showAllEnvs}
+              onNewEnvironment={
+                userCanCreateEnvironments ? () => newEnvironmentRef.current?.openModal() : undefined
+              }
+              newEnvironmentPlan={newEnvPaywalled ? newEnvPlan : undefined}
             />
             {checkedEnvironments.length < orderedEnvironments.length && (
               <button
@@ -2758,7 +2829,8 @@ export const AppSecrets = ({
             </div>
           </div>
 
-          <div className="flex min-w-0 items-center sm:pr-4 md:ml-auto">
+          {/* No box on a phone, where the controls float or are gone */}
+          <div className="flex min-w-0 items-center max-md:contents sm:pr-4 md:ml-auto">
             <DeployControls {...deployControls} />
           </div>
         </div>
@@ -2856,7 +2928,7 @@ export const AppSecrets = ({
             // While loading, the real controls hold their places, switched off; a deploy replaces what they'd edit
             inert={loadingGrid || savingAndFetching}
             className={clsx(
-              'flex flex-col gap-2 [container-type:inline-size] lg:flex-row lg:items-center lg:justify-between',
+              'flex flex-col gap-2 [container-type:inline-size] max-md:flex-row max-md:items-center max-md:justify-between lg:flex-row lg:items-center lg:justify-between',
               loadingGrid && 'opacity-60'
             )}
           >
@@ -2875,7 +2947,8 @@ export const AppSecrets = ({
                 </div>
               </Button>
 
-              <label className="flex items-center gap-2 sm:pl-2 sm:border-l border-neutral-500/20 cursor-pointer select-none">
+              {/* A phone has no hover */}
+              <label className="flex items-center gap-2 sm:pl-2 sm:border-l border-neutral-500/20 cursor-pointer select-none max-md:hidden">
                 <Switch
                   checked={revealOnHover}
                   onChange={setRevealOnHover}
@@ -2901,7 +2974,11 @@ export const AppSecrets = ({
             </div>
             <div className="flex min-w-0 items-center justify-end gap-2 sm:gap-4 sm:pr-4">
               {selectionBar}
-              {newSecretMenu}
+              {renderNewSecretMenu(
+                <span className="hidden sm:inline">
+                  <span className="hidden xl:inline">New </span>Secret
+                </span>
+              )}
             </div>
           </div>
         )}
@@ -2932,7 +3009,11 @@ export const AppSecrets = ({
               }
             >
               {/* Creating an environment reads no secret; its button is otherwise in the grid's header */}
-              {userCanCreateEnvironments ? <CreateEnvironmentDialog appId={app} /> : <></>}
+              {userCanCreateEnvironments ? (
+                <CreateEnvironmentDialog ref={newEnvironmentRef} appId={app} />
+              ) : (
+                <></>
+              )}
             </EmptyState>
             {scheduledEnvironments}
           </>
@@ -2966,13 +3047,25 @@ export const AppSecrets = ({
           <div className="relative flex min-h-0 flex-1 flex-col" inert={savingAndFetching}>
           <div
             ref={gridScrollerRef}
-            className="isolate min-h-0 flex-1 overflow-auto [container-type:size]"
+            className={clsx(
+              'isolate min-h-0 flex-1 overflow-auto [container-type:size]',
+              // Room to scroll the last row clear of a phone's floating deploy controls
+              'max-md:pb-14',
+              // A phone with several envs pages through them: a swipe comes to rest with one env
+              // beside the key column, or a slim column at the right edge, and a fast one passes
+              // no env by. Firefox skips a snap area that's out of view up or down, and the header
+              // row sits in the top scroll padding: each header's area reaches down the grid
+              layout.envColumnWidth &&
+                'snap-x snap-mandatory [&_th[data-checked]]:snap-start [&_th[data-checked]]:snap-always [&_th[data-env-column]:not([data-checked])]:snap-end [&_th[data-env-column]]:scroll-mb-[100cqh]'
+            )}
+            data-paged={layout.envColumnWidth ? '' : undefined}
             // Focus and scrollIntoView keep fields clear of the sticky header, the key
-            // column and the scroll-right pill
+            // column and the scroll-right pill. A phone has no pill at its right edge, and a
+            // value spans the rest of the screen: right padding would scroll it on every tap
             style={{
               scrollPaddingTop: '2.5rem',
               scrollPaddingLeft: layout.keyColumnInset,
-              scrollPaddingRight: '3rem',
+              scrollPaddingRight: viewport.width < PHONE_MAX ? 0 : '3rem',
             }}
           >
             <table
@@ -3002,17 +3095,20 @@ export const AppSecrets = ({
                     <col
                       key={column.env.id}
                       data-col-id={columnId}
+                      data-checked={column.checked ? '' : undefined}
                       style={
                         !column.checked
                           ? { width: SLIM_COLUMN_WIDTH }
-                          : custom !== undefined
-                            ? { width: `${clampColumnPx(custom)}px` }
-                            : undefined
+                          : layout.envColumnWidth
+                            ? { width: layout.envColumnWidth }
+                            : custom !== undefined
+                              ? { width: `${clampColumnPx(custom)}px` }
+                              : undefined
                       }
                     />
                   )
                 })}
-                <col style={{ width: `${trailingRem}rem` }} />
+                <col className="max-md:hidden" style={{ width: `${trailingRem}rem` }} />
               </colgroup>
               <SecretsGridHeader
                 columns={columns}
@@ -3020,8 +3116,12 @@ export const AppSecrets = ({
                 canCreateEnvironments={userCanCreateEnvironments}
                 allowReordering={allowEnvReordering}
                 dirtyEnvIds={dirtyEnvSet}
+                envCount={orderedEnvironments.length}
+                restoreCount={isolatedRestoreCount}
+                environments={orderedEnvironments}
                 onToggle={handleToggleEnv}
                 onSolo={handleSoloEnv}
+                onShowAll={showAllEnvs}
                 onMove={handleMoveEnv}
                 onDrop={handleDropEnv}
                 onExport={handleExportEnv}

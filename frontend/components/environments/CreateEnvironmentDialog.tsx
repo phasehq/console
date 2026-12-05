@@ -165,8 +165,10 @@ export const CreateEnvironmentDialog = forwardRef<
     appId: string
     /** What an env holds as deployed, to copy from; null while it's still loading */
     contentsOf?: (envId: string) => EnvContents | null
+    /** A + alone, for a crowded spot */
+    compact?: boolean
   }
->(function CreateEnvironmentDialog({ appId, contentsOf }, ref) {
+>(function CreateEnvironmentDialog({ appId, contentsOf, compact }, ref) {
   const { activeOrganisation: organisation } = useContext(organisationContext)
   const { keyring } = useContext(KeyringContext)
   const client = useApolloClient()
@@ -588,9 +590,17 @@ export const CreateEnvironmentDialog = forwardRef<
         }
         targetPlan={targetPlan}
         buttonLabel={
-          <span className="flex items-center gap-1.5 whitespace-nowrap text-xs">
-            <FaPlus className="shrink-0 text-2xs" /> New environment <PlanLabel plan={targetPlan} />
-          </span>
+          compact ? (
+            <span title="New environment" className="flex items-center text-xs">
+              <FaPlus className="shrink-0 text-2xs" />
+              <span className="sr-only">New environment</span>
+            </span>
+          ) : (
+            <span className="flex items-center gap-1.5 whitespace-nowrap text-xs">
+              <FaPlus className="shrink-0 text-2xs" /> New environment{' '}
+              <PlanLabel plan={targetPlan} />
+            </span>
+          )
         }
         buttonVariant="ghost"
       />
@@ -608,9 +618,16 @@ export const CreateEnvironmentDialog = forwardRef<
       canClose={() => !busyRef.current}
       buttonVariant="ghost"
       buttonContent={
-        <span className="flex items-center gap-1.5 whitespace-nowrap text-xs">
-          <FaPlus className="shrink-0 text-2xs" /> New environment
-        </span>
+        compact ? (
+          <span title="New environment" className="flex items-center text-xs">
+            <FaPlus className="shrink-0 text-2xs" />
+            <span className="sr-only">New environment</span>
+          </span>
+        ) : (
+          <span className="flex items-center gap-1.5 whitespace-nowrap text-xs">
+            <FaPlus className="shrink-0 text-2xs" /> New environment
+          </span>
+        )
       }
       initialFocus={inputRef}
     >

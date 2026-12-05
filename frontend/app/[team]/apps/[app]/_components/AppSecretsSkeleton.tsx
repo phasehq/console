@@ -23,7 +23,6 @@ import { GRID_HEADER_BG, GRID_HEADER_BG_SOLID, TH_BASE } from './SecretsGridHead
 // Text-sized bars, square like the grid: a key or name, and the fainter line of a masked value
 const BAR = 'block max-w-full animate-pulse rounded-sm bg-zinc-300 dark:bg-zinc-700'
 const VALUE_BAR = 'block max-w-full animate-pulse rounded-sm bg-zinc-300/70 dark:bg-zinc-700/70'
-const SLIM_DOT = 'h-1.5 w-1.5 animate-pulse rounded-full bg-neutral-500/40'
 
 // Lengths in characters, cycled so rows read as different keys and values
 const KEY_CHARS = [18, 12, 22, 15, 9, 20, 14, 24, 11, 17]
@@ -68,13 +67,13 @@ export const AppSecretsSkeleton = ({
   keyColumn,
   reorderable,
 }: AppSecretsSkeletonProps) => {
-  // An env that is scheduled for deletion is no part of the selection: its column is always slim
+  // Hidden envs take no room. One scheduled for deletion is no part of the selection: its
+  // column is always slim
   const live = shape.envs.filter((env) => !env.deleted)
   const checkedIds = new Set(filterEnvSelection(live, selectedEnvIds).map((env) => env.id))
-  const envs = shape.envs.map((env) => ({
-    ...env,
-    checked: !env.deleted && checkedIds.has(env.id),
-  }))
+  const envs = shape.envs
+    .filter((env) => env.deleted || checkedIds.has(env.id))
+    .map((env) => ({ ...env, checked: !env.deleted }))
   const checked = envs.filter((env) => env.checked)
 
   const gutterRem = rowGutterRem(shape.maxRowNumber)
@@ -96,7 +95,7 @@ export const AppSecretsSkeleton = ({
     trailingRem: shape.trailingRem,
   })
 
-  /** One row: its key cell, then a cell per env column from `value` (checked) or a dot (slim) */
+  /** One row: its key cell, then a cell per env column from `value` (checked) or a slim lane */
   const row = (
     at: number,
     rowBg: string,
@@ -110,13 +109,7 @@ export const AppSecretsSkeleton = ({
       </td>
       {envs.map((env, column) => (
         <td key={column} className={clsx(GRID_CELL_BASE, env.deleted && GRID_DELETED_LANE)}>
-          {env.checked ? (
-            value(column)
-          ) : (
-            <div className="flex h-8 items-center justify-center">
-              {!env.deleted && <span className={SLIM_DOT} />}
-            </div>
-          )}
+          {env.checked ? value(column) : <div className="h-8" />}
         </td>
       ))}
       <td className={clsx(GRID_CELL_BASE, GRID_TRAILING_CELL, rowBg)} />
@@ -218,14 +211,16 @@ export const AppSecretsSkeleton = ({
                 style={
                   !env.checked
                     ? { width: SLIM_COLUMN_WIDTH }
-                    : custom !== undefined
-                      ? { width: `${clampColumnPx(custom)}px` }
-                      : undefined
+                    : layout.envColumnWidth
+                      ? { width: layout.envColumnWidth }
+                      : custom !== undefined
+                        ? { width: `${clampColumnPx(custom)}px` }
+                        : undefined
                 }
               />
             )
           })}
-          <col style={{ width: `${shape.trailingRem}rem` }} />
+          <col className="max-md:hidden" style={{ width: `${shape.trailingRem}rem` }} />
         </colgroup>
         <thead>
           <tr>
@@ -245,7 +240,6 @@ export const AppSecretsSkeleton = ({
                 >
                   <div className="flex h-9 items-center gap-1.5 px-2">
                     {reorderable && <span className="-ml-1 -mr-0.5 w-3 shrink-0" />}
-                    <span className="h-4 w-4 shrink-0 rounded-full ring-1 ring-inset ring-neutral-500/40" />
                     <span className="min-w-0 px-1">
                       <span
                         className={clsx(BAR, 'h-3')}
@@ -268,7 +262,9 @@ export const AppSecretsSkeleton = ({
                 </th>
               )
             )}
-            <th className={clsx(TH_BASE, GRID_HEADER_BG, 'z-20 border-l !border-r-0')}>
+            <th
+              className={clsx(TH_BASE, GRID_HEADER_BG, 'z-20 border-l !border-r-0 max-md:hidden')}
+            >
               <div className="h-9" />
             </th>
           </tr>

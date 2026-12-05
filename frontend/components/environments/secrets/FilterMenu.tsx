@@ -129,7 +129,8 @@ const FilterMenu = ({
               )}
             >
               <FaFilter />
-              Filter
+              {/* Only the icon on a phone, leaving the search the room */}
+              <span className="max-md:sr-only">Filter</span>
               {count > 0 && (
                 <span className="flex items-center justify-center min-w-[1.1rem] h-[1.1rem] px-1 rounded-full bg-zinc-300 dark:bg-zinc-600 text-zinc-700 dark:text-zinc-200 text-3xs font-semibold">
                   {count}
@@ -146,7 +147,7 @@ const FilterMenu = ({
             leaveFrom="transform scale-100 opacity-100"
             leaveTo="transform scale-95 opacity-0"
           >
-            <Popover.Panel className="absolute z-20 left-0 origin-top-left top-10 p-1.5 ring-1 ring-inset ring-neutral-500/20 bg-zinc-200 dark:bg-zinc-800 rounded-md shadow-xl text-2xs 2xl:text-xs w-52 max-h-[70vh] overflow-y-auto">
+            <Popover.Panel className="absolute z-20 left-0 origin-top-left max-md:left-auto max-md:right-0 max-md:origin-top-right top-10 p-1.5 ring-1 ring-inset ring-neutral-500/20 bg-zinc-200 dark:bg-zinc-800 rounded-md shadow-xl text-2xs 2xl:text-xs w-52 max-h-[70vh] overflow-y-auto">
               <SectionHeading label="Type" hint="type:" />
               <ToggleRow
                 active={filter.types.includes(ApiSecretTypeChoices.Config)}

@@ -511,6 +511,19 @@ export const selectionTraits = (
   }
 }
 
+/**
+ * The type a key's new value starts as: the one its values share in every env, hidden ones too.
+ * A secret when they differ, or it has none.
+ */
+export const sharedValueType = (row: AppSecret): ApiSecretTypeChoices => {
+  const types = new Set(
+    row.envs.flatMap((entry) =>
+      entry.secret ? [entry.secret.type ?? ApiSecretTypeChoices.Secret] : []
+    )
+  )
+  return types.size === 1 ? [...types][0] : ApiSecretTypeChoices.Secret
+}
+
 /** What a deploy sent, kept until a snapshot shows it */
 export type DeployedChanges = {
   createdIds: string[]
@@ -960,23 +973,67 @@ export const rotationSourceByEnv = (
   return byEnv
 }
 
-type DynamicSecretInEnv = {
-  env: { id?: string | null }
-  dynamicSecret: { keyMap?: Array<{ keyName?: string | null } | null> | null } | null
+type KeyMapEntry = { id?: string | null; keyName?: string | null } | null
+
+/** A dynamic secret across envs: the envs whose own has its name and folder, and maps its keys */
+export type DynamicSecretGroup<Env, Ds> = {
+  id: string
+  name: string
+  path: string
+  /** The keys a lease returns, the same in every env it's set up in */
+  keyNames: string[]
+  envs: { env: Env; dynamicSecret: Ds | null }[]
+  /** Envs whose own of this name and folder maps other keys: a group of its own lists it */
+  otherKeysEnvIds: string[]
 }
 
 /**
- * The keys a dynamic secret's rows list: every name the given envs' own key maps hold.
- * Each env names the keys its lease returns, so one env's map can't stand for another's.
- * Set up in none of them, it lists what the others return: the rows are where set-up is offered.
+ * One group per dynamic secret name, folder and key map, in the order the envs first hold them.
+ * Each env names the keys its lease returns: envs mapping other keys under the same name get a
+ * group of their own, and neither offers set-up in the other's envs, as a folder holds one
+ * dynamic secret of a name.
  */
-export const dynamicKeyNames = (envs: DynamicSecretInEnv[], envIds: ReadonlySet<string>) => {
-  const namesIn = (among: DynamicSecretInEnv[]) => {
-    const names = new Set<string>()
-    for (const { dynamicSecret } of among)
-      for (const key of dynamicSecret?.keyMap ?? []) if (key?.keyName) names.add(key.keyName)
-    return [...names]
-  }
-  const shown = namesIn(envs.filter(({ env }) => envIds.has(env.id!)))
-  return shown.length > 0 ? shown : namesIn(envs)
+export const groupDynamicSecrets = <
+  Env extends { id: string },
+  Ds extends { name: string; path: string; keyMap?: KeyMapEntry[] | null },
+>(
+  idPrefix: string,
+  environments: Env[],
+  dynamicSecretsIn: (env: Env) => Ds[]
+): DynamicSecretGroup<Env, Ds>[] => {
+  const keyMapOf = (ds: Ds) =>
+    (ds.keyMap ?? [])
+      .flatMap((key) => (key ? [`${key.id ?? ''}:${key.keyName ?? ''}`] : []))
+      .sort()
+      .join('\n')
+  // By name and folder, then key map, then env
+  const bySlot = new Map<string, Map<string, Map<string, Ds>>>()
+  for (const env of environments)
+    for (const ds of dynamicSecretsIn(env)) {
+      const slot = `${ds.name}::${ds.path}`
+      const byKeyMap = bySlot.get(slot) ?? new Map<string, Map<string, Ds>>()
+      bySlot.set(slot, byKeyMap)
+      const keyMap = keyMapOf(ds)
+      const byEnv = byKeyMap.get(keyMap) ?? new Map<string, Ds>()
+      byKeyMap.set(keyMap, byEnv)
+      if (!byEnv.has(env.id)) byEnv.set(env.id, ds)
+    }
+
+  return [...bySlot].flatMap(([slot, byKeyMap]) => {
+    const groups = [...byKeyMap.values()]
+    return groups.map((byEnv, at) => {
+      const first = byEnv.values().next().value as Ds
+      return {
+        // The first keeps the id the name and folder alone gave
+        id: at === 0 ? `${idPrefix}-${slot}` : `${idPrefix}-${slot}#${at + 1}`,
+        name: first.name,
+        path: first.path,
+        keyNames: [
+          ...new Set((first.keyMap ?? []).flatMap((key) => (key?.keyName ? [key.keyName] : []))),
+        ],
+        envs: environments.map((env) => ({ env, dynamicSecret: byEnv.get(env.id) ?? null })),
+        otherKeysEnvIds: groups.flatMap((other) => (other === byEnv ? [] : [...other.keys()])),
+      }
+    })
+  })
 }

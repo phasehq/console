@@ -36,7 +36,9 @@ const SortMenu = ({
               )}
             >
               <FaSortAmountDown />
-              Sort: {activeSortLabel} {activeSortDirectionIcon}
+              {/* Only the icon on a phone, leaving the search the room */}
+              <span className="max-md:sr-only">Sort: {activeSortLabel}</span>
+              <span className="flex max-md:hidden">{activeSortDirectionIcon}</span>
             </button>
           </Menu.Button>
           <Transition

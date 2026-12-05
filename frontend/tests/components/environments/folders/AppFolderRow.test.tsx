@@ -43,7 +43,6 @@ it('shows the delete control only with permission, and re-renders when it change
               onToggle={noop}
               href="/acme/apps/app-1/backend"
               columns={columns}
-              showEnv={noop}
               deleteFolder={userCanDeleteFolders ? deleteFolder : undefined}
             />
           </tbody>

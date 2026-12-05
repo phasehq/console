@@ -25,11 +25,11 @@ import {
   FaRegClone,
   FaRegSquare,
 } from 'react-icons/fa'
-import { FaCircle, FaGripVertical } from 'react-icons/fa6'
+import { FaGripVertical } from 'react-icons/fa6'
+import { TbColumns, TbColumnsOff, TbFocusCentered } from 'react-icons/tb'
 import { IconType } from 'react-icons'
 import { EnvironmentSyncType, EnvironmentType } from '@/apollo/graphql'
 import { Button } from '@/components/common/Button'
-import { Checkbox } from '@/components/common/Checkbox'
 import { deletionStatus, isBeingDeleted } from '@/components/common/PendingDeletionList'
 import Spinner from '@/components/common/Spinner'
 import {
@@ -50,6 +50,7 @@ import {
 import { envColumnId } from '../_hooks/useColumnWidths'
 import { EnvSyncsMenu } from '@/components/syncing/EnvSyncsMenu'
 import { EnvContents } from '@/utils/environmentClone'
+import { EnvTabStrip, MoreEnvTabs } from './EnvTabs'
 
 // Translucent + blur like the old thead; rows scroll underneath the sticky cells
 export const GRID_HEADER_BG = 'bg-zinc-200/90 dark:bg-zinc-900/90 backdrop-blur-sm'
@@ -64,18 +65,23 @@ const EnvMenuItem = ({
   icon: Icon,
   label,
   disabled,
+  title,
   onClick,
 }: {
   icon: IconType
   label: string
   disabled?: boolean
+  /** Why it's disabled */
+  title?: string
   onClick: () => void
 }) => (
   <Menu.Item disabled={disabled}>
     {({ focus }) => (
       <button
         type="button"
-        onClick={onClick}
+        title={title}
+        // Not the button's own disabled: that would drop the title saying why
+        onClick={disabled ? undefined : onClick}
         className={clsx(
           'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left',
           focus && MENU_LIT,
@@ -89,8 +95,18 @@ const EnvMenuItem = ({
   </Menu.Item>
 )
 
+/** What a click on the only env shown does */
+const restoreLabel = (restoreCount: number, envCount: number) =>
+  restoreCount === envCount - 1 ? 'Show all environments' : 'Show the environments shown before'
+
 const EnvColumnMenu = ({
   env,
+  isolated,
+  canIsolate,
+  restore,
+  hideLock,
+  onSolo,
+  onHide,
   allowReordering,
   canMoveLeft,
   canMoveRight,
@@ -99,6 +115,16 @@ const EnvColumnMenu = ({
   onClone,
 }: {
   env: EnvironmentType
+  /** The only env shown */
+  isolated: boolean
+  /** The app has other envs to hide */
+  canIsolate: boolean
+  /** What showing the others again does, once it's isolated */
+  restore: string
+  /** Why it can't be hidden, if it can't */
+  hideLock?: string
+  onSolo: (envId: string) => void
+  onHide: (envId: string) => void
   allowReordering: boolean
   canMoveLeft: boolean
   canMoveRight: boolean
@@ -128,6 +154,24 @@ const EnvColumnMenu = ({
         anchor={{ to: 'bottom end', gap: 4 }}
         className={clsx('z-50 w-44 rounded-md p-1.5 text-xs focus:outline-none', MENU_SURFACE)}
       >
+        {canIsolate && (
+          <>
+            {/* The same toggle as a click on the env's name */}
+            <EnvMenuItem
+              icon={isolated ? TbColumns : TbFocusCentered}
+              label={isolated ? restore : `Show only ${env.name}`}
+              onClick={() => onSolo(env.id)}
+            />
+            <EnvMenuItem
+              icon={TbColumnsOff}
+              label={`Hide ${env.name}`}
+              disabled={Boolean(hideLock)}
+              title={hideLock}
+              onClick={() => onHide(env.id)}
+            />
+            <div className="my-1 border-t border-neutral-500/20" />
+          </>
+        )}
         {allowReordering && (
           <>
             <EnvMenuItem
@@ -160,9 +204,17 @@ type SecretsGridHeaderProps = {
   appId: string
   canCreateEnvironments: boolean
   allowReordering: boolean
+  /** Envs holding undeployed changes: a closed tab says so */
   dirtyEnvIds: Set<string>
+  /** Every live env the app has, shown or not */
+  envCount: number
+  /** With one env shown: how many other envs a click on its name brings back */
+  restoreCount: number
+  /** Every live env in column order, for the tabs */
+  environments: EnvironmentType[]
   onToggle: (envId: string) => void
   onSolo: (envId: string) => void
+  onShowAll: () => void
   onMove: (envId: string, direction: 'left' | 'right') => void
   /** A header dropped on another env's header, landing before or after it */
   onDrop: (envId: string, targetEnvId: string, after: boolean) => void
@@ -201,9 +253,10 @@ const DropIndicator = ({ after }: { after: boolean }) => (
 )
 
 /**
- * The grid's header row doubles as the environment tabs: checked envs are full
- * columns (click the name to show only that env, again to restore), unchecked
- * envs stay in place as slim columns that expand on click.
+ * The grid's header row doubles as the environment tabs. With one env shown, its header holds
+ * every env as a tab: the others are closed tabs to switch to, or to show alongside. With more
+ * shown, each is a column whose name shows only it, and the closed ones fold into "+N more" at
+ * the row's end. Hidden envs take no room in the grid.
  */
 const SecretsGridHeaderBase = ({
   columns,
@@ -211,8 +264,12 @@ const SecretsGridHeaderBase = ({
   canCreateEnvironments,
   allowReordering,
   dirtyEnvIds,
+  envCount,
+  restoreCount,
+  environments,
   onToggle,
   onSolo,
+  onShowAll,
   onMove,
   onDrop,
   onExport,
@@ -229,6 +286,16 @@ const SecretsGridHeaderBase = ({
   onOpenDeleted,
 }: SecretsGridHeaderProps) => {
   const checkedCount = columns.filter((c) => c.checked).length
+  // Loading envs are shown too, only not editable yet
+  const shownCount = columns.filter((c) => !c.deleted).length
+  const isolated = shownCount === 1
+  const canIsolate = envCount > 1
+  // The one env shown holds every env as a tab; with more shown, the closed ones fold into one
+  // tab, pinned at the row's end
+  const tabStrip = isolated && canIsolate
+  const closed = isolated
+    ? []
+    : environments.filter((env) => !columns.some((column) => column.env.id === env.id))
 
   // The key and env columns resize from a handle on their header's right edge
   const resizingRef = useRef(false)
@@ -272,14 +339,17 @@ const SecretsGridHeaderBase = ({
     onResize(columnId, clampWidth(width + step))
   }
   // A render helper, not a component: the handle must not remount mid-drag
-  const renderResizeHandle = (columnId: string, label: string) => (
+  const renderResizeHandle = (columnId: string, label: string, className?: string) => (
     <span
       role="separator"
       aria-orientation="vertical"
       aria-label={`Resize ${label}`}
       tabIndex={0}
       title="Drag to resize · double-click to reset"
-      className="group/resize absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize touch-none justify-end focus:outline-none"
+      className={clsx(
+        'group/resize absolute inset-y-0 right-0 z-10 flex w-2 cursor-col-resize touch-none justify-end focus:outline-none',
+        className
+      )}
       onPointerDown={(e) => startResize(e, columnId)}
       onDoubleClick={() => onResize(columnId, null)}
       onKeyDown={(e) => resizeByKey(e, columnId)}
@@ -372,7 +442,8 @@ const SecretsGridHeaderBase = ({
                 )}
               </button>
             )}
-            <span className="text-2xs font-medium uppercase tracking-wide text-neutral-500 2xl:text-xs">
+            {/* A phone paging through its envs has their ‹ › buttons here instead */}
+            <span className="text-2xs font-medium uppercase tracking-wide text-neutral-500 2xl:text-xs [[data-paged]_&]:invisible">
               key
             </span>
           </div>
@@ -423,48 +494,74 @@ const SecretsGridHeaderBase = ({
             )
           }
 
+          // A shown env still decrypting: a slim place until it can be edited
           if (!column.checked) {
             return (
               <th
                 key={env.id}
                 data-env-column=""
-                className={clsx(
-                  TH_BASE,
-                  GRID_HEADER_BG,
-                  ENV_TH_HOVERED,
-                  'z-20',
-                  draggedEnvId === env.id && 'opacity-50'
-                )}
-                {...dragProps(env.id)}
+                title={`Loading ${env.name}…`}
+                className={clsx(TH_BASE, GRID_HEADER_BG, 'z-20')}
               >
-                {dropIndicatorFor(env.id)}
-                <button
-                  type="button"
-                  onClick={() => onToggle(env.id)}
-                  title={`Show ${env.name}`}
-                  className="flex h-9 w-full flex-col items-center justify-center gap-0.5 px-0.5 transition-colors hover:bg-zinc-300/60 dark:hover:bg-zinc-700/60"
-                >
-                  {/* Same look as an unchecked Checkbox — a real one can't nest in this button */}
-                  <span className="h-3.5 w-3.5 rounded-full bg-zinc-100 ring-1 ring-inset ring-neutral-500/40 dark:bg-zinc-800" />
-                  {/* A long name fades out at the edge: in a column this narrow an ellipsis would cost two letters */}
+                <div className="flex h-9 flex-col items-center justify-center gap-1 px-0.5">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-neutral-500/40" />
                   <span className="w-full overflow-hidden [mask-image:linear-gradient(to_right,#000_calc(100%_-_8px),transparent)]">
-                    <span className="mx-auto flex w-max max-w-full items-center gap-0.5 text-3xs text-neutral-500">
-                      <FaCircle className="shrink-0 text-[5px]" style={{ color }} />
-                      <span className="whitespace-nowrap">{env.name}</span>
+                    <span className="mx-auto block w-max max-w-full whitespace-nowrap text-3xs text-neutral-500">
+                      {env.name}
                     </span>
                   </span>
-                </button>
+                </div>
               </th>
             )
           }
 
-          const isOnlyChecked = checkedCount === 1
           const revealed = revealedEnvIds.has(env.id)
-          const lockReason = isOnlyChecked
-            ? 'At least one environment stays shown'
-            : dirtyEnvIds.has(env.id)
-              ? `Deploy or discard the changes in ${env.name} before hiding it`
-              : undefined
+          const hideLock = isolated ? 'At least one environment stays shown' : undefined
+
+          // The env's tools: in its column's header, or beside its name as the open tab
+          const syncs = syncsHref && (syncsByEnvId?.get(env.id)?.length ?? 0) > 0 && (
+            <EnvSyncsMenu
+              envName={env.name}
+              syncs={syncsByEnvId!.get(env.id)!}
+              manageHref={syncsHref}
+            />
+          )
+          const reveal = (
+            <Button
+              type="button"
+              variant="ghost"
+              classString="h-7"
+              icon={revealed ? FaEyeSlash : FaEye}
+              title={`${revealed ? 'Mask' : 'Reveal'} ${env.name}'s values`}
+              aria-label={`${revealed ? 'Mask' : 'Reveal'} ${env.name}'s values`}
+              aria-pressed={revealed}
+              onClick={() => onToggleReveal(env.id)}
+            />
+          )
+          // For everyone, as its members list is: the dialog gates rename, colour and delete itself
+          const manage = <ManageEnvironmentDialog environment={env} buttonVariant="ghost" />
+          // Always shown: it's where the column's options (move, export, clone) live
+          const menu = (
+            <EnvColumnMenu
+              env={env}
+              isolated={isolated}
+              canIsolate={canIsolate}
+              restore={restoreLabel(restoreCount, envCount)}
+              hideLock={hideLock}
+              onSolo={onSolo}
+              onHide={onToggle}
+              allowReordering={allowReordering}
+              canMoveLeft={canMoveColumn(columns, index, 'left')}
+              canMoveRight={canMoveColumn(columns, index, 'right')}
+              onMove={onMove}
+              onExport={onExport}
+              onClone={
+                canCreateEnvironments
+                  ? (envId) => newEnvironmentRef.current?.openModal({ cloneFromId: envId })
+                  : undefined
+              }
+            />
+          )
 
           return (
             <th
@@ -474,86 +571,92 @@ const SecretsGridHeaderBase = ({
               className={clsx(
                 TH_BASE,
                 GRID_HEADER_BG,
-                ENV_TH_HOVERED,
+                // One env shown, the header is its tab bar: pointing at a cell lights up nothing
+                !tabStrip && ENV_TH_HOVERED,
                 'z-20',
-                allowReordering && 'cursor-grab active:cursor-grabbing',
+                allowReordering && !tabStrip && 'cursor-grab active:cursor-grabbing',
                 draggedEnvId === env.id && 'opacity-50'
               )}
-              // The env's color as a tab accent along the top edge
-              style={{ boxShadow: `inset 0 2px 0 ${color}` }}
-              {...dragProps(env.id)}
+              // The env's color as a tab accent along the top edge; the strip's open tab carries it
+              style={tabStrip ? undefined : { boxShadow: `inset 0 2px 0 ${color}` }}
+              {...(tabStrip ? {} : dragProps(env.id))}
             >
               {dropIndicatorFor(env.id)}
-              {renderResizeHandle(envColumnId(env.id, checkedCount === 1), env.name)}
+              {/* None on a phone, where an env takes the room the key leaves */}
+              {renderResizeHandle(
+                envColumnId(env.id, checkedCount === 1),
+                env.name,
+                'max-md:hidden'
+              )}
               {/* A size container, so the sync icons can step down in a narrow column */}
-              <div className="group/env flex h-9 items-center gap-1.5 px-2 [container-type:inline-size]">
-                {allowReordering && (
+              <div
+                className={clsx(
+                  'group/env flex h-9 items-center gap-1.5 [container-type:inline-size]',
+                  tabStrip ? 'pr-2' : 'px-2'
+                )}
+              >
+                {allowReordering && !tabStrip && (
                   <FaGripVertical
                     aria-hidden
                     title="Drag to reorder"
                     className="-ml-1 -mr-0.5 shrink-0 text-2xs text-neutral-500/60 opacity-0 transition-opacity group-hover/env:opacity-100"
                   />
                 )}
-                <span title={lockReason ?? `Hide ${env.name}`} className="shrink-0">
-                  <Checkbox
-                    size="sm"
-                    checked
-                    aria-label={`Show ${env.name}`}
-                    onChange={() => onToggle(env.id)}
-                    disabled={Boolean(lockReason)}
-                  />
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onSolo(env.id)}
-                  title={isOnlyChecked ? 'Show the previous selection' : `Show only ${env.name}`}
-                  className="flex min-w-0 items-center rounded px-1 py-0.5 transition-colors hover:bg-zinc-300/60 dark:hover:bg-zinc-700/60"
-                >
-                  {/* No color dot: the column's top edge already carries the env's color */}
-                  <span className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                    {env.name}
-                  </span>
-                </button>
-                {syncsHref && (syncsByEnvId?.get(env.id)?.length ?? 0) > 0 && (
-                  <EnvSyncsMenu
-                    envName={env.name}
-                    syncs={syncsByEnvId!.get(env.id)!}
-                    manageHref={syncsHref}
-                  />
-                )}
-                <div className="ml-auto flex shrink-0 items-center">
-                  <div className="flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/env:opacity-100">
-                    {/* Takes room only while shown, and none in a column too narrow for it and the menu */}
-                    <div className="hidden w-0 overflow-hidden focus-within:w-auto group-hover/env:w-auto [@container_(min-width:8.5rem)]:block">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        classString="h-7"
-                        icon={revealed ? FaEyeSlash : FaEye}
-                        title={`${revealed ? 'Mask' : 'Reveal'} ${env.name}'s values`}
-                        aria-label={`${revealed ? 'Mask' : 'Reveal'} ${env.name}'s values`}
-                        aria-pressed={revealed}
-                        onClick={() => onToggleReveal(env.id)}
-                      />
-                    </div>
-                    {/* For everyone, as its members list is: the dialog gates rename, colour and delete itself */}
-                    <ManageEnvironmentDialog environment={env} buttonVariant="ghost" />
-                  </div>
-                  {/* Always shown: it's where the column's options (move, export) live */}
-                  <EnvColumnMenu
-                    env={env}
-                    allowReordering={allowReordering}
-                    canMoveLeft={canMoveColumn(columns, index, 'left')}
-                    canMoveRight={canMoveColumn(columns, index, 'right')}
-                    onMove={onMove}
-                    onExport={onExport}
-                    onClone={
-                      canCreateEnvironments
-                        ? (envId) => newEnvironmentRef.current?.openModal({ cloneFromId: envId })
-                        : undefined
+                {/* No color dot: the column's top edge already carries the env's color */}
+                {tabStrip ? (
+                  <EnvTabStrip
+                    environments={environments}
+                    activeId={env.id}
+                    restoreTitle={restoreLabel(restoreCount, envCount)}
+                    onRestore={() => onSolo(env.id)}
+                    activeTools={
+                      <>
+                        {syncs}
+                        {reveal}
+                        {manage}
+                        {menu}
+                      </>
                     }
+                    onShowOnly={onSolo}
+                    onToggle={onToggle}
+                    onShowAll={onShowAll}
+                    dirtyEnvIds={dirtyEnvIds}
                   />
-                </div>
+                ) : (
+                  <>
+                    {!isolated ? (
+                      <button
+                        type="button"
+                        onClick={(e) =>
+                          // A shift-click hides it, as it shows a closed tab alongside
+                          e.shiftKey || e.metaKey || e.ctrlKey ? onToggle(env.id) : onSolo(env.id)
+                        }
+                        title={`Show only ${env.name} · Shift-click to hide it`}
+                        className="group/name flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:bg-zinc-300/60 dark:hover:bg-zinc-700/60"
+                      >
+                        <span className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                          {env.name}
+                        </span>
+                        <TbFocusCentered className="shrink-0 text-xs text-neutral-500 opacity-0 transition-opacity group-hover/name:opacity-100 group-focus-visible/name:opacity-100" />
+                      </button>
+                    ) : (
+                      <span className="truncate px-1 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                        {env.name}
+                      </span>
+                    )}
+                    {syncs}
+                    <div className="ml-auto flex shrink-0 items-center">
+                      <div className="flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/env:opacity-100">
+                        {/* Takes room only while shown, and none in a column too narrow for it and the menu */}
+                        <div className="hidden w-0 overflow-hidden focus-within:w-auto group-hover/env:w-auto [@container_(min-width:8.5rem)]:block">
+                          {reveal}
+                        </div>
+                        {manage}
+                      </div>
+                      {menu}
+                    </div>
+                  </>
+                )}
               </div>
             </th>
           )
@@ -563,19 +666,33 @@ const SecretsGridHeaderBase = ({
         <th
           className={clsx(
             TH_BASE,
-            GRID_HEADER_BG,
-            'z-20 border-l !border-r-0',
-            canCreateEnvironments && 'cursor-pointer'
+            'z-20 border-l !border-r-0 max-md:hidden',
+            closed.length > 0
+              ? // Pinned to the view's right edge, over the columns that scroll under it
+                clsx('right-0 z-30', GRID_HEADER_BG_SOLID)
+              : clsx(GRID_HEADER_BG, canCreateEnvironments && 'cursor-pointer')
           )}
-          {...(canCreateEnvironments ? NEW_ENV_CELL : {})}
+          data-pinned={closed.length > 0 ? '' : undefined}
+          {...(canCreateEnvironments && closed.length === 0 ? NEW_ENV_CELL : {})}
         >
-          {canCreateEnvironments && (
-            <div className="flex h-9 items-center px-1">
-              <CreateEnvironmentDialog
-                ref={newEnvironmentRef}
-                appId={appId}
-                contentsOf={envContents}
-              />
+          {(closed.length > 0 || canCreateEnvironments) && (
+            <div className="flex h-9 items-center gap-0.5 px-1">
+              {closed.length > 0 && (
+                <MoreEnvTabs
+                  environments={closed}
+                  onToggle={onToggle}
+                  onShowAll={onShowAll}
+                  dirtyEnvIds={dirtyEnvIds}
+                />
+              )}
+              {canCreateEnvironments && (
+                <CreateEnvironmentDialog
+                  ref={newEnvironmentRef}
+                  appId={appId}
+                  contentsOf={envContents}
+                  compact={closed.length > 0}
+                />
+              )}
             </div>
           )}
         </th>

@@ -38,7 +38,7 @@ import Spinner from '@/components/common/Spinner'
 import { HealthDot, SyncRow } from '@/components/syncing/EnvSyncsMenu'
 import { ProviderIcon } from '@/components/syncing/ProviderIcon'
 import { envColor } from '@/utils/environment'
-import { relativeTimeFromDates } from '@/utils/time'
+import { relativeTimeFromDates, relativeTimeFromElapsed } from '@/utils/time'
 import {
   byKindThenName,
   ChangesDiff,
@@ -903,8 +903,9 @@ const PendingChanges = ({ deploying, ...props }: ChoiceProps & { deploying: bool
         leaveFrom="opacity-100"
         leaveTo="opacity-0"
       >
-        {/* The top padding bridges the gap, so moving onto the card keeps it open */}
-        <div className="absolute right-0 top-full z-50 pt-2">
+        {/* The top padding bridges the gap, so moving onto the card keeps it open. A phone has
+            no hover: a tap opens the dialog */}
+        <div className="absolute right-0 top-full z-50 pt-2 max-md:hidden">
           <div className={clsx(PANEL, '!w-[min(28rem,calc(100vw-2rem))]')}>
             <ChangesCard
               {...props}
@@ -916,6 +917,31 @@ const PendingChanges = ({ deploying, ...props }: ChoiceProps & { deploying: bool
         </div>
       </Transition>
     </div>
+  )
+}
+
+/** The latest change to any of the envs: an env's updatedAt moves with each secret saved in it */
+const lastUpdate = (environments: EnvironmentType[]) =>
+  environments.reduce<number | null>((latest, env) => {
+    const at = env.updatedAt ? Date.parse(env.updatedAt) : NaN
+    return Number.isNaN(at) ? latest : Math.max(latest ?? at, at)
+  }, null)
+
+/** When the secrets last changed, kept current while it shows */
+const UpdatedAgo = ({ at }: { at: number }) => {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [])
+  const elapsed = at - now
+  return (
+    <span
+      className="hidden whitespace-nowrap text-neutral-500 lg:inline"
+      title={new Date(at).toLocaleString()}
+    >
+      Updated {elapsed > -60_000 ? 'just now' : relativeTimeFromElapsed(elapsed)}
+    </span>
   )
 }
 
@@ -949,6 +975,7 @@ export const DeployControls = ({
   )
   const pending = dirty || deploying || undoable
   const following = !pending && run.phase !== 'idle' && run.phase !== 'deploying'
+  const updatedAt = useMemo(() => lastUpdate(environments), [environments])
   const deployedLine = (count: number) => (
     <span className="hidden items-center gap-1.5 whitespace-nowrap text-neutral-500 lg:flex">
       <FaCheckCircle className="shrink-0 text-emerald-500" />
@@ -971,6 +998,8 @@ export const DeployControls = ({
     />
   ) : following ? (
     deployedLine(run.changeCount)
+  ) : updatedAt !== null ? (
+    <UpdatedAgo at={updatedAt} />
   ) : null
 
   // Keeps the last line up while it fades away
@@ -1048,27 +1077,47 @@ export const DeployControls = ({
   )
 
   return (
-    <div className="flex min-w-0 items-center justify-end">
+    <>
+      {/* Outside the controls, which a phone hides: a live region that only just appeared can
+          go unannounced */}
       <span role="status" aria-live="polite" className="sr-only">
         {announcement}
       </span>
-      <Transition
-        show={Boolean(line)}
-        enter="transition-opacity duration-200"
-        enterFrom="opacity-0"
-        enterTo="opacity-100"
-        leave="transition-opacity duration-150"
-        leaveFrom="opacity-100"
-        leaveTo="opacity-0"
+      <div
+        className={clsx(
+          'flex min-w-0 items-center justify-end',
+          // On a phone it floats above the tab bar while there's a deploy to make or follow, and
+          // is gone otherwise: the toolbar there has no room for a settled pill
+          pending || following || unread
+            ? 'max-md:fixed max-md:bottom-[calc(var(--mobile-tabbar-height)+1rem)] max-md:right-4 max-md:z-30 max-md:gap-1 max-md:rounded-full max-md:bg-white max-md:p-1 max-md:shadow-lg max-md:ring-1 max-md:ring-neutral-500/20 dark:max-md:bg-zinc-900'
+            : 'max-md:hidden'
+        )}
       >
-        <div className="flex min-w-0 items-center text-xs lg:pr-2">
-          {line ?? lastLine.current}
+        <Transition
+          show={Boolean(line)}
+          enter="transition-opacity duration-200"
+          enterFrom="opacity-0"
+          enterTo="opacity-100"
+          leave="transition-opacity duration-150"
+          leaveFrom="opacity-100"
+          leaveTo="opacity-0"
+        >
+          {/* A phone shows only the pending count: it hides the other lines, and their empty box
+              would still take a gap beside the pill */}
+          <div
+            className={clsx(
+              'flex min-w-0 items-center text-xs lg:pr-2',
+              (unread || !pending) && 'max-md:hidden'
+            )}
+          >
+            {line ?? lastLine.current}
+          </div>
+        </Transition>
+        {/* A fixed slot, so the count beside the resizing button stays put */}
+        <div className="flex min-w-[8.625rem] shrink-0 justify-end max-md:min-w-0 lg:min-w-[8.75rem]">
+          <Pill tone={pending ? 'primary' : 'quiet'}>{face}</Pill>
         </div>
-      </Transition>
-      {/* A fixed slot, so the count beside the resizing button stays put */}
-      <div className="flex min-w-[8.625rem] shrink-0 justify-end lg:min-w-[8.75rem]">
-        <Pill tone={pending ? 'primary' : 'quiet'}>{face}</Pill>
       </div>
-    </div>
+    </>
   )
 }
