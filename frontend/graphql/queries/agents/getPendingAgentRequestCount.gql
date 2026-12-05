@@ -1,0 +1,14 @@
+query GetPendingAgentRequestCount($organisationId: ID!) {
+  agentRequestQueue(organisationId: $organisationId, limit: 5) {
+    pendingCount
+    requests {
+      id
+      title
+      kind
+      agent {
+        id
+        name
+      }
+    }
+  }
+}

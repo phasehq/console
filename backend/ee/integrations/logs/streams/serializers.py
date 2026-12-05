@@ -189,6 +189,24 @@ def _secret_event_actor(event):
             "id": str(event.service_token_id),
             "name": event.service_token.name,
         }
+    elif event.agent_id and event.agent:
+        # A call made with an Agent token, through one of its Workflows.
+        actor = {
+            "type": "agent",
+            "id": str(event.agent_id),
+            "name": event.agent.name,
+        }
+        if event.agent_token_id and event.agent_token:
+            actor["token"] = {
+                "id": str(event.agent_token_id),
+                "name": event.agent_token.name,
+                "type": "agent_token",
+            }
+        if event.agent_workflow_id and event.agent_workflow:
+            actor["workflow"] = {
+                "id": str(event.agent_workflow_id),
+                "name": event.agent_workflow.name,
+            }
     else:
         actor = {"type": "phase", "id": "", "name": "Phase"}
 

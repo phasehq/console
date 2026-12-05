@@ -14,6 +14,14 @@ from api.views.members import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_agent_tokens():
+    """These tests stand mocks in for the database, where there is no Agent
+    token to retire."""
+    with patch("api.views.members.retire_unusable_agent_tokens", return_value=0):
+        yield
+
+
 # ────────────────────────────────────────────────────────────────────
 # Shared test helpers
 # ────────────────────────────────────────────────────────────────────
@@ -1040,8 +1048,7 @@ class TestPublicMemberDetailViewDelete:
         response = self.view(request, member_id=target.id)
 
         assert response.status_code == status.HTTP_204_NO_CONTENT
-        assert target.deleted_at is not None
-        target.save.assert_called_once()
+        target.delete.assert_called_once()
 
     @patch("api.views.members.OrganisationMember")
     @patch("api.views.members.user_has_permission", return_value=True)

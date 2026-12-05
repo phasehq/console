@@ -32,6 +32,12 @@ KWARG_MODEL_ALIASES = {
     "folder_id": "SecretFolder",
     "stream_id": "LogStream",
     "delivery_event_id": "LogStreamDeliveryEvent",
+    "agent_id": "Agent",
+    "workflow_id": "AgentWorkflow",
+    "membership_id": "AgentMembership",
+    "connection_id": "AgentConnection",
+    "request_id": "AgentRequest",
+    "grant_id": "AgentWorkflowGrant",
 }
 
 # Handled by the middleware's dedicated probe (multiple backing models).
