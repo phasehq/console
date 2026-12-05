@@ -8,7 +8,9 @@ import requests
 from django.conf import settings
 from django.core.exceptions import ValidationError
 
+from api.utils import safe_requests
 from api.utils.network import validate_url_is_safe
+from api.utils.safe_requests import UnsafeURLError
 
 from .exceptions import (
     ProviderAuthError,
@@ -60,16 +62,24 @@ def _extract_provider_message(response) -> str | None:
     return None
 
 
+def _is_cloud() -> bool:
+    return getattr(settings, "APP_HOST", "self") == "cloud"
+
+
+def _url_not_allowed(url: str) -> ProviderConfigError:
+    return ProviderConfigError(
+        f"URL not reachable in cloud mode: {url}",
+        user_message="The configured URL is not reachable from the Phase cloud.",
+    )
+
+
 def _safe_url(url: str) -> None:
-    if getattr(settings, "APP_HOST", "self") != "cloud":
+    if not _is_cloud():
         return
     try:
         validate_url_is_safe(url)
     except ValidationError as e:
-        raise ProviderConfigError(
-            f"URL not reachable in cloud mode: {url}",
-            user_message="The configured URL is not reachable from the Phase cloud.",
-        ) from e
+        raise _url_not_allowed(url) from e
 
 
 def request(
@@ -80,18 +90,26 @@ def request(
     json: dict | None = None,
     params: dict | None = None,
     timeout: tuple[int, int] = DEFAULT_TIMEOUT,
+    customer_host: bool = False,
 ) -> requests.Response:
-    """Perform an HTTP request and translate failures into ProviderError subclasses."""
+    """Perform an HTTP request and translate failures into ProviderError subclasses.
+
+    `customer_host` says the URL's host was supplied by a customer, e.g. a
+    gateway they run, rather than being the provider's own fixed API. On Phase
+    Cloud the errors raised for such a host carry the response's status but
+    nothing from its body, since they are shown to the user.
+    """
     _safe_url(url)
     endpoint = _endpoint_summary(method, url)
     started = time.monotonic()
+    show_body = not (customer_host and _is_cloud())
 
     def _elapsed_ms() -> int:
         return int((time.monotonic() - started) * 1000)
 
     try:
         # Disable redirects so a provider 3xx can't bypass the URL allowlist.
-        response = requests.request(
+        response = safe_requests.request(
             method=method,
             url=url,
             headers=headers,
@@ -100,6 +118,8 @@ def request(
             timeout=timeout,
             allow_redirects=False,
         )
+    except UnsafeURLError as e:
+        raise _url_not_allowed(url) from e
     except requests.Timeout as e:
         raise ProviderTransientError(
             f"Timeout calling {method} {url}: {e}",
@@ -149,11 +169,17 @@ def request(
         "endpoint": endpoint,
         "status": response.status_code,
         "duration_ms": duration_ms,
-        "body": body_excerpt,
     }
+    if show_body:
+        raw["body"] = body_excerpt
+    else:
+        logger.info(
+            "%s from %s: %s", response.status_code, endpoint, body_excerpt
+        )
+        body_excerpt = "(response body not shown)"
 
     if response.status_code in (401, 403):
-        provider_msg = _extract_provider_message(response)
+        provider_msg = _extract_provider_message(response) if show_body else None
         user_message = (
             f"Provider authentication failed: {provider_msg}"
             if provider_msg

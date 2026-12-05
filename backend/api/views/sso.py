@@ -5,7 +5,6 @@ import base64
 import secrets
 import logging
 import threading
-import requests as http_requests
 from urllib.parse import urlencode, urlparse, quote
 
 from django.conf import settings
@@ -26,6 +25,7 @@ from allauth.socialaccount.models import (
 )
 from api.models import OrganisationSSOProvider
 from api.utils.mfa import user_has_mfa
+from api.utils import safe_requests
 from api.utils.network import validate_url_is_safe
 from api.utils.reauth import (
     auth_fresh_until,
@@ -75,17 +75,13 @@ _OIDC_CACHE_TTL = 3600  # 1 hour
 
 
 def _safe_oidc_request(method, url, **kwargs):
-    """Wrapper around requests.{get,post} that blocks SSRF to private
-    IPs when running on cloud. Redirects are disabled so a 30x response
-    can't pivot the fetch to an internal service after validation.
+    """A request to an identity provider. On cloud it can only reach public
+    addresses: safe_requests checks the address it connects to. Redirects are
+    disabled, so a 30x response can't send the client secret on to another
+    host.
 
-    Self-hosted deployments bypass the IP allowlist — customers may
-    legitimately point at internal OIDC servers — but redirects are
-    still disabled for consistency.
-
-    DNS TOCTOU (rebinding between validate_url_is_safe's resolution and
-    requests' resolution) is a known limitation; mitigating it would
-    require a custom transport that pins the resolved IP.
+    Self-hosted deployments may legitimately point at internal OIDC servers,
+    but redirects are still disabled for consistency.
     """
     if settings.APP_HOST == "cloud":
         try:
@@ -93,7 +89,7 @@ def _safe_oidc_request(method, url, **kwargs):
         except ValidationError:
             raise ValueError(f"URL rejected by safety check: {url}")
     kwargs.setdefault("allow_redirects", False)
-    return http_requests.request(method, url, **kwargs)
+    return safe_requests.request(method, url, **kwargs)
 
 
 def _get_oidc_endpoints(issuer):

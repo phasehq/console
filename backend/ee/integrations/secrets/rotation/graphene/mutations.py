@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 
 import graphene
@@ -46,6 +47,8 @@ from ee.integrations.secrets.rotation.utils import (
 )
 
 from .types import KeyMapInput, RotatingSecretType
+
+logger = logging.getLogger(__name__)
 
 
 def _actor_kwargs(info, organisation=None):
@@ -668,10 +671,12 @@ class ValidateRotationCredentialsMutation(graphene.Mutation):
 
         try:
             ok = bool(provider_cls.validate_root_credentials(decrypted))
-        except Exception as e:
+        except Exception:
+            # The exception's text can carry what the provider's host answered
+            logger.exception("Could not validate %s credentials", provider_id)
             return ValidateRotationCredentialsMutation(
                 valid=False,
-                error=f"Unexpected error while contacting the provider: {e}",
+                error="Unexpected error while contacting the provider.",
             )
 
         if not ok:
