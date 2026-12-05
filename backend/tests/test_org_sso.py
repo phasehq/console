@@ -740,6 +740,20 @@ class OrgSSOInviteRedirectTest(unittest.TestCase):
 
     def setUp(self):
         self.factory = RequestFactory()
+        # The callback looks the token endpoint up from the org's issuer.
+        for target, value in (
+            ("api.utils.sso.resolve_issuer", "https://idp"),
+            (
+                "api.views.sso._get_oidc_endpoints",
+                {
+                    "authorize_url": "https://idp/authorize",
+                    "token_url": "https://idp/token",
+                },
+            ),
+        ):
+            patcher = patch(target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def _build_callback_request(self, state="state-xyz"):
         request = self.factory.get(
@@ -751,7 +765,6 @@ class OrgSSOInviteRedirectTest(unittest.TestCase):
         request.session["sso_callback_url"] = (
             "https://console.phase.dev/api/auth/callback/entra-id-oidc"
         )
-        request.session["sso_token_url"] = "https://idp/token"
         request.session["sso_org_config_id"] = "cfg-1"
         request.session.save()
         return request

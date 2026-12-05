@@ -534,6 +534,7 @@ class LinkCallbackBindingTest(unittest.TestCase):
         )
         _add_session_to_request(request)
         request.session["sso_state"] = "st-1"
+        request.session["sso_provider"] = "google"
         request.session["sso_link_user_id"] = link_user_id
         # The marker is claimed only when bound to this round trip's state.
         request.session["sso_link_state"] = "st-1"
@@ -589,6 +590,7 @@ class LinkCallbackBindingTest(unittest.TestCase):
         )
         _add_session_to_request(request)
         request.session["sso_state"] = "other-state"
+        request.session["sso_provider"] = "google"
         request.session["sso_link_user_id"] = "uuid-initiator"
         request.session["sso_link_state"] = "st-1"
         request.user = AnonymousUser()
