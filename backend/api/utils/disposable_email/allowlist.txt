@@ -1,0 +1,56 @@
+# Domains listed in blocklist.txt that are not throwaway inboxes.
+# Entries here are removed from the blocklist when it is loaded.
+
+# Alias and relay services that forward to a permanent mailbox
+8shield.net
+addy.io
+aleeas.com
+anonaddy.com
+anonaddy.me
+duck.com
+forwardemail.net
+mozmail.com
+passfwd.com
+passinbox.com
+passmail.com
+passmail.net
+relay.firefox.com
+simplelogin.co
+simplelogin.com
+slmail.me
+slmails.com
+
+# Mailbox providers and ISPs
+aikq.de
+bayarea.net
+gaggle.net
+keemail.me
+lavabit.com
+mail2world.com
+mtu-net.ru
+safe-mail.net
+sdf.org
+sibmail.com
+tom.com
+vfemail.net
+yandex.net
+
+# Companies and institutions
+afternic.com
+buygoods.com
+compaq.com
+crazydomains.com
+displays2go.com
+feedspot.com
+gocardless.dev
+hola.org
+link-assistant.com
+nus.edu.sg
+rapidmail.com
+
+# Registry suffixes: a match here would block every domain registered under them
+msk.ru
+nom.za
+pp.ua
+za.com
+zp.ua

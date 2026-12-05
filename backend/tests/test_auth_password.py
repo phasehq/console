@@ -10,7 +10,7 @@ from datetime import timedelta
 from unittest.mock import patch, MagicMock
 
 from django.core.cache import cache
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -174,6 +174,49 @@ class PasswordRegisterTest(_ThrottleClearMixin, unittest.TestCase):
 
         self.assertEqual(response.status_code, 403)
         User.objects.create_user.assert_not_called()
+
+    @override_settings(APP_HOST="cloud")
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_rejects_disposable_domain_on_cloud(self, mock_get_user):
+        """Cloud refuses a disposable domain, including its subdomains."""
+        User = MagicMock()
+        mock_get_user.return_value = User
+
+        for email in ("bob@mailinator.com", "bob@inbox.mailinator.com"):
+            with self.subTest(email=email):
+                payload = dict(self.VALID_PAYLOAD, email=email)
+                request = _make_post("/auth/password/register/", payload)
+                response = password_register(request)
+
+                self.assertEqual(response.status_code, 403)
+                self.assertIn("email domain", json.loads(response.content)["error"])
+
+        User.objects.filter.assert_not_called()
+        User.objects.create_user.assert_not_called()
+
+    @patch("api.views.auth_password._smtp_configured", return_value=True)
+    @patch("api.views.auth_password.transaction")
+    @patch("api.views.auth_password._send_verification_email")
+    @patch("api.views.auth_password.EmailVerification")
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_disposable_block_is_cloud_only(
+        self, mock_get_user, mock_ev, mock_send_email, mock_tx, mock_smtp
+    ):
+        """Self-hosted accepts disposable domains; Cloud still accepts others."""
+        User = MagicMock()
+        User.objects.filter.return_value.exists.return_value = False
+        mock_get_user.return_value = User
+
+        cases = (("self", "bob@mailinator.com"), ("cloud", "bob@example.com"))
+        for app_host, email in cases:
+            with self.subTest(app_host=app_host), override_settings(APP_HOST=app_host):
+                payload = dict(self.VALID_PAYLOAD, email=email)
+                request = _make_post("/auth/password/register/", payload)
+                response = password_register(request)
+
+                self.assertEqual(response.status_code, 201)
+
+        self.assertEqual(User.objects.create_user.call_count, 2)
 
 
 # ---------------------------------------------------------------------------
