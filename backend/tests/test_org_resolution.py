@@ -54,40 +54,67 @@ class PathDiscoveryTest(unittest.TestCase):
         self.assertTrue(path.endswith("organisation__id"))
         self.assertIn("stream", path)
 
+    def test_prefers_non_null_fks(self):
+        """The shortest path can cross a nullable FK, which finds no org once
+        it's NULL: root credentials are SET_NULL on delete, a lease a service
+        account created has no organisation_member."""
+        from api.utils.access.org_resolution import _path_to_organisation
 
-class NonNullPathTest(unittest.TestCase):
-    """The deletion lock's path to Organisation avoids nullable FKs."""
+        expected = {
+            "RotatingSecret": "environment__app__organisation__id",
+            "DynamicSecret": "environment__app__organisation__id",
+            "DynamicSecretLease": "secret__environment__app__organisation__id",
+            "EnvironmentSync": "environment__app__organisation__id",
+            "EnvironmentKey": "environment__app__organisation__id",
+            "EnvironmentToken": "environment__app__organisation__id",
+        }
+        for model_name, path in expected.items():
+            self.assertEqual(_path_to_organisation(model_name), path, model_name)
 
-    def test_avoids_a_nullable_fk_the_shortest_path_takes(self):
-        """A rotating secret's root credentials can be deleted (SET_NULL), so
-        its org comes through its environment."""
-        from api.utils.access.org_resolution import (
-            _non_null_path_to_organisation,
-            _path_to_organisation,
-        )
+    def test_only_models_without_a_non_null_path_cross_a_nullable_fk(self):
+        """UserToken reaches its org only through a nullable FK."""
+        from django.apps import apps
+        from api.utils.access.org_resolution import _path_to_organisation
 
-        self.assertEqual(
-            _path_to_organisation("RotatingSecret"),
-            "authentication__organisation__id",
-        )
-        self.assertEqual(
-            _non_null_path_to_organisation("RotatingSecret"),
-            "environment__app__organisation__id",
-        )
+        crossing = set()
+        for model in apps.get_app_config("api").get_models():
+            path = _path_to_organisation(model.__name__)
+            if not path:
+                continue
+            cls = model
+            for name in path.split("__")[:-1]:
+                field = cls._meta.get_field(name)
+                if field.null:
+                    crossing.add(model.__name__)
+                    break
+                cls = field.related_model
 
-    def test_unknown_model_returns_none(self):
-        from api.utils.access.org_resolution import _non_null_path_to_organisation
+        self.assertEqual(crossing, {"UserToken"})
 
-        self.assertIsNone(_non_null_path_to_organisation("Nonexistent"))
 
+class ModelForKwargTest(unittest.TestCase):
     def test_model_for_kwarg(self):
         from api.utils.access.org_resolution import model_for_kwarg
 
-        self.assertEqual(model_for_kwarg("env_id"), "Environment")
         self.assertEqual(model_for_kwarg("app_id"), "App")
+        self.assertEqual(model_for_kwarg("env_id"), "Environment")
+        self.assertEqual(model_for_kwarg("folder_id"), "SecretFolder")
+        self.assertEqual(model_for_kwarg("authentication_id"), "ProviderCredentials")
+        self.assertEqual(model_for_kwarg("source_rotating_secret_id"), "RotatingSecret")
+        self.assertEqual(model_for_kwarg("source_dynamic_secret_id"), "DynamicSecret")
         self.assertIsNone(model_for_kwarg("org_id"))
         self.assertIsNone(model_for_kwarg("token_id"))
         self.assertIsNone(model_for_kwarg("name"))
+
+    def test_every_alias_names_a_model_with_a_path_to_organisation(self):
+        """An alias to a missing model (e.g. `Folder`) resolves no org."""
+        from api.utils.access.org_resolution import (
+            KWARG_MODEL_ALIASES,
+            _path_to_organisation,
+        )
+
+        for kwarg, model_name in KWARG_MODEL_ALIASES.items():
+            self.assertIsNotNone(_path_to_organisation(model_name), kwarg)
 
 
 class ResolveManyTest(unittest.TestCase):
@@ -111,13 +138,32 @@ class ResolveManyTest(unittest.TestCase):
         self.assertEqual(second, first)
         lookup.assert_called_once_with("Secret", ["s1", "s2", "missing"])
 
+    def test_one_query_for_many_ids(self):
+        from api.utils.access import org_resolution
+
+        model = MagicMock()
+        model._base_manager.filter.return_value.values_list.return_value = [
+            ("s1", "org-a"),
+            ("s2", "org-b"),
+        ]
+        with patch.object(
+            org_resolution.apps, "get_model", return_value=model
+        ), patch.object(
+            org_resolution, "_path_to_organisation", return_value="organisation__id"
+        ):
+            found = org_resolution._orgs_by_pk("Secret", ["s1", "s2", "s3"])
+
+        self.assertEqual(found, {"s1": "org-a", "s2": "org-b"})
+        model._base_manager.filter.assert_called_once_with(pk__in=["s1", "s2", "s3"])
+        model._base_manager.filter.return_value.values_list.assert_called_once_with(
+            "pk", "organisation__id"
+        )
+
     def test_a_malformed_id_does_not_hide_the_others(self):
         from api.utils.access import org_resolution
 
         def filter(**lookup):
-            if "pk__in" in lookup:
-                raise ValueError("Field 'id' expected a number")
-            if lookup["pk"] == "bad":
+            if "pk__in" in lookup or lookup["pk"] == "bad":
                 raise ValueError("Field 'id' expected a number")
             rows = MagicMock()
             rows.values_list.return_value.first.return_value = "org-a"
@@ -125,7 +171,11 @@ class ResolveManyTest(unittest.TestCase):
 
         model = MagicMock()
         model._base_manager.filter.side_effect = filter
-        with patch.object(org_resolution.apps, "get_model", return_value=model):
+        with patch.object(
+            org_resolution.apps, "get_model", return_value=model
+        ), patch.object(
+            org_resolution, "_path_to_organisation", return_value="organisation__id"
+        ):
             found = org_resolution._orgs_by_pk("Secret", ["1", "bad"])
 
         self.assertEqual(found, {"1": "org-a"})
