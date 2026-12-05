@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.test import override_settings
 from graphql import GraphQLError
 
 
@@ -86,6 +87,26 @@ class TestRequestEmailChange:
         mock_scim.objects.filter.return_value.exists.return_value = False
         with pytest.raises(GraphQLError, match="domain is not allowed"):
             self._mutate(_make_info(_make_user()), "new@blocked.com")
+
+    @override_settings(APP_HOST="cloud")
+    def test_address_that_hides_the_domain_rejected_on_cloud(
+        self, mock_fresh, mock_scim
+    ):
+        mock_scim.objects.filter.return_value.exists.return_value = False
+        for new_email in ("<new@mailinator.com>", "new@mailinator.com\u3002"):
+            with pytest.raises(GraphQLError, match="Invalid email"):
+                self._mutate(_make_info(_make_user()), new_email)
+
+    @override_settings(APP_HOST="cloud")
+    @patch("api.views.auth_password._check_email_domain_allowed", return_value=True)
+    def test_disposable_domain_rejected_on_cloud(
+        self, mock_domain, mock_fresh, mock_scim
+    ):
+        mock_scim.objects.filter.return_value.exists.return_value = False
+        info = _make_info(_make_user())
+        with pytest.raises(GraphQLError, match="domain is not supported"):
+            self._mutate(info, "new@mailinator.com")
+        assert "email_change_new_email" not in info.context.session
 
     @patch("api.views.auth_password._check_email_domain_allowed", return_value=True)
     @patch("django.contrib.auth.get_user_model")

@@ -31,12 +31,21 @@ def _no_allowlist(monkeypatch):
         "USER@Mailinator.COM",
         "user@mailinator.com.",
         "user@mailinator。com",
+        "user@mailinator.com\u3002",
+        "user@mailinator.com\uff0e",
+        "user@mailinator.com\uff61",
         # Listed as xn--5nx.cc
         "user@灵.cc",
+        # No domain to look up.
+        "user@[192.0.2.1]",
     ],
 )
 def test_disposable_addresses_are_detected(email):
     assert is_disposable_email(email)
+
+
+def test_overlong_address_is_refused():
+    assert is_disposable_email("a@" + "a." * 50_000 + "com")
 
 
 @pytest.mark.parametrize(
