@@ -39,6 +39,19 @@ def _add_session(request):
     request.session.save()
 
 
+_OIDC_ENDPOINTS = {
+    "authorize_url": "https://idp.example.com/authorize",
+    "token_url": "https://idp.example.com/token",
+}
+
+
+def _stub_oidc_discovery(test):
+    """The callback finds an OIDC provider's token endpoint by discovery."""
+    patcher = patch("api.views.sso._get_oidc_endpoints", return_value=_OIDC_ENDPOINTS)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
 def _make_social_login(extra_data, uid, provider_id, email=None):
     """Build a mock SocialLogin with the shape adapters produce."""
     sl = MagicMock()
@@ -571,6 +584,7 @@ class SSOCallbackHappyPathTest(unittest.TestCase):
 
     def setUp(self):
         self.factory = RequestFactory()
+        _stub_oidc_discovery(self)
 
     def _run_happy_path(self, slug, fixture):
         """Core helper that executes one provider's happy path."""
@@ -628,6 +642,9 @@ class SSOCallbackHappyPathTest(unittest.TestCase):
         # 1. Token exchange called with correct token URL and auth method
         mock_exchange.assert_called_once()
         call_args = mock_exchange.call_args
+        self.assertEqual(
+            call_args[0][0], config.get("token_url") or _OIDC_ENDPOINTS["token_url"]
+        )
         self.assertEqual(call_args[0][2], config.get("token_auth_method", "client_secret_post"))
 
         # 2. Adapter instantiated and complete_login invoked
@@ -1416,6 +1433,7 @@ class TokenExchangeAuthMethodTest(unittest.TestCase):
 
     def setUp(self):
         self.factory = RequestFactory()
+        _stub_oidc_discovery(self)
 
     def _run_callback_and_capture_exchange(self, slug, fixture):
         """Run the callback and capture the _exchange_code_for_token call."""
@@ -1486,6 +1504,7 @@ class SSOCallbackTokenExchangeFailureTest(unittest.TestCase):
 
     def setUp(self):
         self.factory = RequestFactory()
+        _stub_oidc_discovery(self)
 
     def _run_exchange_failure(self, slug, fixture):
         config = fixture["registry"]

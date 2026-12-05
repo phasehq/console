@@ -929,6 +929,31 @@ def _link_login_redirect(target, reauth):
     return redirect(f"{FRONTEND_URL}/login?callbackUrl={return_to}{suffix}")
 
 
+# What one SSO round trip keeps in the session from authorize to callback.
+_SSO_FLOW_KEYS = (
+    "sso_state",
+    "sso_provider",
+    "sso_callback_url",
+    "sso_nonce",
+    "sso_org_config_id",
+    # No longer written. A session from before the upgrade may hold one.
+    "sso_token_url",
+)
+
+
+def _clear_sso_flow(request):
+    for key in _SSO_FLOW_KEYS:
+        request.session.pop(key, None)
+
+
+def _token_endpoint(config, issuer):
+    """Where `config`'s provider exchanges an authorization code."""
+    if not config.get("is_oidc"):
+        return config.get("token_url")
+    endpoints = _get_oidc_endpoints(issuer) if issuer else None
+    return endpoints["token_url"] if endpoints else None
+
+
 class OrgSSOAuthorizeView(View):
     """
     GET /auth/sso/org/<config_id>/authorize/
@@ -939,6 +964,10 @@ class OrgSSOAuthorizeView(View):
 
     def get(self, request, config_id):
         from api.utils.sso import get_org_sso_config
+
+        # A new round trip replaces any earlier one, so the callback never
+        # sees keys from two flows.
+        _clear_sso_flow(request)
 
         try:
             org_provider, config = get_org_sso_config(config_id)
@@ -990,7 +1019,6 @@ class OrgSSOAuthorizeView(View):
         request.session["sso_state"] = state
         request.session["sso_provider"] = meta["callback_slug"]
         request.session["sso_callback_url"] = callback_url
-        request.session["sso_token_url"] = endpoints["token_url"]
         request.session["sso_nonce"] = nonce
         # Mark this as org-level SSO so the callback loads config from DB
         request.session["sso_org_config_id"] = str(org_provider.id)
@@ -1055,9 +1083,9 @@ class SSOAuthorizeView(View):
         if provider not in SSO_PROVIDER_REGISTRY:
             return _authorize_fail(request, "unknown_provider")
 
-        # Clear any stale org-SSO marker from an abandoned org-level flow
-        # so the callback dispatches as instance-level.
-        request.session.pop("sso_org_config_id", None)
+        # A new round trip replaces any earlier one, so the callback never
+        # sees keys from two flows.
+        _clear_sso_flow(request)
 
         # ?intent=link: attach this IdP identity to the signed-in account
         # instead of signing in. Members only.
@@ -1076,10 +1104,8 @@ class SSOAuthorizeView(View):
             if not endpoints:
                 return _authorize_fail(request, "sso_discovery_failed")
             authorize_url = endpoints["authorize_url"]
-            request.session["sso_token_url"] = endpoints["token_url"]
         else:
             authorize_url = config["authorize_url"]
-            request.session["sso_token_url"] = config["token_url"]
 
         state = secrets.token_urlsafe(32)
         request.session["sso_state"] = state
@@ -1178,6 +1204,18 @@ class SSOCallbackView(View):
         # State is single-use — drop it before anything else can fail.
         request.session.pop("sso_state", None)
 
+        # The state belongs to one provider's round trip. Another provider's
+        # callback must not complete it with its own credentials.
+        flow_provider = request.session.get("sso_provider")
+        if flow_provider != provider:
+            logger.warning(
+                "SSO callback for %r does not match the round trip in the "
+                "session (%r)",
+                provider,
+                flow_provider,
+            )
+            return _fail("invalid_state")
+
         # Claim link mode only for the round trip that started it: the link
         # marker is bound to its initiating OAuth state. A concurrent login
         # (or a superseded link attempt) carrying a different state leaves
@@ -1215,23 +1253,30 @@ class SSOCallbackView(View):
             except Exception:
                 return _fail("sso_config_not_found")
 
-            from api.utils.sso import get_org_provider_meta
+            from api.utils.sso import get_org_provider_meta, resolve_issuer
 
             adapter_info = get_org_provider_meta(org_provider.provider_type)
             if not adapter_info:
                 return _fail("unsupported_provider")
 
             config = {**org_config, **adapter_info, "is_oidc": True}
+            issuer = resolve_issuer(org_provider.provider_type, org_config)
 
         elif provider not in SSO_PROVIDER_REGISTRY:
             return _fail("unknown_provider")
         else:
             config = SSO_PROVIDER_REGISTRY[provider]
+            issuer = config.get("issuer")
 
         callback_url = request.session.get(
             "sso_callback_url", _get_callback_url(provider)
         )
-        token_url = request.session.get("sso_token_url", config.get("token_url", ""))
+        # Looked up from the provider's own config, never the session, so the
+        # client secret only goes to that provider's token endpoint.
+        token_url = _token_endpoint(config, issuer)
+        if not token_url:
+            logger.warning("SSO callback: no token endpoint for %r", provider)
+            return _fail("token_exchange_failed")
 
         # Exchange code for tokens
         token_payload = {
@@ -1316,16 +1361,8 @@ class SSOCallbackView(View):
                 return _fail(str(e))
 
             if link_user_id:
-                for key in [
-                    "sso_state",
-                    "sso_provider",
-                    "sso_callback_url",
-                    "sso_token_url",
-                    "sso_nonce",
-                    "sso_org_config_id",
-                    "sso_return_to",
-                ]:
-                    request.session.pop(key, None)
+                _clear_sso_flow(request)
+                request.session.pop("sso_return_to", None)
                 linked = quote(social_login.account.provider, safe="")
                 return redirect(f"{FRONTEND_URL}/account?linked={linked}")
 
@@ -1353,15 +1390,6 @@ class SSOCallbackView(View):
                 user, user_email, org_config_id, sso_org_id, return_to
             )
 
-            sso_session_keys = [
-                "sso_state",
-                "sso_provider",
-                "sso_callback_url",
-                "sso_token_url",
-                "sso_nonce",
-                "sso_org_config_id",
-            ]
-
             if user_has_mfa(user):
                 # Defer login: stash the pending context and challenge the
                 # user for a second factor before any session is issued.
@@ -1371,8 +1399,7 @@ class SSOCallbackView(View):
                 if sso_provider_id:
                     request.session["mfa_pending_sso_provider_id"] = sso_provider_id
                 request.session["mfa_pending_return_to"] = dest
-                for key in sso_session_keys:
-                    request.session.pop(key, None)
+                _clear_sso_flow(request)
                 return redirect(f"{FRONTEND_URL}/login/mfa")
 
             # Log the user in (sets the Django session)
@@ -1386,8 +1413,7 @@ class SSOCallbackView(View):
             if sso_provider_id:
                 request.session["auth_sso_provider_id"] = sso_provider_id
 
-            for key in sso_session_keys:
-                request.session.pop(key, None)
+            _clear_sso_flow(request)
 
             return redirect(FRONTEND_URL + dest)
 
