@@ -134,6 +134,68 @@ class TestAwsIamAuth(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("STS endpoint mismatch", response.content.decode())
 
+    def payload_with_headers(self, headers):
+        """The valid payload, with its signed request's headers replaced."""
+        encoded = base64.b64encode(json.dumps(headers).encode()).decode()
+        aws_iam = {**self.valid_payload["awsIam"], "httpRequestHeaders": encoded}
+        return {**self.valid_payload, "awsIam": aws_iam}
+
+    def signed_headers(self):
+        return json.loads(
+            base64.b64decode(self.valid_payload["awsIam"]["httpRequestHeaders"])
+        )
+
+    def test_request_headers_must_be_an_object(self):
+        for headers in (["X-Amz-Date"], "X-Amz-Date", 1, None):
+            response = aws_iam_auth(
+                self.make_request(self.payload_with_headers(headers))
+            )
+
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("Invalid awsIam request encoding", response.content.decode())
+
+    @patch("api.utils.network.validate_url_is_safe")
+    @patch("api.views.identities.aws.iam.resolve_service_account")
+    @patch("django.utils.timezone.now")
+    @patch("requests.request")
+    def test_host_header_must_match_however_it_is_spelled(
+        self, mock_requests, mock_now, mock_resolve, mock_validate
+    ):
+        """Header names are case-insensitive, so `HOST` is the Host header too:
+        it can't name a host other than the configured endpoint."""
+        mock_identity = MagicMock()
+        mock_identity.config = {
+            "signatureTtlSeconds": 300,
+            "stsEndpoint": "https://sts.ap-south-1.amazonaws.com",
+        }
+
+        mock_sa = MagicMock()
+        mock_sa.server_wrapped_keyring = "keyring"
+        mock_sa.identities.filter.return_value = [mock_identity]
+        mock_resolve.return_value = mock_sa
+
+        mock_now.return_value = datetime(2025, 8, 27, 8, 7, 30, tzinfo=timezone.utc)
+
+        for name in ("Host", "host", "HOST", "hOsT"):
+            headers = {**self.signed_headers(), name: "other.example.com"}
+            response = aws_iam_auth(
+                self.make_request(self.payload_with_headers(headers))
+            )
+
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("STS endpoint mismatch", response.content.decode())
+
+        # One matching spelling doesn't excuse another
+        headers = {
+            **self.signed_headers(),
+            "Host": "sts.ap-south-1.amazonaws.com",
+            "HOST": "other.example.com",
+        }
+        response = aws_iam_auth(self.make_request(self.payload_with_headers(headers)))
+
+        self.assertEqual(response.status_code, 400)
+        mock_requests.assert_not_called()
+
     @patch("api.views.identities.aws.iam.resolve_service_account")
     @patch("django.utils.timezone.now")
     @patch("requests.request")

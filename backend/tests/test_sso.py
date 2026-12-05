@@ -410,7 +410,7 @@ class SSRFGuardTest(unittest.TestCase):
 
     @patch("api.views.sso.settings")
     @patch("api.views.sso.validate_url_is_safe")
-    @patch("api.views.sso.http_requests.request")
+    @patch("api.views.sso.safe_requests.request")
     def test_safe_oidc_request_validates_on_cloud(
         self, mock_request, mock_validate, mock_settings
     ):
@@ -422,7 +422,7 @@ class SSRFGuardTest(unittest.TestCase):
 
     @patch("api.views.sso.settings")
     @patch("api.views.sso.validate_url_is_safe")
-    @patch("api.views.sso.http_requests.request")
+    @patch("api.views.sso.safe_requests.request")
     def test_safe_oidc_request_skips_validation_self_hosted(
         self, mock_request, mock_validate, mock_settings
     ):
@@ -444,7 +444,7 @@ class SSRFGuardTest(unittest.TestCase):
             _safe_oidc_request("GET", "http://169.254.169.254/latest/meta-data/")
 
     @patch("api.views.sso.settings")
-    @patch("api.views.sso.http_requests.request")
+    @patch("api.views.sso.safe_requests.request")
     @patch("api.views.sso.validate_url_is_safe")
     def test_discovery_rejects_unsafe_token_endpoint(
         self, mock_validate, mock_request, mock_settings
@@ -545,7 +545,7 @@ class SSRFGuardTest(unittest.TestCase):
         app.save.assert_called_once()
 
     @patch("api.views.sso.settings")
-    @patch("api.views.sso.http_requests.request")
+    @patch("api.views.sso.safe_requests.request")
     def test_exchange_code_uses_safe_request(self, mock_request, mock_settings):
         """Token exchange must go through _safe_oidc_request so the
         POST can't be redirected to an internal host."""

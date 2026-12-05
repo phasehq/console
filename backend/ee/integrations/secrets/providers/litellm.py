@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from django.conf import settings
+
 from .base import (
     ConfigSchemaField,
     CredentialProvider,
@@ -13,7 +15,20 @@ from .base import (
     OutputSchemaField,
 )
 from .exceptions import ProviderConfigError
-from .http import call_summary, request
+from .http import call_summary, request as http_request
+
+
+def request(method, url, **kwargs):
+    """A request to the gateway, which is a host the customer supplies."""
+    return http_request(method, url, customer_host=True, **kwargs)
+
+
+def _body_excerpt(response, length):
+    """Part of an unexpected response, for the error's details. Not on Phase
+    Cloud, where those details are shown to the user."""
+    if getattr(settings, "APP_HOST", "self") == "cloud":
+        return "(response body not shown)"
+    return response.text[:length]
 
 
 class LiteLLMProvider(CredentialProvider):
@@ -210,9 +225,9 @@ class LiteLLMProvider(CredentialProvider):
             key_id = body.get("token") or body.get("key_name") or body["key"]
         except (KeyError, ValueError) as e:
             raise ProviderConfigError(
-                f"Unexpected LiteLLM mint response: {response.text[:256]}",
+                f"Unexpected LiteLLM mint response: {_body_excerpt(response, 256)}",
                 user_message="LiteLLM returned an unexpected response shape.",
-                raw={"body": response.text[:512]},
+                raw={"body": _body_excerpt(response, 512)},
             ) from e
 
         metadata: dict[str, Any] = {
@@ -291,7 +306,7 @@ class LiteLLMProvider(CredentialProvider):
             raise ProviderConfigError(
                 "Unexpected LiteLLM /key/info response",
                 user_message="LiteLLM returned an unexpected response shape.",
-                raw={"body": response.text[:512]},
+                raw={"body": _body_excerpt(response, 512)},
             ) from e
 
         # /key/info returns key fields at top level (older) or nested under `info`.
