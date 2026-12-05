@@ -1,19 +1,23 @@
+import os
 from functools import lru_cache
 from pathlib import Path
 
 from django.utils.encoding import punycode
 
-_DATA_DIR = Path(__file__).resolve().parent
-
-
-def _read_domains(filename):
-    with open(_DATA_DIR / filename, encoding="utf-8") as f:
-        return {line.strip() for line in f if line.strip() and not line.startswith("#")}
+_BLOCKLIST = Path(__file__).resolve().parent / "blocklist.txt"
 
 
 @lru_cache(maxsize=1)
 def _blocked_domains():
-    return frozenset(_read_domains("blocklist.txt") - _read_domains("allowlist.txt"))
+    with open(_BLOCKLIST, encoding="utf-8") as f:
+        return frozenset(
+            line.strip() for line in f if line.strip() and not line.startswith("#")
+        )
+
+
+def _allowed_domains():
+    raw = os.getenv("DISPOSABLE_EMAIL_DOMAIN_ALLOWLIST", "")
+    return {d.strip().lower() for d in raw.split(",") if d.strip()}
 
 
 def is_disposable_email(email):
@@ -25,7 +29,9 @@ def is_disposable_email(email):
     except UnicodeError:
         pass
 
-    blocked = _blocked_domains()
     labels = domain.split(".")
     # Disposable providers accept mail on any subdomain.
-    return any(".".join(labels[i:]) in blocked for i in range(len(labels) - 1))
+    candidates = {".".join(labels[i:]) for i in range(len(labels) - 1)}
+    if candidates & _allowed_domains():
+        return False
+    return not candidates.isdisjoint(_blocked_domains())

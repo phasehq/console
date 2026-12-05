@@ -5,8 +5,8 @@
 #   https://github.com/disposable-email-domains/disposable-email-domains
 #     (disposable_email_blocklist.conf, CC0-1.0)
 #
-# Keep this file as the plain union of those lists. Domains that must stay
-# usable go in allowlist.txt.
+# Keep this file as the plain union of those lists. To exempt a domain, add it
+# to the DISPOSABLE_EMAIL_DOMAIN_ALLOWLIST environment variable.
 #
 # mailchecker licence:
 #

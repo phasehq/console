@@ -8,19 +8,17 @@ import pytest
 from api.utils import disposable_email
 from api.utils.disposable_email import is_disposable_email
 
+_ALLOWLIST_ENV = "DISPOSABLE_EMAIL_DOMAIN_ALLOWLIST"
+
 _DOMAIN = re.compile(
     r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
     r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
 )
 
 
-def _entries(filename):
-    path = Path(disposable_email.__file__).parent / filename
-    return [
-        line.strip()
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.startswith("#")
-    ]
+@pytest.fixture(autouse=True)
+def _no_allowlist(monkeypatch):
+    monkeypatch.delenv(_ALLOWLIST_ENV, raising=False)
 
 
 @pytest.mark.parametrize(
@@ -92,24 +90,30 @@ def test_mainstream_providers_are_not_blocked(domain):
     assert not is_disposable_email(f"user@{domain}")
 
 
-def test_allowlist_overrides_the_blocklist():
-    blocklist = set(_entries("blocklist.txt"))
+def test_allowlisted_domain_and_its_subdomains_are_not_blocked(monkeypatch):
+    monkeypatch.setenv(_ALLOWLIST_ENV, " Mailinator.com , euploading.com,")
 
-    for domain in _entries("allowlist.txt"):
-        assert not is_disposable_email(f"user@{domain}"), domain
-    # Otherwise the allowlist would not be exercising anything.
-    assert {"duck.com", "zp.ua"} <= blocklist
-
-
-def test_domain_under_an_allowlisted_registry_suffix_is_not_blocked():
-    assert not is_disposable_email("user@company.zp.ua")
+    assert not is_disposable_email("user@mailinator.com")
+    assert not is_disposable_email("user@inbox.mailinator.com")
+    assert not is_disposable_email("user@euploading.com")
+    assert is_disposable_email("user@yopmail.com")
 
 
-@pytest.mark.parametrize("filename", ["blocklist.txt", "allowlist.txt"])
-def test_list_files_hold_valid_lowercase_domains(filename):
-    entries = _entries(filename)
+def test_allowlisting_a_subdomain_leaves_its_parent_blocked(monkeypatch):
+    monkeypatch.setenv(_ALLOWLIST_ENV, "team.mailinator.com")
+
+    assert not is_disposable_email("user@team.mailinator.com")
+    assert is_disposable_email("user@mailinator.com")
+
+
+def test_blocklist_holds_valid_lowercase_domains():
+    path = Path(disposable_email.__file__).parent / "blocklist.txt"
+    entries = [
+        line.strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
 
     assert entries
     assert len(entries) == len(set(entries))
-    invalid = [entry for entry in entries if not _DOMAIN.match(entry)]
-    assert not invalid
+    assert not [entry for entry in entries if not _DOMAIN.match(entry)]
