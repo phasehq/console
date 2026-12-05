@@ -2,6 +2,7 @@ from django.utils import timezone
 from api.services import ServiceConfig
 from api.utils.organisation_deletion import organisation_is_locked
 from api.utils.resource_deletion import environment_is_locked
+from api.utils.safe_requests import describe_error
 from api.utils.syncing.aws.auth import (
     get_aws_secrets_manager_credentials,
     get_aws_assume_role_credentials,
@@ -237,7 +238,7 @@ def handle_sync_event(environment_sync, sync_function, *args, **kwargs):
     except Exception as ex:
         logger.info(f"Sync job failed with exception: {ex}")
 
-        sync_data = {"message": str(ex)}
+        sync_data = {"message": describe_error(ex)}
 
         try:
             sync_event.meta = sync_data

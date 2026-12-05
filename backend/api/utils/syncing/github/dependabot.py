@@ -1,8 +1,14 @@
 import json
 import requests
 from api.utils import safe_requests
+from api.utils.safe_requests import describe_error
 
-from .actions import normalize_api_host, check_rate_limit, encrypt_secret
+from .actions import (
+    check_rate_limit,
+    encrypt_secret,
+    normalize_api_host,
+    response_error,
+)
 
 GITHUB_CLOUD_API_URL = "https://api.github.com"
 
@@ -84,7 +90,7 @@ def sync_github_dependabot_secrets(
                 }
             return False, {
                 "response_code": public_key_response.status_code,
-                "message": f"Failed to fetch repository public key: {public_key_response.text}",
+                "message": f"Failed to fetch repository public key: {response_error(public_key_response, api_host)}",
             }
 
         public_key = public_key_response.json()
@@ -112,7 +118,7 @@ def sync_github_dependabot_secrets(
             if response.status_code not in [201, 204]:
                 return False, {
                     "response_code": response.status_code,
-                    "message": f"Error syncing secret '{key}': {response.text}",
+                    "message": f"Error syncing secret '{key}': {response_error(response, api_host)}",
                 }
 
         for secret_name in existing_secret_names:
@@ -124,13 +130,13 @@ def sync_github_dependabot_secrets(
                 if delete_response.status_code != 204:
                     return False, {
                         "response_code": delete_response.status_code,
-                        "message": f"Error deleting secret '{secret_name}': {delete_response.text}",
+                        "message": f"Error deleting secret '{secret_name}': {response_error(delete_response, api_host)}",
                     }
 
         return True, {"message": "Dependabot secrets synced successfully"}
 
     except requests.RequestException as e:
-        return False, {"message": f"HTTP request error: {str(e)}"}
+        return False, {"message": f"HTTP request error: {describe_error(e)}"}
     except json.JSONDecodeError:
         return False, {"message": "Error decoding JSON response"}
     except Exception as e:
@@ -169,7 +175,7 @@ def sync_github_dependabot_org_secrets(
                 }
             return False, {
                 "response_code": public_key_response.status_code,
-                "message": f"Failed to fetch organization public key: {public_key_response.text}",
+                "message": f"Failed to fetch organization public key: {response_error(public_key_response, api_host)}",
             }
 
         public_key = public_key_response.json()
@@ -199,7 +205,7 @@ def sync_github_dependabot_org_secrets(
             if response.status_code not in [201, 204]:
                 return False, {
                     "response_code": response.status_code,
-                    "message": f"Error syncing secret '{key}': {response.text}",
+                    "message": f"Error syncing secret '{key}': {response_error(response, api_host)}",
                 }
 
         for secret_name in existing_secret_names:
@@ -209,13 +215,13 @@ def sync_github_dependabot_org_secrets(
                 if delete_response.status_code != 204:
                     return False, {
                         "response_code": delete_response.status_code,
-                        "message": f"Error deleting secret '{secret_name}': {delete_response.text}",
+                        "message": f"Error deleting secret '{secret_name}': {response_error(delete_response, api_host)}",
                     }
 
         return True, {"message": "Dependabot secrets synced successfully"}
 
     except requests.RequestException as e:
-        return False, {"message": f"HTTP request error: {str(e)}"}
+        return False, {"message": f"HTTP request error: {describe_error(e)}"}
     except json.JSONDecodeError:
         return False, {"message": "Error decoding JSON response"}
     except Exception as e:

@@ -8,7 +8,9 @@ import graphene
 from urllib3.util import parse_url
 from django.apps import apps
 from django.conf import settings
+from api.utils import safe_requests
 from api.utils.network import validate_url_is_safe
+from api.utils.safe_requests import describe_error, describe_response
 
 from api.utils.syncing.auth import decrypt_credential_values, get_credentials
 
@@ -173,7 +175,9 @@ def gitlab_request(method, url, **kwargs):
     kwargs.setdefault("timeout", GITLAB_REQUEST_TIMEOUT)
     for _ in range(GITLAB_MAX_REDIRECTS + 1):
         try:
-            response = requests.request(method, url, allow_redirects=False, **kwargs)
+            response = safe_requests.request(
+                method, url, allow_redirects=False, **kwargs
+            )
         except requests.exceptions.InvalidHeader:
             # The original message contains the header value, i.e. the token
             raise Exception("The GitLab token contains invalid characters") from None
@@ -628,7 +632,7 @@ def _check_group_environment_scope_support(base_url, headers, environment_scope)
     )
     if response.status_code not in [200, 201]:
         raise Exception(
-            f"Failed to check support for environment scopes: {response.text}"
+            f"Failed to check support for environment scopes: {describe_response(response)}"
         )
 
     created_scope = _variable_scope(response.json())
@@ -716,7 +720,7 @@ def _variable_exists(base_url, headers, key, environment_scope):
         return True
     if response.status_code == 404:
         return False
-    raise Exception(f"Failed to check secret {key}: {response.text}")
+    raise Exception(f"Failed to check secret {key}: {describe_response(response)}")
 
 
 def _create_variable(base_url, headers, key, environment_scope, payload):
@@ -727,7 +731,7 @@ def _create_variable(base_url, headers, key, environment_scope, payload):
         json={"key": key, "environment_scope": environment_scope, **payload},
     )
     if response.status_code not in [200, 201]:
-        raise Exception(f"Failed to create secret {key}: {response.text}")
+        raise Exception(f"Failed to create secret {key}: {describe_response(response)}")
 
     created_scope = _variable_scope(response.json())
     if created_scope != environment_scope:
@@ -857,7 +861,7 @@ def sync_gitlab_secrets(
                 "GET", base_url, headers=headers, params={"page": page, "per_page": 100}
             )
             if response.status_code != 200:
-                raise Exception(f"Error fetching existing secrets: {response.text}")
+                raise Exception(f"Error fetching existing secrets: {describe_response(response)}")
 
             secrets_page = response.json()
             if not secrets_page:
@@ -973,7 +977,7 @@ def sync_gitlab_secrets(
             )
             if update_response.status_code not in [200, 201]:
                 raise Exception(
-                    f"Failed to update secret {key}: {update_response.text}"
+                    f"Failed to update secret {key}: {describe_response(update_response)}"
                 )
 
             updated_scope = _variable_scope(update_response.json())
@@ -994,7 +998,7 @@ def sync_gitlab_secrets(
             )
             if update_response.status_code not in [200, 201]:
                 raise Exception(
-                    f"Failed to update secret {key}: {update_response.text}"
+                    f"Failed to update secret {key}: {describe_response(update_response)}"
                 )
 
             updated_scope = _variable_scope(update_response.json())
@@ -1019,7 +1023,7 @@ def sync_gitlab_secrets(
             )
             if delete_response.status_code != 204:
                 raise Exception(
-                    f"Failed to delete secret {key}: {delete_response.text}"
+                    f"Failed to delete secret {key}: {describe_response(delete_response)}"
                 )
 
         if ambiguous_updates or ambiguous_deletes or skipped_deletes:
@@ -1040,6 +1044,6 @@ def sync_gitlab_secrets(
         )
     except Exception as e:
         success = False
-        results["error"] = f"An error occurred: {str(e)}"
+        results["error"] = f"An error occurred: {describe_error(e)}"
 
     return success, results
