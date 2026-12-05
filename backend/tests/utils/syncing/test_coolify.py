@@ -187,18 +187,16 @@ def test_cloud_rejects_internal_coolify_url(
     from django.core.exceptions import ValidationError
 
     mock_settings.APP_HOST = "cloud"
-    mock_validate.side_effect = ValidationError(
-        "URL resolves to a restricted IP address: 127.0.0.1"
-    )
+    mock_validate.side_effect = ValidationError("This host isn't allowed.")
 
-    with pytest.raises(CoolifyError, match="restricted IP address"):
+    with pytest.raises(CoolifyError, match="This host isn't allowed."):
         list_coolify_applications(MOCK_CREDENTIAL_ID)
 
     success, result = sync_coolify_secrets(
         [("KEY", "value", None)], MOCK_CREDENTIAL_ID, MOCK_APPLICATION_UUID
     )
     assert not success
-    assert result["message"] == "URL resolves to a restricted IP address: 127.0.0.1"
+    assert result["message"] == "This host isn't allowed."
     mock_request.assert_not_called()
 
 

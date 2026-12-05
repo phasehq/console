@@ -2408,7 +2408,7 @@ class TestSSOSSRFGuardTest(unittest.TestCase):
         info = MagicMock()
         info.context.user = MagicMock()
         # Patch the underlying HTTP layer used by _safe_oidc_request.
-        with patch("api.views.sso.http_requests.request", return_value=fake_resp):
+        with patch("api.views.sso.safe_requests.request", return_value=fake_resp):
             result = TestOrganisationSSOProviderMutation.mutate(
                 None, info, provider_id="p1"
             )
@@ -2421,7 +2421,8 @@ class TestSSOSSRFGuardTest(unittest.TestCase):
         self, mock_perm, mock_provider_cls
     ):
         """Never surface upstream response bodies / error details to the caller."""
-        import requests as http_requests
+        import socket
+
         from backend.graphene.mutations.sso import TestOrganisationSSOProviderMutation
 
         provider = MagicMock()
@@ -2435,11 +2436,11 @@ class TestSSOSSRFGuardTest(unittest.TestCase):
 
         # Let validate_url_is_safe pass (public IP), but the HTTP fetch fails
         # with a juicy error body we must NOT surface to the caller.
+        public = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 443))
         with patch(
-            "api.utils.network.socket.gethostbyname_ex",
-            return_value=("okta.com", [], ["1.1.1.1"]),
+            "api.utils.network.socket.getaddrinfo", return_value=[public]
         ), patch(
-            "api.views.sso.http_requests.request",
+            "api.views.sso.safe_requests.request",
             side_effect=Exception("<html>INTERNAL SECRET</html>"),
         ):
             info = MagicMock()
@@ -2479,7 +2480,7 @@ class CheckOidcDiscoveryIssuerMatchTest(unittest.TestCase):
             "authorization_endpoint": "https://acme-admin.okta.com/authorize",
             "token_endpoint": "https://acme-admin.okta.com/token",
         }
-        with patch("api.views.sso.http_requests.request", return_value=self._resp(doc)):
+        with patch("api.views.sso.safe_requests.request", return_value=self._resp(doc)):
             _check_oidc_discovery("okta", self.CONFIG)  # no raise
 
     @patch("backend.graphene.mutations.sso.CLOUD_HOSTED", False)
@@ -2491,7 +2492,7 @@ class CheckOidcDiscoveryIssuerMatchTest(unittest.TestCase):
             "authorization_endpoint": "https://acme.okta.com/authorize",
             "token_endpoint": "https://acme.okta.com/token",
         }
-        with patch("api.views.sso.http_requests.request", return_value=self._resp(doc)):
+        with patch("api.views.sso.safe_requests.request", return_value=self._resp(doc)):
             with self.assertRaises(ValueError) as cm:
                 _check_oidc_discovery("okta", self.CONFIG)
         # The admin-facing message names the canonical issuer to use.
@@ -2502,7 +2503,7 @@ class CheckOidcDiscoveryIssuerMatchTest(unittest.TestCase):
         from backend.graphene.mutations.sso import _check_oidc_discovery
 
         doc = {"issuer": "https://acme-admin.okta.com"}
-        with patch("api.views.sso.http_requests.request", return_value=self._resp(doc)):
+        with patch("api.views.sso.safe_requests.request", return_value=self._resp(doc)):
             with self.assertRaises(ValueError) as cm:
                 _check_oidc_discovery("okta", self.CONFIG)
         self.assertIn("missing required endpoints", str(cm.exception))
@@ -2512,7 +2513,7 @@ class CheckOidcDiscoveryIssuerMatchTest(unittest.TestCase):
         from backend.graphene.mutations.sso import _check_oidc_discovery
 
         with patch(
-            "api.views.sso.http_requests.request",
+            "api.views.sso.safe_requests.request",
             side_effect=Exception("<html>UPSTREAM BODY</html>"),
         ):
             with self.assertRaises(ValueError) as cm:

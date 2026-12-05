@@ -1,4 +1,3 @@
-import requests
 import jwt
 import logging
 from allauth.socialaccount.providers.oauth2.views import OAuth2Adapter, OAuth2Error
@@ -7,7 +6,9 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 
+from api.utils import safe_requests
 from api.utils.network import validate_url_is_safe
+from api.utils.safe_requests import SafePyJWKClient
 
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ class GenericOpenIDConnectAdapter(OAuth2Adapter):
                 raise ValueError("OIDC configuration URL not set")
 
             self._assert_url_safe(self.oidc_config_url)
-            oidc_config_response = requests.get(
+            oidc_config_response = safe_requests.get(
                 self.oidc_config_url, allow_redirects=False
             )
             oidc_config = oidc_config_response.json()
@@ -88,13 +89,13 @@ class GenericOpenIDConnectAdapter(OAuth2Adapter):
 
     def _fetch_user_info(self, token):
         headers = {"Authorization": f"Bearer {token.token}"}
-        resp = requests.get(self.profile_url, headers=headers)
+        resp = safe_requests.get(self.profile_url, headers=headers)
         resp.raise_for_status()
         return resp.json()
 
     def _process_id_token(self, id_token, app, expected_nonce=None):
         try:
-            jwk_client = jwt.PyJWKClient(self.jwks_url)
+            jwk_client = SafePyJWKClient(self.jwks_url)
             signing_key = jwk_client.get_signing_key_from_jwt(id_token)
             claims = jwt.decode(
                 id_token,
