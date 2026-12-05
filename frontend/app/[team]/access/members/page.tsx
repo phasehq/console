@@ -127,7 +127,9 @@ export default function Members(props: { params: Promise<{ team: string }> }) {
             membersLoading && !membersData ? (
               <MemberListSkeleton count={10} />
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto overflow-y-hidden">
+              {/* Sideways scroll only. overflow-x-auto alone lets the box scroll vertically as well, and
+                  in Firefox a long list had a few pixels of its own to scroll before the page moved */}
               <table className="table-auto min-w-full divide-y divide-zinc-500/40 ">
                 <thead>
                   <tr>
@@ -147,7 +149,11 @@ export default function Members(props: { params: Promise<{ team: string }> }) {
                   {filteredMembers.map((member: OrganisationMemberType) => (
                     <tr key={member.id} className="group">
                       <td className="py-2">
-                        <ProfileCard member={member} size="md" />
+                        {/* Below xl, cap the column so long emails truncate rather than
+                            pushing Manage off-screen */}
+                        <div className="max-w-[14rem] xl:max-w-none">
+                          <ProfileCard member={member} size="md" />
+                        </div>
                       </td>
                       <td className="px-6 py-2 text-sm">
                         <RoleLabel role={member.role!} />

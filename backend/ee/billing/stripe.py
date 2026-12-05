@@ -1,8 +1,16 @@
+import logging
+import time
+from typing import NamedTuple, Optional
+
 from api.models import Organisation
+from api.utils.organisation_deletion import GRACE_PERIOD
 from backend.api.notifier import notify_slack
 import stripe
 from django.conf import settings
+from django.core.cache import cache
 from ee.billing.utils import get_org_billable_seats
+
+logger = logging.getLogger(__name__)
 
 
 def create_stripe_customer(organisation, email):
@@ -90,6 +98,193 @@ def map_stripe_plan_to_tier(stripe_plan_id):
         return Organisation.FREE_PLAN
 
     raise ValueError(f"Unknown Stripe price ID: {stripe_plan_id}")
+
+
+# Tags deletion-driven cancellations so a restore leaves the customer's own alone.
+ORG_DELETION_METADATA_KEY = "phase_org_deletion"
+
+_OPEN_SUBSCRIPTION_STATUSES = {
+    "active",
+    "trialing",
+    "past_due",
+    "unpaid",
+    "paused",
+    "incomplete",
+}
+
+
+def _subscriptions(organisation):
+    if not organisation.stripe_customer_id:
+        return []
+    subscriptions = stripe.Subscription.list(
+        customer=organisation.stripe_customer_id, status="all"
+    )
+    return subscriptions.auto_paging_iter()
+
+
+def _open_subscriptions(organisation):
+    return [
+        subscription
+        for subscription in _subscriptions(organisation)
+        if subscription["status"] in _OPEN_SUBSCRIPTION_STATUSES
+    ]
+
+
+def _is_paid(subscription):
+    free_price_ids = set(settings.STRIPE["prices"]["free"])
+    return any(
+        item["price"]["id"] not in free_price_ids
+        for item in subscription["items"]["data"]
+    )
+
+
+def cancel_paid_subscriptions_at_period_end(organisation):
+    """Deletion requested: stop renewals but keep paid features until the period
+    ends. The subscription-deleted webhook then moves the org to Free."""
+    stripe.api_key = settings.STRIPE["secret_key"]
+
+    for subscription in _open_subscriptions(organisation):
+        if not _is_paid(subscription) or subscription.get("cancel_at_period_end"):
+            continue
+        stripe.Subscription.modify(
+            subscription["id"],
+            cancel_at_period_end=True,
+            metadata={ORG_DELETION_METADATA_KEY: "true"},
+        )
+
+
+def resume_subscriptions_cancelled_for_deletion(organisation):
+    """Deletion cancelled: undo only the cancellations the request made.
+
+    Returns the IDs of those that already ended: their billing period ran out
+    during the grace period, and Stripe can't resume an ended subscription."""
+    stripe.api_key = settings.STRIPE["secret_key"]
+
+    ended_since = time.time() - GRACE_PERIOD.total_seconds()
+    ended = []
+    for subscription in _subscriptions(organisation):
+        metadata = subscription.get("metadata") or {}
+        if metadata.get(ORG_DELETION_METADATA_KEY) != "true":
+            continue
+        if subscription["status"] in _OPEN_SUBSCRIPTION_STATUSES:
+            stripe.Subscription.modify(
+                subscription["id"],
+                cancel_at_period_end=False,
+                # An empty value deletes the metadata key.
+                metadata={ORG_DELETION_METADATA_KEY: ""},
+            )
+        elif (subscription.get("ended_at") or 0) >= ended_since:
+            ended.append(subscription["id"])
+    return ended
+
+
+# past_due: Stripe is still retrying the latest invoice. unpaid: the retries
+# ran out and the invoice is still open.
+_UNPAID_SUBSCRIPTION_STATUSES = {"past_due", "unpaid"}
+
+
+def has_unpaid_subscriptions(organisation):
+    """Whether a paid subscription has an invoice that hasn't been paid."""
+    stripe.api_key = settings.STRIPE["secret_key"]
+
+    return any(
+        _is_paid(subscription)
+        and subscription["status"] in _UNPAID_SUBSCRIPTION_STATUSES
+        for subscription in _open_subscriptions(organisation)
+    )
+
+
+# Most urgent first. incomplete: the first payment hasn't gone through.
+# paused: a trial ended without a payment method, or failed payments paused it.
+_BILLING_ISSUE_STATUSES = ("unpaid", "past_due", "incomplete", "paused")
+
+# Webhooks clear an entry as soon as the customer's subscriptions change.
+BILLING_ISSUE_CACHE_TTL = 10 * 60
+BILLING_ISSUE_ERROR_CACHE_TTL = 60
+# Cached when there's no issue, since a cache miss reads as None.
+_NO_BILLING_ISSUE = ""
+
+
+class BillingIssue(NamedTuple):
+    status: str
+    # Stripe's hosted page for paying the invoice, when exactly one is open.
+    invoice_url: Optional[str] = None
+
+
+def get_billing_issue(organisation):
+    """The most urgent problem on the org's paid subscriptions, or None."""
+    stripe.api_key = settings.STRIPE["secret_key"]
+
+    statuses = {
+        subscription["status"]
+        for subscription in _open_subscriptions(organisation)
+        if _is_paid(subscription)
+    }
+    status = next((s for s in _BILLING_ISSUE_STATUSES if s in statuses), None)
+    if status is None:
+        return None
+
+    invoices = stripe.Invoice.list(
+        customer=organisation.stripe_customer_id, status="open", limit=2
+    )
+    if len(invoices["data"]) == 1 and not invoices.get("has_more"):
+        return BillingIssue(status, invoices["data"][0].get("hosted_invoice_url"))
+    return BillingIssue(status)
+
+
+def _billing_issue_cache_key(customer_id):
+    return f"ee.billing.issue:{customer_id}"
+
+
+def cached_billing_issue(organisation):
+    """get_billing_issue, cached per customer: every member's console polls it."""
+    if not organisation.stripe_customer_id:
+        return None
+
+    key = _billing_issue_cache_key(organisation.stripe_customer_id)
+    try:
+        cached = cache.get(key)
+    except Exception:
+        cached = None
+    if cached is not None:
+        return cached or None
+
+    timeout = BILLING_ISSUE_CACHE_TTL
+    try:
+        issue = get_billing_issue(organisation)
+    except stripe.error.StripeError:
+        logger.warning(
+            "Couldn't check organisation %s for billing issues",
+            organisation.id,
+            exc_info=True,
+        )
+        issue, timeout = None, BILLING_ISSUE_ERROR_CACHE_TTL
+
+    try:
+        cache.set(key, issue or _NO_BILLING_ISSUE, timeout=timeout)
+    except Exception:
+        pass
+    return issue
+
+
+def clear_cached_billing_issue(customer_id):
+    try:
+        cache.delete(_billing_issue_cache_key(customer_id))
+    except Exception:
+        logger.warning(
+            "Couldn't clear the cached billing issue for customer %s",
+            customer_id,
+            exc_info=True,
+        )
+
+
+def cancel_all_subscriptions(organisation):
+    """Organisation purge: end every open subscription now, without proration.
+    The Stripe customer record is kept."""
+    stripe.api_key = settings.STRIPE["secret_key"]
+
+    for subscription in _open_subscriptions(organisation):
+        stripe.Subscription.cancel(subscription["id"])
 
 
 def update_stripe_customer_email(organisation, new_email):

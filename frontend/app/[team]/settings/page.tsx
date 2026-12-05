@@ -8,14 +8,14 @@ import { ViewRecoveryDialog } from '@/components/settings/account/ViewRecoveryDi
 import { RoleLabel } from '@/components/users/RoleLabel'
 import { organisationContext } from '@/contexts/organisationContext'
 import { PlanInfo } from '@/components/settings/organisation/PlanInfo'
-import { TransferOwnershipSection } from '@/components/settings/organisation/TransferOwnershipSection'
+import { OrganisationDangerZone } from '@/components/settings/organisation/OrganisationDangerZone'
 import { userHasPermission } from '@/utils/access/permissions'
 import { Tab } from '@headlessui/react'
 import clsx from 'clsx'
 import { useSession } from '@/contexts/userContext'
 import Link from 'next/link'
 import { Fragment, useContext, useEffect, useState } from 'react'
-import { FaMoon, FaSun, FaUserCircle } from 'react-icons/fa'
+import { FaUserCircle } from 'react-icons/fa'
 import { Button } from '@/components/common/Button'
 import Spinner from '@/components/common/Spinner'
 import { ReleaseInfo } from '@/components/ReleaseInfo'
@@ -107,7 +107,7 @@ export default function Settings() {
                       <p className="text-neutral-500">Organisation info and settings</p>
                     </div>
                     <PlanInfo />
-                    <TransferOwnershipSection />
+                    <OrganisationDangerZone />
                   </div>
                 </Tab.Panel>
               )}
@@ -180,11 +180,7 @@ export default function Settings() {
                   </div>
                   <div className="flex items-center gap-3 sm:gap-4 lg:gap-6">
                     <div className="font-semibold">Theme</div>
-                    <div className="flex items-center gap-2 text-neutral-500">
-                      <FaSun />
-                      <ModeToggle />
-                      <FaMoon />
-                    </div>
+                    <ModeToggle />
                   </div>
                   <div>
                     <ReleaseInfo />

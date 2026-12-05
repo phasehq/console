@@ -5,6 +5,7 @@ import { onError } from '@apollo/client/link/error'
 import { setContext } from '@apollo/client/link/context'
 import { UrlUtils } from '@/utils/auth'
 import { isReauthError, reauthRedirectUrl, requestReauthPrompt } from '@/utils/accountErrors'
+import { latestAnswerLink } from './latestAnswerLink'
 import {
   deleteDeviceKey,
   clearActivePasswordUser,
@@ -51,7 +52,13 @@ if (typeof window !== 'undefined') {
   getCsrfToken()
 }
 
-export const handleSignout = async () => {
+// Where the sign-out in progress will land. A request in flight can 403 and
+// start a second, default sign-out (see errorLink), so a specific redirect,
+// such as the account-deleted notice, wins over the default.
+let signoutRedirect: string | null = null
+
+export const handleSignout = async (redirectTo = '/login') => {
+  if (signoutRedirect === null || redirectTo !== '/login') signoutRedirect = redirectTo
   // Quiesce polls first — a poll tick racing the logout would 403.
   graphQlClient.stop()
   try {
@@ -89,7 +96,7 @@ export const handleSignout = async () => {
     // Logout may fail if session is already expired — still redirect
   } finally {
     // Always navigate — the client above is stopped.
-    window.location.href = '/login'
+    window.location.href = signoutRedirect ?? redirectTo
   }
 }
 
@@ -166,6 +173,16 @@ const errorLink = onError(({ graphQLErrors, networkError, operation }) => {
         return
       }
 
+      if (code === 'ORG_PENDING_DELETION') {
+        // The org is locked; its lobby card shows the deletion date and restore.
+        if (window.location.pathname !== '/') {
+          window.location.href = '/'
+        } else {
+          toast.error(err.message)
+        }
+        return
+      }
+
       if (code === 'REAUTH_REQUIRED' || isReauthError(err.message)) {
         // Fresh-session gate: own the handling here so every reauth-gated
         // mutation behaves the same (avoid a loop if already on /login).
@@ -197,14 +214,23 @@ const errorLink = onError(({ graphQLErrors, networkError, operation }) => {
 
 export const graphQlClient = new ApolloClient({
   connectToDevTools: process.env.NODE_ENV === 'development',
-  link: from([errorLink, csrfRetryLink, csrfLink, httpLink]),
+  link: from([latestAnswerLink, errorLink, csrfRetryLink, csrfLink, httpLink]),
   cache: new InMemoryCache({
     typePolicies: {
       KeyMap: {
         keyFields: ['id', 'keyName'], // composite key
       },
+      // A list from the server is complete, so replace the cached one. That is
+      // Apollo's default, but without a policy it warns when a row has left.
+      AppType: {
+        fields: {
+          environments: { merge: false },
+        },
+      },
       Query: {
         fields: {
+          deletedApps: { merge: false },
+          deletedEnvironments: { merge: false },
           // Offset-based pagination for the audit log query. Without an
           // explicit keyArgs+merge, fetchMore's appending was merging into
           // the offset=0 cache entry via updateQuery, which left a stale

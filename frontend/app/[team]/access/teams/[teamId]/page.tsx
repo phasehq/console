@@ -38,6 +38,7 @@ import { CreateServiceAccountDialog } from '../../service-accounts/_components/C
 import { DeleteServiceAccountDialog } from '../../service-accounts/_components/DeleteServiceAccountDialog'
 import { RemoveTeamAppDialog } from './_components/RemoveTeamAppDialog'
 import { TransferTeamOwnershipDialog } from './_components/TransferTeamOwnershipDialog'
+import { appSecretsUrl } from '@/utils/appLinks'
 
 export default function TeamDetail(props: { params: Promise<{ team: string; teamId: string }> }) {
   const params = use(props.params)
@@ -158,6 +159,11 @@ export default function TeamDetail(props: { params: Promise<{ team: string; team
     }
     envsByApp[appId].envs.push(tae!)
   }
+  // An app with no environment here: the team reaches it only through one
+  // that is scheduled for deletion.
+  for (const app of team.apps || []) {
+    if (!envsByApp[app!.id]) envsByApp[app!.id] = { app: app as AppType, envs: [] }
+  }
 
   return (
     <section className="flex flex-col px-3 sm:px-4 lg:px-6">
@@ -173,8 +179,8 @@ export default function TeamDetail(props: { params: Promise<{ team: string; team
       <div className="flex-grow overflow-y-auto space-y-6 py-4">
         {/* Header: Team name, badge, metadata */}
         <div>
-          <div className="flex items-center justify-between">
-            <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 flex-col gap-0.5">
               <h3 className="text-lg font-medium flex items-center gap-2">
                 {team.name}
                 {team.isScimManaged && (
@@ -195,7 +201,7 @@ export default function TeamDetail(props: { params: Promise<{ team: string; team
                 {Object.keys(envsByApp).length !== 1 ? 's' : ''}
               </span>
             </div>
-            <div className="flex flex-col items-end gap-2">
+            <div className="flex flex-col items-start gap-2 sm:items-end">
               {canUpdateTeam && <UpdateTeamDialog team={team} />}
               <span
                 className="text-neutral-500 text-2xs flex items-center gap-1 cursor-help"
@@ -297,7 +303,7 @@ export default function TeamDetail(props: { params: Promise<{ team: string; team
 
         {/* Service Accounts Section (all SAs with ownership column) */}
         <div className="pt-4 space-y-3 border-t border-neutral-500/40">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
               <div className="text-base font-medium">Service Accounts</div>
               <div className="text-neutral-500 text-sm">Service accounts in this team</div>
@@ -312,7 +318,7 @@ export default function TeamDetail(props: { params: Promise<{ team: string; team
                 </div>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {canUpdateTeam && (
                 <AddTeamMembersDialog
                   teamId={team.id}
@@ -461,10 +467,13 @@ export default function TeamDetail(props: { params: Promise<{ team: string; team
                       Environments
                     </div>
                     <div className="text-xs text-zinc-700 dark:text-zinc-300">
+                      {envs.length === 0 && (
+                        <span className="text-neutral-500">Scheduled for deletion</span>
+                      )}
                       {envs.map((tae, i) => (
                         <span key={tae.id}>
                           <Link
-                            href={`/${params.team}/apps/${appId}/environments/${tae.environment!.id}`}
+                            href={appSecretsUrl(params.team, appId, { envId: tae.environment!.id })}
                             className="hover:text-emerald-500 dark:hover:text-emerald-400 transition"
                           >
                             {tae.environment!.name}

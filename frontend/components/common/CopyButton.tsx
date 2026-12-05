@@ -9,9 +9,17 @@ type CopyButtonProps = {
   children?: ReactNode
   buttonVariant?: ButtonVariant
   title?: string
+  /** Called once the value is on the clipboard */
+  onCopy?: () => void
 }
 
-const CopyButton: React.FC<CopyButtonProps> = ({ value, children, buttonVariant, title }) => {
+const CopyButton: React.FC<CopyButtonProps> = ({
+  value,
+  children,
+  buttonVariant,
+  title,
+  onCopy,
+}) => {
   const [copyCount, setCopyCount] = useState(0)
   const copied = copyCount > 0
 
@@ -34,14 +42,17 @@ const CopyButton: React.FC<CopyButtonProps> = ({ value, children, buttonVariant,
       onClick={() => {
         window.navigator.clipboard.writeText(value).then(() => {
           setCopyCount((count) => count + 1)
+          onCopy?.()
         })
       }}
     >
-      <div className="relative flex items-center justify-center">
+      {/* min-w-0 + truncate: when the button is squeezed, cut long values off at the end
+          instead of clipping them on both sides around the center */}
+      <div className="relative flex min-w-0 items-center justify-center">
         <div
           aria-hidden={copied}
           className={clsx(
-            'pointer-events-none  transition duration-300',
+            'pointer-events-none min-w-0 truncate transition duration-300',
             copied && '-translate-y-1.5 opacity-0'
           )}
         >
@@ -55,7 +66,7 @@ const CopyButton: React.FC<CopyButtonProps> = ({ value, children, buttonVariant,
         <span
           aria-hidden={!copied}
           className={clsx(
-            'pointer-events-none absolute inset-0 flex items-center justify-center text-emerald-400 transition duration-300',
+            'pointer-events-none absolute inset-0 flex items-center justify-center text-emerald-600 dark:text-emerald-400 transition duration-300',
             !copied && 'translate-y-1.5 opacity-0'
           )}
         >

@@ -20,6 +20,7 @@ from api.utils.access.org_resolution import (
     resolve_org_ids_via_model,
     resolve_via_model,
 )
+from api.utils.organisation_deletion import organisation_is_locked
 
 
 def _output_graphene_type(info: GraphQLResolveInfo):
@@ -424,6 +425,56 @@ class OrgSSOEnforcementMiddleware:
         return org_id
 
 
+class OrgPendingDeletionError(GraphQLError):
+    def __init__(self, organisation_id: str):
+        super().__init__(
+            message="This organisation is scheduled for deletion.",
+            extensions={
+                "code": "ORG_PENDING_DELETION",
+                "organisation_id": organisation_id,
+            },
+        )
+
+
+class OrgDeletionLockMiddleware:
+    """Block every org-scoped resolver while the org is pending deletion.
+
+    Mutations that must reach a locked org (restore) set
+    ``bypass_org_deletion_lock = True`` on their output type.
+    """
+
+    _LOCK_CACHE_ATTR = "_org_deletion_lock_cache"
+
+    def resolve(self, next, root, info: GraphQLResolveInfo, **kwargs):
+        request = info.context
+        user = getattr(request, "user", None)
+
+        if not kwargs or not user or not user.is_authenticated:
+            return next(root, info, **kwargs)
+
+        org_ids = OrgSSOEnforcementMiddleware._org_ids(request, kwargs, info)
+        for org_id in sorted(org_ids):
+            if not self._is_locked(request, org_id):
+                continue
+            if getattr(_output_graphene_type(info), "bypass_org_deletion_lock", False):
+                break
+            raise OrgPendingDeletionError(org_id)
+
+        return next(root, info, **kwargs)
+
+    @classmethod
+    def _is_locked(cls, request, org_id):
+        request_cache = getattr(request, cls._LOCK_CACHE_ATTR, None)
+        if request_cache is None:
+            request_cache = {}
+            setattr(request, cls._LOCK_CACHE_ATTR, request_cache)
+
+        key = str(org_id)
+        if key not in request_cache:
+            request_cache[key] = organisation_is_locked(key)
+        return request_cache[key]
+
+
 class IPWhitelistMiddleware:
     """
     Graphene middleware to enforce network access policy for human users
@@ -436,6 +487,11 @@ class IPWhitelistMiddleware:
 
         organisation_id = kwargs.get("organisation_id")
         if not user or not user.is_authenticated:
+            # Only top-level fields need the check; nested ones resolve under a
+            # field that passed it. A mutation that ends the session (account
+            # deletion, SSO enforcement) can then still return its result.
+            if info.path.prev is not None:
+                return next(root, info, **kwargs)
             raise GraphQLError("Authentication required")
 
         if not organisation_id:
@@ -461,7 +517,10 @@ class IPWhitelistMiddleware:
 
             ip = get_client_ip(request)
 
-            account_policies = org_member.network_policies.all()
+            # Only this organisation's policies are ever enforced
+            account_policies = org_member.network_policies.filter(
+                organisation_id=organisation_id
+            )
             global_policies = (
                 NetworkAccessPolicy.objects.filter(
                     organisation_id=organisation_id, is_global=True

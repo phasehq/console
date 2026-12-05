@@ -25,6 +25,7 @@ query GetOrganisations {
     }
     memberId
     memberScimManaged
+    individualAppIds
     keyring
     recovery
     pricingVersion
@@ -35,5 +36,8 @@ query GetOrganisations {
       enabled
     }
     scimEnabled
+    deletedAt
+    deletionScheduledFor
+    deletionDelayed
   }
 }

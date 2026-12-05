@@ -8,7 +8,7 @@ from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
-from api.models import UserRecoveryCode, UserTOTP
+from api.models import CustomUser, UserPasskey, UserRecoveryCode, UserTOTP
 from api.utils.crypto import (
     decrypt_asymmetric,
     encrypt_asymmetric,
@@ -27,14 +27,32 @@ RECOVERY_CODE_COUNT = 10
 # 32-char alphabet, 10 chars → 50 bits of entropy per code
 _RECOVERY_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 
-# Signed-cookie sessions are replayable, so brute-force counters must live
-# server-side (Redis-backed cache).
+# Brute-force counters are kept per user in the cache, not in the session,
+# so starting a new sign-in doesn't reset them.
 MFA_FAIL_LIMIT = 10
 MFA_FAIL_TTL = 900
 
 
 def user_has_active_totp(user):
     return UserTOTP.objects.filter(user=user, activated_at__isnull=False).exists()
+
+
+def user_has_passkeys(user):
+    return UserPasskey.objects.filter(user=user).exists()
+
+
+def user_has_mfa(user):
+    """Any active factor. Recovery codes come with the first, go with the last."""
+    return user_has_active_totp(user) or user_has_passkeys(user)
+
+
+def lock_mfa_factors(user):
+    """Serialize a user's factor changes. Call inside transaction.atomic."""
+    list(
+        CustomUser.objects.select_for_update()
+        .filter(pk=user.pk)
+        .values_list("pk", flat=True)
+    )
 
 
 def generate_totp_secret():
@@ -139,13 +157,30 @@ class FailureCounter:
     def _key(self, ident):
         return f"{self.namespace}_fail:{ident}"
 
-    def record(self, ident):
-        key = self._key(ident)
+    def _increment(self, key):
+        """Count one, keeping the window's TTL. Returns the new count."""
+        if cache.add(key, 1, timeout=self.ttl):
+            return 1
         try:
-            if not cache.add(key, 1, timeout=self.ttl):
-                cache.incr(key)
+            count = cache.incr(key)
+        except ValueError:
+            # Expired between add() and incr(): start a new window.
+            cache.add(key, 1, timeout=self.ttl)
+            return 1
+        if count == 1:
+            # INCR recreated an expired key without a TTL: a permanent lockout.
+            cache.touch(key, self.ttl)
+        return count
+
+    def record(self, ident):
+        try:
+            self._increment(self._key(ident))
         except Exception:
             pass
+
+    def attempt(self, ident):
+        """Count before checking, so parallel requests can't pass the limit."""
+        return self._increment(self._key(ident)) <= self.limit
 
     def clear(self, ident):
         cache.delete(self._key(ident))
@@ -167,3 +202,8 @@ def clear_mfa_failures(user_id):
 
 def mfa_locked_out(user_id):
     return _mfa_counter.locked_out(str(user_id))
+
+
+def mfa_attempt(user_id):
+    """Spend a code attempt before checking it; False when none are left."""
+    return _mfa_counter.attempt(str(user_id))

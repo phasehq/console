@@ -9,10 +9,19 @@ class APIConfig(AppConfig):
 
     def ready(self):
         import api.signals  # noqa: F401
+        import certifi
+        import stripe
+
+        # stripe-python ships its own CA bundle; use certifi so CA removals apply.
+        stripe.ca_bundle_path = certifi.where()
 
         # Connect the post_migrate signal to a custom handler
         post_migrate.connect(self.validate_licenses_post_migrate, sender=self)
         post_migrate.connect(self.init_log_streams_post_migrate, sender=self)
+        # The deletion sweeps and the session purge are not scheduled here but
+        # when a worker starts (rqworker). A migrate runs before the new
+        # workers exist, and a job scheduled then is taken by an old worker,
+        # which fails a job it can't import.
 
     def validate_licenses_post_migrate(self, **kwargs):
 

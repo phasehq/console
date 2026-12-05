@@ -6,7 +6,7 @@ from django.http import JsonResponse
 
 # Sensitive account operations (linking/unlinking sign-in identities,
 # account deletion) require a recently-authenticated session. Sessions
-# are signed cookies, so the stamp itself is tamper-proof.
+# are stored server-side, so the client can't alter the stamp.
 AUTH_FRESHNESS_MAX_AGE = int(os.getenv("AUTH_FRESHNESS_MAX_AGE_SECONDS", "900"))
 
 REAUTH_ERROR = {
@@ -22,12 +22,12 @@ def stamp_auth_time(request):
 
 
 def stamp_auth_time_after_relogin(request, user):
-    """Stamp freshness after a password-only re-login. For a TOTP-enrolled
+    """Stamp freshness after a password-only re-login. For a 2FA-enrolled
     user, password alone must NOT mint freshness — the next sensitive op then
-    falls through to a full TOTP re-auth. Password-only accounts stamp."""
-    from api.utils.mfa import user_has_active_totp
+    falls through to a full 2FA re-auth. Password-only accounts stamp."""
+    from api.utils.mfa import user_has_mfa
 
-    if not user_has_active_totp(user):
+    if not user_has_mfa(user):
         stamp_auth_time(request)
 
 
@@ -35,13 +35,16 @@ def relogin_preserving_session(request, user):
     """Re-issue the session after a credential rotation. login() cycles the
     session key, so the SSO auth context (auth_method + org-SSO binding) is
     captured and restored — otherwise require_sso enforcement loses its
-    markers. Freshness re-stamps only for password-only accounts."""
+    markers. Freshness re-stamps only for password-only accounts. The session
+    still ends when it would have: this is not a new sign-in."""
     from django.contrib.auth import login
 
     prev_auth_method = request.session.get("auth_method", "password")
     prev_sso_org_id = request.session.get("auth_sso_org_id")
     prev_sso_provider_id = request.session.get("auth_sso_provider_id")
+    prev_expiry = request.session.get_expiry_date()
     login(request, user)
+    request.session.set_expiry(prev_expiry)
     request.session["auth_method"] = prev_auth_method
     if prev_sso_org_id:
         request.session["auth_sso_org_id"] = prev_sso_org_id

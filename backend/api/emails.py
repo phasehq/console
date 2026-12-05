@@ -4,6 +4,7 @@ from django.template.loader import render_to_string
 from datetime import datetime
 import os
 import logging
+from urllib.parse import quote, urlencode
 from api.utils.rest import encode_string_to_base64
 from api.models import OrganisationMember
 from django.utils import timezone
@@ -24,6 +25,21 @@ def _frontend_url():
     auth_password.py / sso.py.
     """
     return os.getenv("ALLOWED_ORIGINS", "").split(",")[0].strip()
+
+
+# The app's own pages in the frontend: a root folder of the same name is linked behind "~"
+_APP_PAGE_SEGMENTS = {"access", "environments", "logs", "settings", "syncing"}
+
+
+def _app_secrets_link(organisation, app_id, env_id, path="/"):
+    """Link to an app's secrets grid, narrowed to one environment and opened at a folder."""
+    names = [folder for folder in (path or "").split("/") if folder]
+    folders = "".join(f"/{quote(folder, safe='')}" for folder in names)
+    # "~" itself too, or it would read back as the escape
+    if names and (names[0] == "~" or names[0].lower() in _APP_PAGE_SEGMENTS):
+        folders = "/~" + folders
+    query = urlencode({"envs": env_id})
+    return f"{_frontend_url()}/{organisation}/apps/{app_id}{folders}?{query}"
 
 
 def get_user_display_name(user):
@@ -165,19 +181,48 @@ def send_identity_unlinked_email(request, user, provider_name, identity_email):
     )
 
 
-def send_totp_status_email(request, user, enabled):
+def send_totp_status_email(request, user, enabled, other_factors=False):
+    """`other_factors`: passkeys keep 2FA on regardless of this change."""
     if enabled:
+        subject = (
+            "Authenticator app added - Phase Console"
+            if other_factors
+            else "Two-factor authentication enabled - Phase Console"
+        )
+        template = "api/totp_enabled.html"
+    else:
+        subject = (
+            "Authenticator app removed - Phase Console"
+            if other_factors
+            else "Two-factor authentication disabled - Phase Console"
+        )
+        template = "api/totp_disabled.html"
+    return _send_security_alert(
+        request, user, subject, template, {"other_factors": other_factors}
+    )
+
+
+def send_passkey_status_email(request, user, passkey_name, added, other_factors=False):
+    """`other_factors`: other methods keep 2FA on regardless of this change."""
+    context = {"passkey_name": passkey_name, "other_factors": other_factors}
+    if added:
         return _send_security_alert(
             request,
             user,
-            "Two-factor authentication enabled - Phase Console",
-            "api/totp_enabled.html",
+            "Passkey added - Phase Console",
+            "api/passkey_added.html",
+            context,
         )
     return _send_security_alert(
         request,
         user,
-        "Two-factor authentication disabled - Phase Console",
-        "api/totp_disabled.html",
+        (
+            "Passkey removed - Phase Console"
+            if other_factors
+            else "Two-factor authentication disabled - Phase Console"
+        ),
+        "api/passkey_removed.html",
+        context,
     )
 
 
@@ -229,6 +274,97 @@ def send_account_deleted_email(email, name):
         {"name": name, "email": email},
     )
 
+
+def send_organisation_deleted_email(email, name, organisation_name):
+    """Sent after the purge job removes the organisation."""
+    send_email(
+        f"{organisation_name} has been deleted",
+        [email],
+        "api/organisation_deleted.html",
+        {"name": name, "organisation": organisation_name},
+    )
+
+
+def send_app_deleted_email(email, name, app_name, organisation_name, requested_by):
+    """Sent after the purge job removes an app. `requested_by` names who
+    deleted it, when that is known."""
+    send_email(
+        f"{app_name} has been deleted",
+        [email],
+        "api/app_deleted.html",
+        {
+            "name": name,
+            "app": app_name,
+            "organisation": organisation_name,
+            "requested_by": requested_by,
+        },
+    )
+
+
+def send_environment_deleted_email(
+    email, name, environment_name, app_name, organisation_name, requested_by
+):
+    """Sent after the purge job removes an environment. `requested_by` names
+    who deleted it, when that is known."""
+    send_email(
+        f"{environment_name} in {app_name} has been deleted",
+        [email],
+        "api/environment_deleted.html",
+        {
+            "name": name,
+            "environment": environment_name,
+            "app": app_name,
+            "organisation": organisation_name,
+            "requested_by": requested_by,
+        },
+    )
+
+
+def send_app_deletion_delayed_email(
+    email, name, app_name, organisation_name, restorable
+):
+    """Sent the first time a credential that can't be revoked holds up the
+    purge. `restorable` is whether the app can still be restored."""
+    send_email(
+        f"Deletion of {app_name} is delayed",
+        [email],
+        "api/app_deletion_delayed.html",
+        {
+            "name": name,
+            "app": app_name,
+            "organisation": organisation_name,
+            "restorable": restorable,
+        },
+    )
+
+
+def send_environment_deletion_delayed_email(
+    email, name, environment_name, app_name, organisation_name, restorable
+):
+    """Sent the first time a credential that can't be revoked holds up the
+    purge. `restorable` is whether the environment can still be restored."""
+    send_email(
+        f"Deletion of {environment_name} in {app_name} is delayed",
+        [email],
+        "api/environment_deletion_delayed.html",
+        {
+            "name": name,
+            "environment": environment_name,
+            "app": app_name,
+            "organisation": organisation_name,
+            "restorable": restorable,
+        },
+    )
+
+
+def send_organisation_deletion_delayed_email(email, name, organisation_name):
+    """Sent the first time a credential that can't be revoked holds up the purge."""
+    send_email(
+        f"Deletion of {organisation_name} is delayed",
+        [email],
+        "api/organisation_deletion_delayed.html",
+        {"name": name, "organisation": organisation_name},
+    )
 
 
 def _get_invite_sender_name(invite):
@@ -420,9 +556,8 @@ def send_rotation_unhealthy_email(rotating_secret_id):
         )
         return
 
-    env_link = (
-        f"{_frontend_url()}/{organisation}/apps/{rs.environment.app.id}"
-        f"/environments/{rs.environment.id}"
+    env_link = _app_secrets_link(
+        organisation, rs.environment.app.id, rs.environment.id, rs.path
     )
 
     subject_status = "failed" if rs.health == RotatingSecret.FAILED else "degraded"

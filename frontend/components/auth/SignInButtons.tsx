@@ -11,7 +11,7 @@ import { toast } from 'react-toastify'
 import { Button } from '../common/Button'
 import { LogoWordMark } from '../common/LogoWordMark'
 import { getProviderName, orgProviderIcons, providerButtons } from './providerMeta'
-import TotpVerifyForm, { TotpVerifySuccess } from './TotpVerifyForm'
+import MfaVerifyForm, { MfaVerifySuccess } from './MfaVerifyForm'
 import Link from 'next/link'
 import { isCloudHosted } from '@/utils/appConfig'
 import { Alert } from '../common/Alert'
@@ -21,7 +21,7 @@ import { decodeb64string, deviceVaultKey, passwordAuthHash } from '@/utils/crypt
 import { setDeviceKey } from '@/utils/localStorage'
 import axios from 'axios'
 import { UrlUtils, isSafeRedirectPath } from '@/utils/auth'
-import { knownErrorMessage } from '@/utils/accountErrors'
+import { knownErrorMessage, loginNotice } from '@/utils/accountErrors'
 
 const INVITE_PATH_RE = /^\/invite\/([^/?#]+)/
 
@@ -47,7 +47,7 @@ type SSOMethod = {
   enforced: boolean
 }
 
-type LoginStep = 'email' | 'password' | 'sso-redirect' | 'totp'
+type LoginStep = 'email' | 'password' | 'sso-redirect' | 'mfa'
 
 export default function SignInButtons({
   providers,
@@ -79,6 +79,7 @@ export default function SignInButtons({
   const [ssoMethods, setSsoMethods] = useState<SSOMethod[]>([])
   const [hasPassword, setHasPassword] = useState<boolean>(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [noticeMessage, setNoticeMessage] = useState<string | null>(null)
 
   const passwordRef = useRef<HTMLInputElement>(null)
   const pendingDeviceKeyRef = useRef<string | null>(null)
@@ -116,7 +117,7 @@ export default function SignInButtons({
     window.location.href = isSafeRedirectPath(callbackUrl) ? callbackUrl : '/'
   }
 
-  const handleTotpSuccess = (data: TotpVerifySuccess) => {
+  const handleMfaSuccess = (data: MfaVerifySuccess) => {
     if (pendingDeviceKeyRef.current && data.userId) {
       setDeviceKey(data.userId, pendingDeviceKeyRef.current)
       pendingDeviceKeyRef.current = null
@@ -253,11 +254,11 @@ export default function SignInButtons({
 
       if (response.status === 200) {
         if (response.data?.mfaRequired) {
-          // No session yet — hold the derived deviceKey until the TOTP
-          // code verifies (the userId only arrives with the verify
+          // No session yet — hold the derived deviceKey until the second
+          // factor verifies (the userId only arrives with the verify
           // response).
           pendingDeviceKeyRef.current = deviceKey
-          setStep('totp')
+          setStep('mfa')
           return
         }
         if (deviceKey && response.data?.userId) {
@@ -291,6 +292,9 @@ export default function SignInButtons({
     const error = searchParams?.get('error')
     const verified = searchParams?.get('verified')
     const ssoEnforced = searchParams?.get('sso_enforced')
+    const notice = searchParams?.get('notice')
+
+    if (notice) setNoticeMessage(loginNotice(notice))
 
     if (verified === 'true') {
       toast.success('Email verified! You can now log in.', { autoClose: 5000 })
@@ -389,6 +393,13 @@ export default function SignInButtons({
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+          {noticeMessage && (
+            <div className="mb-6 max-w-lg">
+              <Alert variant="success" icon={true}>
+                <div className="text-sm">{noticeMessage}</div>
+              </Alert>
             </div>
           )}
           {loginMessage && (
@@ -669,8 +680,8 @@ export default function SignInButtons({
               </div>
             )}
 
-            {/* Step 2c: TOTP challenge (password flow) */}
-            {step === 'totp' && (
+            {/* Step 2c: second-factor challenge (password flow) */}
+            {step === 'mfa' && (
               <div className="flex flex-col gap-4">
                 <button
                   type="button"
@@ -681,11 +692,7 @@ export default function SignInButtons({
                   {email}
                 </button>
 
-                <p className="text-sm text-neutral-500 text-center">
-                  Enter the 6-digit code from your authenticator app.
-                </p>
-
-                <TotpVerifyForm onSuccess={handleTotpSuccess} />
+                <MfaVerifyForm onSuccess={handleMfaSuccess} />
               </div>
             )}
           </div>
@@ -702,7 +709,7 @@ export default function SignInButtons({
             <p className="text-neutral-500 text-xs py-4 max-w-sm">
               By continuing, you are agreeing to our{' '}
               <Link
-                className="text-emerald-400 hover:text-emerald-500 transition ease"
+                className="text-emerald-600 hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-500 transition ease"
                 href="https://phase.dev/legal/terms"
                 target="_blank"
                 rel="noopener"
@@ -711,7 +718,7 @@ export default function SignInButtons({
               </Link>{' '}
               and{' '}
               <Link
-                className="text-emerald-400 hover:text-emerald-500 transition ease"
+                className="text-emerald-600 hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-500 transition ease"
                 href="https://phase.dev/legal/privacy"
                 target="_blank"
                 rel="noopener"

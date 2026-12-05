@@ -12,6 +12,8 @@ from django.db import transaction
 from django.utils import timezone
 from django_rq import job
 from api.utils.crypto import encrypt_asymmetric
+from api.utils.organisation_deletion import organisation_is_locked
+from api.utils.resource_deletion import environment_is_locked
 from api.utils.secrets import get_environment_keys
 from api.utils.syncing.auth import get_credentials
 
@@ -198,7 +200,9 @@ def _cancel_job(job_id: Optional[str]) -> None:
         logger.debug("Could not cancel scheduled job %s", job_id, exc_info=True)
 
 
-def _schedule_next_rotation(rotating_secret, *, delay: Optional[timedelta] = None):
+def _schedule_next_rotation(
+    rotating_secret, *, delay: Optional[timedelta] = None, trigger_syncs: bool = True
+):
     _cancel_job(rotating_secret.rotation_job_id)
     # bool(timedelta(0)) is False — explicit None check so a zero-remaining
     # resume fires immediately instead of waiting a full interval.
@@ -207,7 +211,21 @@ def _schedule_next_rotation(rotating_secret, *, delay: Optional[timedelta] = Non
     new_job = _scheduler().enqueue_at(when, perform_rotation, rotating_secret.id)
     rotating_secret.rotation_job_id = new_job.id
     rotating_secret.next_rotation_at = when
-    rotating_secret.save(update_fields=["rotation_job_id", "next_rotation_at", "updated_at"])
+    if trigger_syncs:
+        rotating_secret.save(
+            update_fields=["rotation_job_id", "next_rotation_at", "updated_at"]
+        )
+    else:
+        # update(), not save(): RotatingSecret.save() saves the environment,
+        # which re-runs its syncs and queues a scan of the organisation's
+        # references.
+        RotatingSecret = apps.get_model("api", "RotatingSecret")
+        rotating_secret.updated_at = timezone.now()
+        RotatingSecret.objects.filter(pk=rotating_secret.pk).update(
+            rotation_job_id=rotating_secret.rotation_job_id,
+            next_rotation_at=rotating_secret.next_rotation_at,
+            updated_at=rotating_secret.updated_at,
+        )
 
 
 def cancel_rotation_jobs(rotating_secret) -> None:
@@ -391,6 +409,21 @@ def perform_rotation(rotating_secret_id, *, manual: bool = False, actor_kwargs: 
             if not rs.is_active:
                 logger.info(
                     "Skipping rotation for paused secret %s", rotating_secret_id
+                )
+                return
+            # Rotations pause while the org is pending deletion; restoring
+            # the org re-arms the timer (see reschedule).
+            if organisation_is_locked(rs.environment.app.organisation_id):
+                logger.info(
+                    "Skipping rotation for %s: organisation is pending deletion",
+                    rs.id,
+                )
+                return
+            # Likewise for the environment and its app.
+            if environment_is_locked(rs.environment_id):
+                logger.info(
+                    "Skipping rotation for %s: environment is pending deletion",
+                    rs.id,
                 )
                 return
 
@@ -825,3 +858,21 @@ def resume(rotating_secret, *, actor_kwargs: Optional[dict] = None):
     )
     _schedule_next_rotation(rotating_secret, delay=delay)
     record_event(rotating_secret, "resumed", **(actor_kwargs or {}))
+
+
+def reschedule(rotating_secret, *, trigger_syncs: bool = True):
+    """Re-arm the timer at the stored next rotation, or now if that has
+    passed (e.g. rotations skipped while the org was pending deletion) or
+    the secret has no active credential (a blocked org purge revoked it).
+    `trigger_syncs=False` leaves the environment's syncs alone: for a caller
+    that re-arms many secrets and runs the syncs once itself."""
+    RotatingSecretCredential = apps.get_model("api", "RotatingSecretCredential")
+
+    delay = None
+    if rotating_secret.next_rotation_at:
+        delay = max(rotating_secret.next_rotation_at - timezone.now(), timedelta(0))
+    if not rotating_secret.credentials.filter(
+        status=RotatingSecretCredential.ACTIVE
+    ).exists():
+        delay = timedelta(0)
+    _schedule_next_rotation(rotating_secret, delay=delay, trigger_syncs=trigger_syncs)
