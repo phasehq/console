@@ -292,10 +292,9 @@ const SecretsGridHeaderBase = ({
   const canIsolate = envCount > 1
   // The one env shown holds every env as a tab; with more shown, the closed ones fold into one
   // tab, pinned at the row's end
-  const tabStrip = isolated && canIsolate
-  const closed = isolated
-    ? []
-    : environments.filter((env) => !columns.some((column) => column.env.id === env.id))
+  // The envs' tabs are along the grid's foot (EnvSheetTabs): the header only names its columns
+  const tabStrip = false
+  const closed: EnvironmentType[] = []
 
   // The key and env columns resize from a handle on their header's right edge
   const resizingRef = useRef(false)

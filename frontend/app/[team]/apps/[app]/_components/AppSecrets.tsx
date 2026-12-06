@@ -196,6 +196,7 @@ import { SecretWithFlags } from './EnvValueCell'
 import { useEnvSelection, filterEnvSelection, loadedEnvSelection } from './EnvSelectionProvider'
 import { RowSelection, SecretsGridHeader } from './SecretsGridHeader'
 import { GridScrollControls } from './GridScrollControls'
+import { EnvSheetTabs } from './EnvSheetTabs'
 import { SelectionBar } from './SelectionBar'
 import { MoveToFolderDialog, MoveToFolderDialogHandle } from './MoveToFolderDialog'
 import { useSecretsCache } from './SecretsCacheProvider'
@@ -2764,32 +2765,7 @@ export const AppSecrets = ({
       <section className="space-y-4 flex flex-col flex-1 min-h-0" {...fileDrop.dropTarget}>
         {/* What's in view: the env picker and the folder path, kept to one short line */}
         <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <EnvironmentsMenu
-              id="secrets"
-              title={viewTitle}
-              environments={orderedEnvironments}
-              checkedEnvIds={checkedSet}
-              dirtyEnvIds={dirtyEnvSet}
-              onToggle={handleToggleEnv}
-              onSolo={handleSoloEnv}
-              onShowAll={showAllEnvs}
-              onNewEnvironment={
-                userCanCreateEnvironments ? () => newEnvironmentRef.current?.openModal() : undefined
-              }
-              newEnvironmentPlan={newEnvPaywalled ? newEnvPlan : undefined}
-            />
-            {checkedEnvironments.length < orderedEnvironments.length && (
-              <button
-                type="button"
-                onClick={showAllEnvs}
-                className="whitespace-nowrap text-xs text-emerald-600 hover:underline dark:text-emerald-400"
-                title="Show every environment"
-              >
-                Show all
-              </button>
-            )}
-          </div>
+          {/* The environments are tabs along the grid's foot */}
           <PathBreadcrumbs
             basePath={basePath}
             path={pathSegments}
@@ -3161,6 +3137,17 @@ export const AppSecrets = ({
               </tbody>
             </table>
           </div>
+          <EnvSheetTabs
+            environments={orderedEnvironments}
+            shownEnvIds={shownEnvIds}
+            dirtyEnvIds={dirtyEnvSet}
+            onShowAll={showAllEnvs}
+            onShowOnly={handleSoloEnv}
+            onToggle={handleToggleEnv}
+            onNewEnvironment={
+              userCanCreateEnvironments ? () => newEnvironmentRef.current?.openModal() : undefined
+            }
+          />
           <GridScrollControls scrollerRef={gridScrollerRef} />
           {fileDrop.over && <EnvFileDropHint>Drop your .env file to import it</EnvFileDropHint>}
           <MoveToFolderDialog
