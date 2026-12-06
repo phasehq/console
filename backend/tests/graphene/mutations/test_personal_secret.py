@@ -33,6 +33,13 @@ def _secret(secret_id="secret-1", env_id="env-1"):
     )
 
 
+def _get_soft_deleted_secret(**kwargs):
+    # Simulate a soft-deleted row: excluded when deleted_at=None is filtered.
+    if "deleted_at" in kwargs:
+        raise _DoesNotExist()
+    return _secret()
+
+
 @pytest.fixture
 def personal_mocks():
     with ExitStack() as stack:
@@ -82,7 +89,7 @@ def test_create_override_inaccessible_env_raises_graphql_error(personal_mocks):
     personal_mocks.user_can_access_environment.return_value = False
     override_data = SimpleNamespace(secret_id="secret-1", value="val", is_active=True)
 
-    with pytest.raises(GraphQLError, match="You don't have access to this secret"):
+    with pytest.raises(GraphQLError, match="Secret not found"):
         CreatePersonalSecretMutation.mutate(None, _info(), override_data=override_data)
 
     personal_mocks.OrganisationMember.objects.get.assert_not_called()
@@ -95,7 +102,7 @@ def test_create_override_non_member_raises_graphql_error(personal_mocks):
     personal_mocks.OrganisationMember.objects.get.side_effect = _DoesNotExist()
     override_data = SimpleNamespace(secret_id="secret-1", value="val", is_active=True)
 
-    with pytest.raises(GraphQLError, match="You don't have access to this secret"):
+    with pytest.raises(GraphQLError, match="Secret not found"):
         CreatePersonalSecretMutation.mutate(None, _info(), override_data=override_data)
 
     personal_mocks.PersonalSecret.objects.get_or_create.assert_not_called()
@@ -124,9 +131,7 @@ def test_delete_override_missing_secret_raises_graphql_error(personal_mocks):
     with pytest.raises(GraphQLError, match="Secret not found"):
         DeletePersonalSecretMutation.mutate(None, _info(), secret_id="missing-id")
 
-    personal_mocks.Secret.objects.get.assert_called_once_with(
-        id="missing-id", deleted_at=None
-    )
+    personal_mocks.Secret.objects.get.assert_called_once_with(id="missing-id")
     personal_mocks.PersonalSecret.objects.filter.assert_not_called()
 
 
@@ -135,7 +140,7 @@ def test_delete_override_inaccessible_env_raises_graphql_error(personal_mocks):
 
     personal_mocks.user_can_access_environment.return_value = False
 
-    with pytest.raises(GraphQLError, match="You don't have access to this secret"):
+    with pytest.raises(GraphQLError, match="Secret not found"):
         DeletePersonalSecretMutation.mutate(None, _info(), secret_id="secret-1")
 
     personal_mocks.OrganisationMember.objects.get.assert_not_called()
@@ -148,6 +153,37 @@ def test_delete_override_success(personal_mocks):
     result = DeletePersonalSecretMutation.mutate(None, _info(), secret_id="secret-1")
 
     assert result.ok is True
+    personal_mocks.PersonalSecret.objects.filter.assert_called_once_with(
+        secret_id="secret-1",
+        user=personal_mocks.OrganisationMember.objects.get.return_value,
+    )
+    personal_mocks.PersonalSecret.objects.filter.return_value.delete.assert_called_once_with()
+
+
+def test_create_override_soft_deleted_secret_raises_graphql_error(personal_mocks):
+    from backend.graphene.mutations.environment import CreatePersonalSecretMutation
+
+    personal_mocks.Secret.objects.get.side_effect = _get_soft_deleted_secret
+    override_data = SimpleNamespace(secret_id="secret-1", value="val", is_active=True)
+
+    with pytest.raises(GraphQLError, match="Secret not found"):
+        CreatePersonalSecretMutation.mutate(None, _info(), override_data=override_data)
+
+    personal_mocks.Secret.objects.get.assert_called_once_with(
+        id="secret-1", deleted_at=None
+    )
+    personal_mocks.PersonalSecret.objects.get_or_create.assert_not_called()
+
+
+def test_delete_override_soft_deleted_secret_succeeds(personal_mocks):
+    from backend.graphene.mutations.environment import DeletePersonalSecretMutation
+
+    personal_mocks.Secret.objects.get.side_effect = _get_soft_deleted_secret
+
+    result = DeletePersonalSecretMutation.mutate(None, _info(), secret_id="secret-1")
+
+    assert result.ok is True
+    personal_mocks.Secret.objects.get.assert_called_once_with(id="secret-1")
     personal_mocks.PersonalSecret.objects.filter.assert_called_once_with(
         secret_id="secret-1",
         user=personal_mocks.OrganisationMember.objects.get.return_value,

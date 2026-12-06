@@ -1589,17 +1589,20 @@ class ReadSecretMutation(graphene.Mutation):
         return ReadSecretMutation(ok=True)
 
 
-def _get_accessible_secret_and_member(info, secret_id):
+def _get_accessible_secret_and_member(info, secret_id, include_deleted=False):
     if not secret_id:
         raise GraphQLError("Secret not found")
 
     try:
-        secret = Secret.objects.get(id=secret_id, deleted_at=None)
+        if include_deleted:
+            secret = Secret.objects.get(id=secret_id)
+        else:
+            secret = Secret.objects.get(id=secret_id, deleted_at=None)
     except Secret.DoesNotExist:
         raise GraphQLError("Secret not found")
 
     if not user_can_access_environment(info.context.user.userId, secret.environment.id):
-        raise GraphQLError("You don't have access to this secret")
+        raise GraphQLError("Secret not found")
 
     org = secret.environment.app.organisation
     try:
@@ -1607,7 +1610,7 @@ def _get_accessible_secret_and_member(info, secret_id):
             organisation=org, user=info.context.user, deleted_at=None
         )
     except OrganisationMember.DoesNotExist:
-        raise GraphQLError("You don't have access to this secret")
+        raise GraphQLError("Secret not found")
 
     return secret, org_member
 
@@ -1641,7 +1644,9 @@ class DeletePersonalSecretMutation(graphene.Mutation):
 
     @classmethod
     def mutate(cls, root, info, secret_id=None):
-        _, org_member = _get_accessible_secret_and_member(info, secret_id)
+        _, org_member = _get_accessible_secret_and_member(
+            info, secret_id, include_deleted=True
+        )
 
         PersonalSecret.objects.filter(secret_id=secret_id, user=org_member).delete()
 
