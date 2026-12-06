@@ -93,6 +93,15 @@ def test_other_addresses_are_not_flagged(email):
         "163.com",
         "naver.com",
         "privaterelay.appleid.com",
+        # Listed by some upstream lists, removed from ours
+        "hotmail.co.in",
+        "sohu.com",
+        "ukr.net",
+        "riseup.net",
+        "passmail.net",
+        "simplelogin.com",
+        "keemail.me",
+        "nus.edu.sg",
     ],
 )
 def test_mainstream_providers_are_not_blocked(domain):
