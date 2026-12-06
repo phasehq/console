@@ -162,17 +162,124 @@ class PasswordRegisterTest(_ThrottleClearMixin, unittest.TestCase):
         # Verify full_name was saved on the user object
         self.assertEqual(new_user.full_name, "Alice Test")
 
+    @patch("api.views.auth_password._smtp_configured", return_value=True)
+    @patch("api.views.auth_password.transaction")
+    @patch("api.views.auth_password._send_verification_email")
+    @patch("api.views.auth_password.EmailVerification")
     @patch("api.views.auth_password.get_user_model")
-    def test_register_rejects_duplicate_email(self, mock_get_user):
-        """Registration fails if email already exists."""
+    def test_register_existing_email_gets_the_new_signup_response(
+        self, mock_get_user, mock_ev, mock_send_verification, mock_tx, mock_smtp
+    ):
+        """Registering an email that already has an account answers exactly
+        as a new signup does, so the response doesn't reveal which emails
+        are registered. Nothing is created or changed; the address's owner
+        is emailed a notice instead."""
+        User = MagicMock()
+        mock_get_user.return_value = User
+
+        User.objects.filter.return_value.exists.return_value = False
+        User.objects.create_user.return_value = MagicMock()
+        new = password_register(_make_post("/auth/password/register/", self.VALID_PAYLOAD))
+        User.reset_mock()
+        mock_ev.reset_mock()
+        mock_send_verification.reset_mock()
+
+        User.objects.filter.return_value.exists.return_value = True
+        with patch("api.emails.send_email") as mock_send_email, patch(
+            "allauth.account.signals.user_signed_up.send"
+        ) as mock_signal, patch(
+            "api.views.auth_password.make_password"
+        ) as mock_make_password:
+            existing = password_register(
+                _make_post("/auth/password/register/", self.VALID_PAYLOAD)
+            )
+
+        self.assertEqual(existing.status_code, new.status_code)
+        self.assertEqual(existing.status_code, 201)
+        self.assertEqual(json.loads(existing.content), json.loads(new.content))
+
+        User.objects.create_user.assert_not_called()
+        mock_ev.objects.create.assert_not_called()
+        mock_send_verification.assert_not_called()
+        mock_signal.assert_not_called()
+        # Hashed anyway, so it takes about as long as a new signup
+        mock_make_password.assert_called_once_with(self.VALID_PAYLOAD["authHash"])
+
+        mock_send_email.assert_called_once()
+        kwargs = mock_send_email.call_args.kwargs
+        self.assertEqual(kwargs["recipient_list"], ["alice@example.com"])
+        self.assertEqual(kwargs["template_name"], "api/existing_account_notice.html")
+        self.assertTrue(kwargs["context"]["login_url"].endswith("/login"))
+
+    @patch("api.views.auth_password._smtp_configured", return_value=True)
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_existing_email_notice_is_sent_at_most_once_per_cooldown(
+        self, mock_get_user, mock_smtp
+    ):
+        """Repeated attempts for the same address can't flood its inbox; the
+        response stays the same either way."""
         User = MagicMock()
         User.objects.filter.return_value.exists.return_value = True
         mock_get_user.return_value = User
 
-        request = _make_post("/auth/password/register/", self.VALID_PAYLOAD)
-        response = password_register(request)
+        with patch("api.emails.send_email") as mock_send_email:
+            first = password_register(
+                _make_post("/auth/password/register/", self.VALID_PAYLOAD)
+            )
+            second = password_register(
+                _make_post("/auth/password/register/", self.VALID_PAYLOAD)
+            )
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(json.loads(second.content), json.loads(first.content))
+        mock_send_email.assert_called_once()
+
+    @patch("api.views.auth_password._smtp_configured", return_value=True)
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_existing_email_notice_failure_is_not_revealed(
+        self, mock_get_user, mock_smtp
+    ):
+        User = MagicMock()
+        User.objects.filter.return_value.exists.return_value = True
+        mock_get_user.return_value = User
+
+        with patch("api.emails.send_email", side_effect=RuntimeError("smtp down")):
+            response = password_register(
+                _make_post("/auth/password/register/", self.VALID_PAYLOAD)
+            )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(json.loads(response.content), {"message": "Verification required."})
+
+    @patch("api.views.auth_password._smtp_configured", return_value=False)
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_rejects_duplicate_email_when_verification_is_skipped(
+        self, mock_get_user, mock_smtp
+    ):
+        """Without verification emails a new account can be signed in to at
+        once, so an existing email is reported plainly, as before."""
+        User = MagicMock()
+        User.objects.filter.return_value.exists.return_value = True
+        mock_get_user.return_value = User
+
+        with patch("api.emails.send_email") as mock_send_email:
+            response = password_register(
+                _make_post("/auth/password/register/", self.VALID_PAYLOAD)
+            )
 
         self.assertEqual(response.status_code, 409)
+        User.objects.create_user.assert_not_called()
+        mock_send_email.assert_not_called()
+
+    def test_existing_account_notice_template_links_to_sign_in(self):
+        from django.template.loader import render_to_string
+
+        html = render_to_string(
+            "api/existing_account_notice.html",
+            {"login_url": "https://console.example.com/login"},
+        )
+        self.assertIn('href="https://console.example.com/login"', html)
+        self.assertIn("You already have a Phase account", html)
 
     def test_register_rejects_missing_fields(self):
         """Registration fails with missing required fields."""

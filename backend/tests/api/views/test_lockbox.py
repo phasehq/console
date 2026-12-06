@@ -136,3 +136,188 @@ class TestNoLegacyPutEndpoint:
     def test_put_method_removed(self):
         # The old client-fired PUT increment endpoint must not exist.
         assert not hasattr(LockboxView, "put")
+
+
+# --- The optional human check and rate limits, through the full view ---
+
+import json
+import os
+import time
+
+import pytest
+from django.contrib.sessions.middleware import SessionMiddleware
+from django.core.cache import cache
+from rest_framework.test import APIRequestFactory
+
+from api.utils import human_check
+from api.utils.human_check import turnstile
+
+api_factory = APIRequestFactory()
+lockbox_view = LockboxView.as_view()
+
+
+@pytest.fixture
+def clean_env():
+    cache.clear()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TURNSTILE_")}
+    with patch.dict(os.environ, env, clear=True):
+        yield
+    cache.clear()
+
+
+@pytest.fixture
+def check_on(clean_env, settings):
+    settings.CORS_ALLOWED_ORIGINS = ["https://console.example.com"]
+    with patch.dict(
+        os.environ,
+        {"TURNSTILE_SITE_KEY": "site-key", "TURNSTILE_SECRET_KEY": "secret-key"},
+    ):
+        yield
+
+
+@pytest.fixture
+def box_store():
+    """A one-view box, mocked as in TestRevealConsumesAtomically."""
+    with (
+        patch("api.views.lockbox.Lockbox") as MockLockbox,
+        patch("api.views.lockbox.transaction") as mock_transaction,
+        patch("api.views.lockbox.LockboxSerializer") as MockPayload,
+        patch("api.views.lockbox.LockboxMetadataSerializer") as MockMeta,
+    ):
+        TestRevealConsumesAtomically._wire(MockLockbox, mock_transaction, _mock_box())
+        MockLockbox.objects.get.return_value = _mock_box()
+        MockPayload.return_value = MagicMock(data={"data": "ciphertext"})
+        MockMeta.return_value = MagicMock(data={"id": "box-123"})
+        yield MockLockbox
+
+
+def _siteverify(success=True, action=human_check.LOCKBOX_OPEN):
+    response = MagicMock()
+    response.status_code = 200
+    response.json.return_value = {
+        "success": success,
+        "error-codes": [] if success else ["invalid-input-response"],
+        "hostname": "console.example.com",
+        "action": action,
+    }
+    return patch.object(turnstile.requests, "post", return_value=response)
+
+
+def _call(method, data=None, verified_at=None, signed_in=False, **meta):
+    meta.setdefault("REMOTE_ADDR", "203.0.113.10")
+    if method == "post":
+        request = api_factory.post("/lockbox/box-123", data=data or {}, format="json", **meta)
+    else:
+        request = api_factory.get("/lockbox/box-123", **meta)
+    SessionMiddleware(lambda r: None).process_request(request)
+    if verified_at is not None:
+        request.session[human_check.SESSION_KEY] = verified_at
+    if signed_in:
+        request.session["_auth_user_id"] = "1"
+    return lockbox_view(request, box_id="box-123")
+
+
+def _consumed(MockLockbox):
+    return MockLockbox.objects.filter.return_value.update.called
+
+
+class TestRevealHumanCheck:
+    def test_off_reveal_is_unchanged(self, clean_env, box_store):
+        with _siteverify() as post:
+            response = _call("post")
+        assert response.status_code == 200
+        assert _consumed(box_store)
+        post.assert_not_called()
+
+    def test_on_metadata_stays_ungated(self, check_on, box_store):
+        with _siteverify() as post:
+            response = _call("get")
+        assert response.status_code == 200
+        post.assert_not_called()
+
+    def test_on_reveal_without_a_token_or_pass_is_refused(self, check_on, box_store):
+        response = _call("post")
+        assert response.status_code == 403
+        assert json.loads(response.content)["code"] == human_check.REQUIRED
+        assert not _consumed(box_store)
+        box_store.objects.select_for_update.assert_not_called()
+
+    def test_on_reveal_with_an_invalid_token_is_refused(self, check_on, box_store):
+        with _siteverify(success=False):
+            response = _call("post", {"humanCheckToken": "token"})
+        assert response.status_code == 403
+        assert json.loads(response.content)["code"] == human_check.FAILED
+        assert not _consumed(box_store)
+
+    def test_on_reveal_with_a_token_for_another_action_is_refused(self, check_on, box_store):
+        with _siteverify(action=human_check.LOGIN):
+            response = _call("post", {"humanCheckToken": "token"})
+        assert response.status_code == 403
+        assert not _consumed(box_store)
+
+    def test_on_reveal_with_a_valid_token(self, check_on, box_store):
+        with _siteverify() as post:
+            response = _call("post", {"humanCheckToken": "token"})
+        assert response.status_code == 200
+        assert _consumed(box_store)
+        assert post.call_args.kwargs["data"]["response"] == "token"
+
+    def test_on_reveal_with_a_pass_within_30_minutes(self, check_on, box_store):
+        with _siteverify() as post:
+            response = _call("post", verified_at=int(time.time()) - 29 * 60)
+        assert response.status_code == 200
+        post.assert_not_called()
+
+    def test_on_reveal_with_a_pass_after_30_minutes_is_refused(self, check_on, box_store):
+        response = _call("post", verified_at=int(time.time()) - 31 * 60)
+        assert response.status_code == 403
+        assert not _consumed(box_store)
+
+    def test_on_signed_in_visitors_need_it_too(self, check_on, box_store):
+        response = _call("post", signed_in=True)
+        assert response.status_code == 403
+        assert not _consumed(box_store)
+
+
+class TestRateLimits:
+    def test_reveal_is_limited_per_ip(self, clean_env, box_store):
+        statuses = [_call("post").status_code for _ in range(10)]
+        assert statuses == [200] * 10
+        assert _call("post").status_code == 429
+        # Another visitor is unaffected
+        assert _call("post", REMOTE_ADDR="203.0.113.99").status_code == 200
+
+    def test_metadata_is_limited_per_ip(self, clean_env, box_store):
+        statuses = [_call("get").status_code for _ in range(60)]
+        assert statuses == [200] * 60
+        assert _call("get").status_code == 429
+        assert _call("get", REMOTE_ADDR="203.0.113.99").status_code == 200
+
+    def test_reveal_and_metadata_have_separate_limits(self, clean_env, box_store):
+        for _ in range(10):
+            _call("post")
+        assert _call("post").status_code == 429
+        assert _call("get").status_code == 200
+
+    def test_limit_follows_the_trusted_client_ip(self, clean_env, box_store):
+        # Behind nginx, X-Real-IP is the visitor; a changing X-Forwarded-For
+        # (which the visitor controls) doesn't give a fresh allowance.
+        for i in range(10):
+            _call(
+                "post",
+                HTTP_X_REAL_IP="198.51.100.7",
+                HTTP_X_FORWARDED_FOR=f"192.0.2.{i}, 198.51.100.7",
+                REMOTE_ADDR="10.0.0.2",
+            )
+        response = _call(
+            "post",
+            HTTP_X_REAL_IP="198.51.100.7",
+            HTTP_X_FORWARDED_FOR="192.0.2.200, 198.51.100.7",
+            REMOTE_ADDR="10.0.0.2",
+        )
+        assert response.status_code == 429
+
+    def test_a_refused_human_check_still_counts(self, check_on, box_store):
+        for _ in range(10):
+            assert _call("post").status_code == 403
+        assert _call("post").status_code == 429

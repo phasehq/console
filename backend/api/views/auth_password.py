@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -7,6 +8,8 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import login, get_user_model
+from django.contrib.auth.hashers import make_password
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
@@ -25,6 +28,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.throttling import AnonRateThrottle
 
 from api.views.sso import _check_email_domain_allowed
+from api.utils import human_check
 from api.utils.disposable_email import is_disposable_email
 from api.utils.mfa import user_has_mfa
 from api.utils.reauth import stamp_auth_time
@@ -158,6 +162,54 @@ def _send_verification_email(email, verify_url):
         )
 
 
+# At most one "you already have an account" notice per address in this time
+EXISTING_ACCOUNT_NOTICE_COOLDOWN_SECONDS = 15 * 60
+
+
+def _send_existing_account_notice(email, auth_hash):
+    """Sign-up was attempted with an email that already has an account. Tell
+    the address's owner instead of the requester, and change nothing.
+
+    The password is hashed anyway so that this takes about as long as creating
+    an account does."""
+    make_password(auth_hash)
+
+    if not _smtp_configured():
+        return
+
+    digest = hashlib.sha256(email.encode("utf-8")).hexdigest()
+    if not cache.add(
+        f"existing_account_notice:{digest}",
+        1,
+        timeout=EXISTING_ACCOUNT_NOTICE_COOLDOWN_SECONDS,
+    ):
+        return
+
+    from api.emails import send_email
+
+    try:
+        send_email(
+            subject="You already have a Phase account",
+            recipient_list=[email],
+            template_name="api/existing_account_notice.html",
+            context={"login_url": f"{FRONTEND_URL}/login"},
+        )
+    except Exception:
+        logger.exception("Failed to send an existing account notice")
+
+
+def _human_check(request, action, accept_pass=True):
+    """Run the optional human check for a password endpoint. Returns the
+    response to send when it fails, else None."""
+    result = human_check.verify_human(
+        request,
+        action,
+        request.data.get(human_check.TOKEN_FIELD),
+        accept_pass=accept_pass,
+    )
+    return None if result else human_check.failure_response(result)
+
+
 # --- Endpoints ---
 
 
@@ -172,9 +224,17 @@ def password_register(request):
     Creates the user account and sends a verification email.
     Organisation creation happens separately after email verification
     via the onboarding flow (CreateOrganisationMutation).
+
+    When verification emails are sent, an email that already has an account
+    gets the same response as a new one, and its owner is emailed a notice
+    instead, so the response doesn't say whether the email is registered.
     """
     if not _password_auth_enabled():
         return JsonResponse({"error": _PASSWORD_DISABLED_MSG}, status=403)
+
+    # Always a fresh token: a session pass is not enough to sign up.
+    if failed := _human_check(request, human_check.REGISTER, accept_pass=False):
+        return failed
 
     User = get_user_model()
 
@@ -208,11 +268,6 @@ def password_register(request):
             status=403,
         )
 
-    if User.objects.filter(email=email).exists():
-        return JsonResponse(
-            {"error": "An account with this email already exists."}, status=409
-        )
-
     # If signup was triggered from an invite link, the registered email must
     # match the invitee email. The frontend forwards callbackUrl=/invite/<id>
     # for invite-driven signups and locks the email field; this enforces the
@@ -244,6 +299,17 @@ def password_register(request):
     # Skip verification if explicitly configured OR if SMTP isn't set up
     # (no point creating inactive accounts when emails can't be delivered)
     skip_verification = _skip_email_verification() or not _smtp_configured()
+
+    if User.objects.filter(email=email).exists():
+        if skip_verification:
+            # Without verification emails there is no inbox to send a notice
+            # to, and a new account can be signed in to at once, which would
+            # tell the two apart anyway. Say so plainly.
+            return JsonResponse(
+                {"error": "An account with this email already exists."}, status=409
+            )
+        _send_existing_account_notice(email, auth_hash)
+        return JsonResponse({"message": "Verification required."}, status=201)
 
     with transaction.atomic():
         user = User.objects.create_user(
@@ -346,6 +412,9 @@ def resend_verification(request):
     if not _password_auth_enabled():
         return JsonResponse({"error": _PASSWORD_DISABLED_MSG}, status=403)
 
+    if failed := _human_check(request, human_check.RESEND_VERIFICATION):
+        return failed
+
     User = get_user_model()
 
     email = (request.data.get("email") or "").lower().strip()
@@ -397,6 +466,9 @@ def password_login(request):
     """Authenticate with email + authHash, create a Django session."""
     if not _password_auth_enabled():
         return JsonResponse({"error": _PASSWORD_DISABLED_MSG}, status=403)
+
+    if failed := _human_check(request, human_check.LOGIN):
+        return failed
 
     User = get_user_model()
 
@@ -526,6 +598,9 @@ def email_check(request):
         }
       }
     """
+    if failed := _human_check(request, human_check.EMAIL_CHECK):
+        return failed
+
     User = get_user_model()
 
     email = (request.data.get("email") or "").lower().strip()

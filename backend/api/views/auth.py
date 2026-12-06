@@ -11,6 +11,7 @@ from django.views.decorators.http import require_GET, require_POST
 from django.middleware.csrf import get_token
 from api.utils.syncing.auth import store_oauth_token
 from api.utils.access.permissions import user_has_permission
+from api.utils import human_check
 
 from backend.utils.secrets import get_secret
 from api.serializers import (
@@ -55,6 +56,14 @@ def csrf_token(request):
     HttpOnly, so the SPA can't read it from document.cookie. get_token()
     also sets the cookie the submitted token is validated against."""
     return JsonResponse({"csrfToken": get_token(request)})
+
+
+@require_GET
+@never_cache
+def auth_config(request):
+    """Public settings the sign-in pages need before anyone is signed in:
+    whether the human check is on and, if so, how to render it."""
+    return JsonResponse({"humanCheck": human_check.public_config(request)})
 
 
 def csrf_failure(request, reason=""):

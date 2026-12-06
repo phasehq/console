@@ -10,6 +10,9 @@ import { Card } from '../common/Card'
 import { toast } from 'react-toastify'
 import { decryptBox } from '@/utils/crypto'
 import clsx from 'clsx'
+import { HumanCheck } from '../common/humanCheck/HumanCheck'
+import { useHumanCheck } from '@/hooks/useHumanCheck'
+import { HUMAN_CHECK_ACTIONS, isHumanCheckError } from '@/utils/humanCheck'
 
 export const LockboxViewer = (props: { box: LockboxType }) => {
   const { box } = props
@@ -24,6 +27,9 @@ export const LockboxViewer = (props: { box: LockboxType }) => {
   const [secret, setSecret] = useState('')
 
   const [loading, setLoading] = useState(false)
+
+  // The optional human check, needed to open a box unless passed recently
+  const revealHumanCheck = useHumanCheck(HUMAN_CHECK_ACTIONS.lockboxOpen)
 
   useEffect(() => {
     if (window.location.hash) {
@@ -45,11 +51,16 @@ export const LockboxViewer = (props: { box: LockboxType }) => {
     try {
       // Reveal consumes the view server-side and returns the payload (the GET
       // used to render this page carries metadata only).
-      const revealed = await revealBox(box.id)
+      const revealed = await revealHumanCheck.protect((token) => revealBox(box.id, token))
       const boxData: { text: string } = JSON.parse(await decryptBox(revealed.data.data, key))
       setSecret(boxData.text)
     } catch (err) {
-      toast.error('Something went wrong while opening this box. Please check the link and try again!')
+      // Human check problems are shown next to the check
+      if (!isHumanCheckError(err)) {
+        toast.error(
+          'Something went wrong while opening this box. Please check the link and try again!'
+        )
+      }
     } finally {
       setLoading(false)
     }
@@ -81,7 +92,8 @@ export const LockboxViewer = (props: { box: LockboxType }) => {
         ) : (
           <div className="space-y-4 max-w-md mx-auto w-full">
             <Card>
-              <div className="p-12 md:p-16 rounded-lg flex items-center justify-center">
+              <div className="px-2 py-12 md:px-10 md:py-16 rounded-lg flex flex-col items-center justify-center">
+                <HumanCheck control={revealHumanCheck} className="pb-6" />
                 <Button variant="primary" isLoading={loading} onClick={handleOpenBox}>
                   View Secret
                 </Button>

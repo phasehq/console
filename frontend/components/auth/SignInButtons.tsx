@@ -22,6 +22,9 @@ import { setDeviceKey } from '@/utils/localStorage'
 import axios from 'axios'
 import { UrlUtils, isSafeRedirectPath } from '@/utils/auth'
 import { knownErrorMessage, loginNotice } from '@/utils/accountErrors'
+import { HumanCheck } from '@/components/common/humanCheck/HumanCheck'
+import { useHumanCheck } from '@/hooks/useHumanCheck'
+import { HUMAN_CHECK_ACTIONS, humanCheckField, isHumanCheckError } from '@/utils/humanCheck'
 
 const INVITE_PATH_RE = /^\/invite\/([^/?#]+)/
 
@@ -83,6 +86,11 @@ export default function SignInButtons({
 
   const passwordRef = useRef<HTMLInputElement>(null)
   const pendingDeviceKeyRef = useRef<string | null>(null)
+
+  // The optional human check. Passing it at the email step usually covers the
+  // password step too; that one shows a check only if the backend asks again.
+  const emailHumanCheck = useHumanCheck(HUMAN_CHECK_ACTIONS.emailCheck)
+  const loginHumanCheck = useHumanCheck(HUMAN_CHECK_ACTIONS.login)
 
   const hasSSOProviders = providers.length > 0
 
@@ -186,13 +194,16 @@ export default function SignInButtons({
     setChecking(true)
     try {
       const inviteId = await extractInviteIdFromCallback(searchParams?.get('callbackUrl'))
-      const response = await axios.post(
-        UrlUtils.makeUrl(process.env.NEXT_PUBLIC_BACKEND_API_BASE!, 'auth', 'email', 'check'),
-        {
-          email: email.toLowerCase().trim(),
-          ...(inviteId ? { inviteId } : {}),
-        },
-        { withCredentials: true }
+      const response = await emailHumanCheck.protect((token) =>
+        axios.post(
+          UrlUtils.makeUrl(process.env.NEXT_PUBLIC_BACKEND_API_BASE!, 'auth', 'email', 'check'),
+          {
+            email: email.toLowerCase().trim(),
+            ...(inviteId ? { inviteId } : {}),
+            ...humanCheckField(token),
+          },
+          { withCredentials: true }
+        )
       )
 
       const { authMethods, authMethod, ssoProvider: legacyProvider } = response.data
@@ -225,8 +236,11 @@ export default function SignInButtons({
         setStep('password')
         setTimeout(() => passwordRef.current?.focus(), 100)
       }
-    } catch {
-      toast.error('Something went wrong. Please try again.', { autoClose: 5000 })
+    } catch (err) {
+      // Human check problems are shown next to the check
+      if (!isHumanCheckError(err)) {
+        toast.error('Something went wrong. Please try again.', { autoClose: 5000 })
+      }
     } finally {
       setChecking(false)
     }
@@ -246,10 +260,12 @@ export default function SignInButtons({
         rememberDevice ? deviceVaultKey(password, trimmedEmail) : Promise.resolve(null),
       ])
 
-      const response = await axios.post(
-        UrlUtils.makeUrl(process.env.NEXT_PUBLIC_BACKEND_API_BASE!, 'auth', 'password', 'login'),
-        { email: trimmedEmail, authHash },
-        { withCredentials: true }
+      const response = await loginHumanCheck.protect((token) =>
+        axios.post(
+          UrlUtils.makeUrl(process.env.NEXT_PUBLIC_BACKEND_API_BASE!, 'auth', 'password', 'login'),
+          { email: trimmedEmail, authHash, ...humanCheckField(token) },
+          { withCredentials: true }
+        )
       )
 
       if (response.status === 200) {
@@ -267,7 +283,9 @@ export default function SignInButtons({
         redirectAfterLogin()
       }
     } catch (err) {
-      if (axios.isAxiosError(err) && err.response) {
+      if (isHumanCheckError(err)) {
+        // Shown next to the check
+      } else if (axios.isAxiosError(err) && err.response) {
         const msg = err.response.data?.error || 'Login failed'
         toast.error(msg, { autoClose: 5000 })
       } else {
@@ -464,9 +482,17 @@ export default function SignInButtons({
                       className={clsx('w-full', emailLocked && 'cursor-not-allowed opacity-75')}
                     />
                   </div>
-                  <Button type="submit" variant="primary" isLoading={checking} disabled={checking}>
-                    Continue
-                  </Button>
+                  <div className="flex flex-col">
+                    <HumanCheck control={emailHumanCheck} className="pb-4" />
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      isLoading={checking}
+                      disabled={checking}
+                    >
+                      Continue
+                    </Button>
+                  </div>
                 </form>
                 {passwordAuthEnabled && (
                   <div className="text-center">
@@ -534,14 +560,17 @@ export default function SignInButtons({
                   </label>
                 */}
 
-                <Button
-                  type="submit"
-                  variant="primary"
-                  isLoading={derivingKey}
-                  disabled={derivingKey}
-                >
-                  Log in
-                </Button>
+                <div className="flex flex-col">
+                  <HumanCheck control={loginHumanCheck} className="pb-4" />
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    isLoading={derivingKey}
+                    disabled={derivingKey}
+                  >
+                    Log in
+                  </Button>
+                </div>
 
                 {/* Show SSO option when both password and SSO are available */}
                 {ssoMethods.length > 0 && (

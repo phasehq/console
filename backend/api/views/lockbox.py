@@ -23,8 +23,25 @@ from djangorestframework_camel_case.render import (
     CamelCaseJSONRenderer,
 )
 
+from api.throttling import ClientIPRateThrottle
+from api.utils import human_check
+
+
+class LockboxMetadataThrottle(ClientIPRateThrottle):
+    scope = "lockbox_metadata"
+    rate = "60/min"
+
+
+class LockboxRevealThrottle(ClientIPRateThrottle):
+    scope = "lockbox_reveal"
+    rate = "10/min"
+
 
 class LockboxView(APIView):
+    # No session authentication: nothing here depends on who is signed in, and
+    # the reveal request carries the session cookie only so that a recent
+    # human check pass can be used.
+    authentication_classes = []
     permission_classes = [
         AllowAny,
     ]
@@ -38,6 +55,11 @@ class LockboxView(APIView):
     @csrf_exempt
     def dispatch(self, request, *args, **kwargs):
         return super(LockboxView, self).dispatch(request, *args, **kwargs)
+
+    def get_throttles(self):
+        if self.request.method == "POST":
+            return [LockboxRevealThrottle()]
+        return [LockboxMetadataThrottle()]
 
     def get(self, request, box_id):
         """
@@ -65,7 +87,16 @@ class LockboxView(APIView):
         the ONLY one that consumes a view — disclosure and consumption happen in a
         single locked transaction, so the view limit cannot be bypassed by simply
         not calling a separate increment endpoint.
+
+        When the optional human check is on, it must pass first, for signed-in
+        visitors too. It runs before the row is locked.
         """
+        check = human_check.verify_human(
+            request, human_check.LOCKBOX_OPEN, _human_check_token(request)
+        )
+        if not check:
+            return human_check.failure_response(check)
+
         try:
             with transaction.atomic():
                 box = Lockbox.objects.select_for_update().get(
@@ -86,3 +117,9 @@ class LockboxView(APIView):
 
         except Lockbox.DoesNotExist:
             return HttpResponse(status=status.HTTP_404_NOT_FOUND)
+
+
+def _human_check_token(request):
+    # The camel-case parser turns the body's humanCheckToken into this
+    data = getattr(request, "data", None)
+    return data.get("human_check_token") if hasattr(data, "get") else None

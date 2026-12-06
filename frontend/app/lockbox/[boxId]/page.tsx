@@ -1,10 +1,12 @@
+import { headers } from 'next/headers'
 import { LockboxType } from '@/apollo/graphql'
 import { LockboxViewer } from '@/components/lockbox/LockboxViewer'
 import { getBox } from '@/utils/lockbox'
 
 export default async function Lockbox(props: { params: Promise<{ boxId: string }> }) {
   const params = await props.params
-  const box: LockboxType = await getBox(params.boxId)
+  const requestHeaders = await headers()
+  const box: LockboxType = await getBox(params.boxId, requestHeaders.get('x-real-ip'))
 
   return (
     <div className="min-h-screen w-full text-black dark:text-white flex flex-col">

@@ -13,6 +13,9 @@ import axios from 'axios'
 import { UrlUtils } from '@/utils/auth'
 import { passwordAuthHash } from '@/utils/crypto'
 import { PasswordStrengthMeter } from '@/components/common/PasswordStrengthMeter'
+import { HumanCheck } from '@/components/common/humanCheck/HumanCheck'
+import { useHumanCheck } from '@/hooks/useHumanCheck'
+import { HUMAN_CHECK_ACTIONS, humanCheckField, isHumanCheckError } from '@/utils/humanCheck'
 
 export default function SignupForm() {
   const { status } = useSession()
@@ -26,6 +29,13 @@ export default function SignupForm() {
   const [loading, setLoading] = useState(false)
   const [pendingVerification, setPendingVerification] = useState(false)
   const [emailLocked, setEmailLocked] = useState(false)
+
+  // The optional human check: sign-up always needs a fresh one; a resend
+  // shortly after is covered by the pass sign-up earned.
+  const registerHumanCheck = useHumanCheck(HUMAN_CHECK_ACTIONS.register, {
+    requireFreshToken: true,
+  })
+  const resendHumanCheck = useHumanCheck(HUMAN_CHECK_ACTIONS.resendVerification)
 
   // When the user arrives from an invite, login forwards both `email` and
   // `callbackUrl` (e.g. /invite/<token>). Lock the email field — it must
@@ -64,15 +74,23 @@ export default function SignupForm() {
       const trimmedEmail = email.toLowerCase().trim()
       const authHash = await passwordAuthHash(password, trimmedEmail)
 
-      const response = await axios.post(
-        UrlUtils.makeUrl(process.env.NEXT_PUBLIC_BACKEND_API_BASE!, 'auth', 'password', 'register'),
-        {
-          email: trimmedEmail,
-          fullName: fullName.trim(),
-          authHash,
-          ...(callbackUrl ? { callbackUrl } : {}),
-        },
-        { withCredentials: true }
+      const response = await registerHumanCheck.protect((token) =>
+        axios.post(
+          UrlUtils.makeUrl(
+            process.env.NEXT_PUBLIC_BACKEND_API_BASE!,
+            'auth',
+            'password',
+            'register'
+          ),
+          {
+            email: trimmedEmail,
+            fullName: fullName.trim(),
+            authHash,
+            ...(callbackUrl ? { callbackUrl } : {}),
+            ...humanCheckField(token),
+          },
+          { withCredentials: true }
+        )
       )
 
       if (response.data.verificationSkipped) {
@@ -83,7 +101,9 @@ export default function SignupForm() {
         setPendingVerification(true)
       }
     } catch (err) {
-      if (axios.isAxiosError(err) && err.response?.data?.error) {
+      if (isHumanCheckError(err)) {
+        // Shown next to the check
+      } else if (axios.isAxiosError(err) && err.response?.data?.error) {
         toast.error(err.response.data.error)
       } else {
         toast.error('Registration failed. Please try again.')
@@ -99,20 +119,22 @@ export default function SignupForm() {
   const handleResendVerification = async () => {
     setResending(true)
     try {
-      await axios.post(
-        UrlUtils.makeUrl(
-          process.env.NEXT_PUBLIC_BACKEND_API_BASE!,
-          'auth',
-          'verify-email',
-          'resend'
-        ),
-        { email: email.toLowerCase().trim() },
-        { withCredentials: true }
+      await resendHumanCheck.protect((token) =>
+        axios.post(
+          UrlUtils.makeUrl(
+            process.env.NEXT_PUBLIC_BACKEND_API_BASE!,
+            'auth',
+            'verify-email',
+            'resend'
+          ),
+          { email: email.toLowerCase().trim(), ...humanCheckField(token) },
+          { withCredentials: true }
+        )
       )
       toast.success('Verification email sent!')
       setResent(true)
-    } catch {
-      toast.error('Failed to resend. Please try again later.')
+    } catch (err) {
+      if (!isHumanCheckError(err)) toast.error('Failed to resend. Please try again later.')
     } finally {
       setResending(false)
     }
@@ -121,24 +143,27 @@ export default function SignupForm() {
   if (pendingVerification) {
     return (
       <main className="w-full flex flex-col justify-between h-screen">
-        <div className="mx-auto my-auto w-full max-w-xl flex flex-col gap-8 p-16 rounded-lg text-center items-center bg-zinc-200 dark:bg-zinc-800/40 ring-1 ring-inset ring-neutral-500/40 shadow-xl">
+        <div className="mx-auto my-auto w-full max-w-xl flex flex-col gap-8 px-8 py-16 sm:p-16 rounded-lg text-center items-center bg-zinc-200 dark:bg-zinc-800/40 ring-1 ring-inset ring-neutral-500/40 shadow-xl">
           <FaCheckCircle className="text-emerald-500 text-5xl" />
           <div className="space-y-2">
             <h2 className="text-black dark:text-white font-semibold text-2xl">Check your email</h2>
             <p className="text-neutral-500">
-              We sent a verification link to{' '}
-              <span className="font-medium text-neutral-300">{email}</span>. Click the link to
-              activate your account.
+              We sent an email to{' '}
+              <span className="font-medium text-zinc-900 dark:text-neutral-300">{email}</span>.
+              Follow the link in it to continue.
             </p>
           </div>
-          <Button
-            variant="secondary"
-            onClick={handleResendVerification}
-            isLoading={resending}
-            disabled={resending || resent}
-          >
-            {resent ? 'Email sent' : 'Resend email'}
-          </Button>
+          <div className="flex w-full max-w-xs flex-col items-center">
+            <HumanCheck control={resendHumanCheck} className="pb-4" />
+            <Button
+              variant="secondary"
+              onClick={handleResendVerification}
+              isLoading={resending}
+              disabled={resending || resent}
+            >
+              {resent ? 'Email sent' : 'Resend email'}
+            </Button>
+          </div>
         </div>
       </main>
     )
@@ -193,9 +218,12 @@ export default function SignupForm() {
                 required
                 minLength={16}
               />
-              <Button type="submit" variant="primary" isLoading={loading} disabled={loading}>
-                {loading ? 'Creating account...' : 'Create account'}
-              </Button>
+              <div className="flex flex-col">
+                <HumanCheck control={registerHumanCheck} className="pb-4" />
+                <Button type="submit" variant="primary" isLoading={loading} disabled={loading}>
+                  {loading ? 'Creating account...' : 'Create account'}
+                </Button>
+              </div>
               <div className="text-center">
                 <Link
                   href="/login"
