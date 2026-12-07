@@ -1,5 +1,5 @@
 // Error codes surfaced by the SSO link callback redirect (/account?error=)
-// mapped to user-facing copy. Identity/MFA management errors now arrive as
+// and the login page (/login?error=), mapped to user-facing copy. Identity/MFA management errors now arrive as
 // GraphQL error messages and are shown directly.
 const ERROR_MESSAGES: Record<string, string> = {
   identity_in_use:
@@ -28,6 +28,12 @@ const ERROR_MESSAGES: Record<string, string> = {
   unknown_provider: 'This sign-in provider is not supported on this instance.',
   login_failed: 'Sign-in failed. Please try again.',
   authentication_failed: 'Authentication with the provider failed. Please try again.',
+  // From the email verification link (/login?error=)
+  verification_expired:
+    'This verification link has expired. Log in with your password to get a new one.',
+  invalid_verification_token:
+    "This verification link isn't valid. Use the latest link we emailed you, or log in with your password to get a new one.",
+  password_auth_disabled: 'Password sign-in is disabled on this instance.',
 }
 
 // Fallback is generic on purpose — backend/IdP error strings (e.g. a

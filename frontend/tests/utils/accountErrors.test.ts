@@ -43,6 +43,12 @@ describe('knownErrorMessage', () => {
     expect(knownErrorMessage('sso_discovery_failed')).toMatch(/could not reach/i)
   })
 
+  test('maps the email verification link codes', () => {
+    expect(knownErrorMessage('verification_expired')).toMatch(/expired.*log in with your password/i)
+    expect(knownErrorMessage('invalid_verification_token')).toMatch(/isn't valid/)
+    expect(knownErrorMessage('password_auth_disabled')).toMatch(/disabled/)
+  })
+
   test('returns null for unknown values so curated backend messages pass through', () => {
     expect(knownErrorMessage('You have a pending invite to this organisation.')).toBeNull()
     expect(knownErrorMessage('mystery_code')).toBeNull()
