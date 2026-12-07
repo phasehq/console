@@ -497,6 +497,7 @@ class E2EESecretsView(APIView):
                             {"error": "A key was supplied without a digest"}, status=400
                         )
 
+                # REST callers read sealed values in full, so a value sent here replaces a sealed one too
                 if "value" not in secret:
                     secret["value"] = secret_obj.value
 
@@ -528,10 +529,6 @@ class E2EESecretsView(APIView):
                     "version": secret_obj.version + 1,
                     "comment": secret["comment"],
                 }
-
-                # For sealed secrets, preserve existing encrypted value
-                if secret_obj.type == "sealed":
-                    secret_data["value"] = secret_obj.value
 
                 # Set type if provided
                 if "type" in secret:
@@ -1142,6 +1139,7 @@ class PublicSecretsView(APIView):
                     secret["key"] = secret_obj.key
                     secret["keyDigest"] = secret_obj.key_digest
 
+                # REST callers read sealed values in full, so a value sent here replaces a sealed one too
                 if "value" in secret:
                     secret["value"] = encrypt_asymmetric(secret["value"], env_pubkey)
                 else:
@@ -1160,10 +1158,6 @@ class PublicSecretsView(APIView):
                     "version": secret_obj.version + 1,
                     "comment": secret["comment"],
                 }
-
-                # For sealed secrets, preserve existing encrypted value
-                if secret_obj.type == "sealed":
-                    secret_data["value"] = secret_obj.value
 
                 # Set type if provided
                 if "type" in secret:
