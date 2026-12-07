@@ -159,7 +159,7 @@ export default function SignupForm() {
               variant="secondary"
               onClick={handleResendVerification}
               isLoading={resending}
-              disabled={resending || resent}
+              disabled={resending || resent || resendHumanCheck.awaitingVisitor}
             >
               {resent ? 'Email sent' : 'Resend email'}
             </Button>
@@ -220,7 +220,12 @@ export default function SignupForm() {
               />
               <div className="flex flex-col">
                 <HumanCheck control={registerHumanCheck} className="pb-4" />
-                <Button type="submit" variant="primary" isLoading={loading} disabled={loading}>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  isLoading={loading}
+                  disabled={loading || registerHumanCheck.awaitingVisitor}
+                >
                   {loading ? 'Creating account...' : 'Create account'}
                 </Button>
               </div>

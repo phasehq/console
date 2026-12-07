@@ -136,6 +136,33 @@ describe('when the check is on', () => {
     expect(wrapper.getAttribute('data-visible')).toBe('true')
   })
 
+  it('says to hold the submit button only while the visitor has to complete the check', async () => {
+    await mount()
+    // Running invisibly: nothing to wait for
+    expect(control.awaitingVisitor).toBe(false)
+
+    act(() => latestWidget().events.onInteractive())
+    expect(control.awaitingVisitor).toBe(true)
+
+    act(() => latestWidget().events.onToken('t'))
+    expect(control.awaitingVisitor).toBe(false)
+
+    // A used token starts a new check, which may need the visitor again
+    await act(async () => {
+      await control.protect(() => Promise.resolve('ok'))
+    })
+    await mount(HUMAN_CHECK_ACTIONS.register, true)
+    act(() => latestWidget().events.onInteractive())
+    expect(control.awaitingVisitor).toBe(true)
+    act(() => latestWidget().events.onToken('t2'))
+    act(() => latestWidget().events.onExpired())
+    expect(control.awaitingVisitor).toBe(true)
+
+    // A failure shows "Try again" instead
+    act(() => latestWidget().events.onError())
+    expect(control.awaitingVisitor).toBe(false)
+  })
+
   it('sends the token with the request, then starts a new check', async () => {
     await mount()
     act(() => latestWidget().events.onToken('token-1'))

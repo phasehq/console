@@ -488,7 +488,7 @@ export default function SignInButtons({
                       type="submit"
                       variant="primary"
                       isLoading={checking}
-                      disabled={checking}
+                      disabled={checking || emailHumanCheck.awaitingVisitor}
                     >
                       Continue
                     </Button>
@@ -566,7 +566,7 @@ export default function SignInButtons({
                     type="submit"
                     variant="primary"
                     isLoading={derivingKey}
-                    disabled={derivingKey}
+                    disabled={derivingKey || loginHumanCheck.awaitingVisitor}
                   >
                     Log in
                   </Button>

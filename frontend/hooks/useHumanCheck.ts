@@ -27,6 +27,12 @@ export type HumanCheckControl = {
   active: boolean
   /** The widget or a message is showing */
   visible: boolean
+  /**
+   * The widget is waiting for the visitor to complete it (e.g. tick a checkbox).
+   * Disable the submit button meanwhile, or a request would wait on the check
+   * with no sign of why.
+   */
+  awaitingVisitor: boolean
   message: string | null
   /** Whether the message offers "Try again" */
   canRetry: boolean
@@ -62,6 +68,8 @@ export const useHumanCheck = (
 
   const [forced, setForced] = useState(false)
   const [interactive, setInteractive] = useState(false)
+  // A token is ready for the next request, or was just used by one
+  const [solved, setSolved] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [canRetry, setCanRetry] = useState(false)
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
@@ -90,6 +98,7 @@ export const useHumanCheck = (
   const fail = useCallback(
     (text: string) => {
       tokenRef.current = null
+      setSolved(false)
       failedRef.current = true
       setMessage(text)
       setCanRetry(true)
@@ -113,6 +122,7 @@ export const useHumanCheck = (
         events: {
           onToken: (token) => {
             if (cancelled) return
+            setSolved(true)
             // A new token clears a widget failure, but not a refusal from the server
             if (failedRef.current) {
               failedRef.current = false
@@ -125,6 +135,7 @@ export const useHumanCheck = (
           },
           onExpired: () => {
             tokenRef.current = null
+            setSolved(false)
           },
           onError: () => {
             if (!cancelled) fail(HUMAN_CHECK_MESSAGES.widgetFailed)
@@ -148,6 +159,7 @@ export const useHumanCheck = (
       widgetRef.current = null
       tokenRef.current = null
       setInteractive(false)
+      setSolved(false)
       rejectWaiters()
     }
   }, [active, container, siteKey, provider, action, resolvedTheme, renderKey, fail, rejectWaiters])
@@ -166,6 +178,7 @@ export const useHumanCheck = (
   const renew = useCallback(() => {
     tokenRef.current = null
     setInteractive(false)
+    setSolved(false)
     widgetRef.current?.reset()
   }, [])
 
@@ -175,6 +188,7 @@ export const useHumanCheck = (
     failedRef.current = false
     tokenRef.current = null
     setInteractive(false)
+    setSolved(false)
     if (widgetRef.current) widgetRef.current.reset()
     else setRenderKey((key) => key + 1)
   }, [])
@@ -244,6 +258,7 @@ export const useHumanCheck = (
   return {
     active,
     visible: active && (interactive || !!message),
+    awaitingVisitor: active && interactive && !solved && !message,
     message,
     canRetry,
     containerRef: setContainer,

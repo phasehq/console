@@ -427,7 +427,9 @@ const Onboard = () => {
                     variant="primary"
                     type="submit"
                     isLoading={isloading || loading}
-                    disabled={isRecoveryStep && !recoveryDownloaded}
+                    disabled={
+                      (isRecoveryStep && !recoveryDownloaded) || createOrgHumanCheck.awaitingVisitor
+                    }
                   >
                     {isRecoveryStep ? 'Finish' : 'Next'}
                   </Button>

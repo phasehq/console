@@ -96,7 +96,12 @@ export const LockboxViewer = (props: { box: LockboxType }) => {
             <Card>
               <div className="px-2 py-12 md:px-10 md:py-16 rounded-lg flex flex-col items-center justify-center">
                 <HumanCheck control={revealHumanCheck} className="pb-6" />
-                <Button variant="primary" isLoading={loading} onClick={handleOpenBox}>
+                <Button
+                  variant="primary"
+                  isLoading={loading}
+                  disabled={revealHumanCheck.awaitingVisitor}
+                  onClick={handleOpenBox}
+                >
                   View Secret
                 </Button>
               </div>
