@@ -203,15 +203,19 @@ def _siteverify(success=True, action=human_check.LOCKBOX_OPEN):
     return patch.object(turnstile.requests, "post", return_value=response)
 
 
-def _call(method, data=None, verified_at=None, signed_in=False, **meta):
+def _pass(age_seconds, group="lockbox", ip="203.0.113.10"):
+    return {group: {"at": int(time.time()) - age_seconds, "ip": ip}}
+
+
+def _call(method, data=None, passes=None, signed_in=False, **meta):
     meta.setdefault("REMOTE_ADDR", "203.0.113.10")
     if method == "post":
         request = api_factory.post("/lockbox/box-123", data=data or {}, format="json", **meta)
     else:
         request = api_factory.get("/lockbox/box-123", **meta)
     SessionMiddleware(lambda r: None).process_request(request)
-    if verified_at is not None:
-        request.session[human_check.SESSION_KEY] = verified_at
+    if passes is not None:
+        request.session[human_check.SESSION_KEY] = passes
     if signed_in:
         request.session["_auth_user_id"] = "1"
     return lockbox_view(request, box_id="box-123")
@@ -264,12 +268,22 @@ class TestRevealHumanCheck:
 
     def test_on_reveal_with_a_pass_within_30_minutes(self, check_on, box_store):
         with _siteverify() as post:
-            response = _call("post", verified_at=int(time.time()) - 29 * 60)
+            response = _call("post", passes=_pass(29 * 60))
         assert response.status_code == 200
         post.assert_not_called()
 
+    def test_on_a_sign_in_pass_does_not_open_a_box(self, check_on, box_store):
+        response = _call("post", passes=_pass(60, group="sign_in"))
+        assert response.status_code == 403
+        assert not _consumed(box_store)
+
+    def test_on_a_pass_from_another_ip_does_not_open_a_box(self, check_on, box_store):
+        response = _call("post", passes=_pass(60, ip="198.51.100.7"))
+        assert response.status_code == 403
+        assert not _consumed(box_store)
+
     def test_on_reveal_with_a_pass_after_30_minutes_is_refused(self, check_on, box_store):
-        response = _call("post", verified_at=int(time.time()) - 31 * 60)
+        response = _call("post", passes=_pass(31 * 60))
         assert response.status_code == 403
         assert not _consumed(box_store)
 

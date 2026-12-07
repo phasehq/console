@@ -6,7 +6,13 @@
 
 export type HumanCheckConfig =
   | { enabled: false }
-  | { enabled: true; provider: 'turnstile'; siteKey: string; passed: boolean }
+  | {
+      enabled: true
+      provider: 'turnstile'
+      siteKey: string
+      /** The actions this session's passes cover, as the backend saw it */
+      passedActions: HumanCheckAction[]
+    }
 
 // One per gated endpoint, matching the backend (api/utils/human_check). A token
 // is only accepted by the endpoint whose action it was issued for.
@@ -20,6 +26,19 @@ export const HUMAN_CHECK_ACTIONS = {
 } as const
 
 export type HumanCheckAction = (typeof HUMAN_CHECK_ACTIONS)[keyof typeof HUMAN_CHECK_ACTIONS]
+
+// A pass earned at one endpoint covers the others in its group, from the same
+// client IP. Matches the backend's _PASS_GROUPS.
+const PASS_GROUPS: Record<HumanCheckAction, string> = {
+  email_check: 'sign_in',
+  login: 'sign_in',
+  create_organisation: 'sign_in',
+  register: 'sign_up',
+  resend_verification: 'sign_up',
+  lockbox_open: 'lockbox',
+}
+
+const ACTIONS = Object.values(HUMAN_CHECK_ACTIONS) as HumanCheckAction[]
 
 // Error codes from gated endpoints: REST bodies use lower case, GraphQL upper
 export const HUMAN_CHECK_REQUIRED = 'human_check_required'
@@ -57,9 +76,10 @@ export const isHumanCheckError = (err: unknown) =>
 
 // --- Shared state: the config (fetched once per page load) and the pass hint ---
 
-type State = { config: HumanCheckConfig | null; passMarkedAt: number }
+// passMarkedAt: when this page last saw a pass earned, per group
+type State = { config: HumanCheckConfig | null; passMarkedAt: Record<string, number> }
 
-let state: State = { config: null, passMarkedAt: 0 }
+let state: State = { config: null, passMarkedAt: {} }
 let configRequest: Promise<HumanCheckConfig> | null = null
 const listeners = new Set<() => void>()
 
@@ -70,7 +90,14 @@ const setState = (next: Partial<State>) => {
 
 const parseConfig = (value: any): HumanCheckConfig =>
   value?.enabled === true && value.provider === 'turnstile' && typeof value.siteKey === 'string'
-    ? { enabled: true, provider: 'turnstile', siteKey: value.siteKey, passed: !!value.passed }
+    ? {
+        enabled: true,
+        provider: 'turnstile',
+        siteKey: value.siteKey,
+        passedActions: Array.isArray(value.passedActions)
+          ? ACTIONS.filter((action) => value.passedActions.includes(action))
+          : [],
+      }
     : DISABLED
 
 /**
@@ -99,20 +126,31 @@ export const loadHumanCheckConfig = (refresh = false): Promise<HumanCheckConfig>
   return configRequest
 }
 
-/** Notes that this session just passed the check, so a pass can be relied on. */
-export const markHumanCheckPassed = () => setState({ passMarkedAt: Date.now() })
+/** Notes that this session just passed the check for `action`, so a pass can
+ * be relied on for the actions in its group. */
+export const markHumanCheckPassed = (action: HumanCheckAction) =>
+  setState({ passMarkedAt: { ...state.passMarkedAt, [PASS_GROUPS[action]]: Date.now() } })
 
-/** Forgets the pass hint, after the backend asked for the check again. */
-export const clearHumanCheckPassHint = () =>
+/** Forgets the pass hint for `action`'s group: the backend asked for the check
+ * again, or a request failed in a way that ends the pass (a failed login). */
+export const clearHumanCheckPassHint = (action: HumanCheckAction) => {
+  const group = PASS_GROUPS[action]
+  const config = state.config
   setState({
-    passMarkedAt: 0,
-    config: state.config?.enabled ? { ...state.config, passed: false } : state.config,
+    passMarkedAt: { ...state.passMarkedAt, [group]: 0 },
+    config: config?.enabled
+      ? {
+          ...config,
+          passedActions: config.passedActions.filter((other) => PASS_GROUPS[other] !== group),
+        }
+      : config,
   })
+}
 
-/** Whether this session is likely to hold a pass. Only a hint: the backend decides. */
-export const hasPassHint = (current: State = state) =>
-  (current.config?.enabled === true && current.config.passed) ||
-  Date.now() - current.passMarkedAt < PASS_HINT_MS
+/** Whether this session is likely to hold a pass for `action`. Only a hint: the backend decides. */
+export const hasPassHint = (action: HumanCheckAction, current: State = state) =>
+  (current.config?.enabled === true && current.config.passedActions.includes(action)) ||
+  Date.now() - (current.passMarkedAt[PASS_GROUPS[action]] ?? 0) < PASS_HINT_MS
 
 // For useSyncExternalStore. This module has no React import, so the server can use it too.
 export const subscribeHumanCheckState = (listener: () => void) => {
@@ -127,5 +165,5 @@ export const getHumanCheckState = () => state
 /** For tests. */
 export const resetHumanCheckState = () => {
   configRequest = null
-  state = { config: null, passMarkedAt: 0 }
+  state = { config: null, passMarkedAt: {} }
 }

@@ -45,6 +45,8 @@ def isolated():
         override_settings(CORS_ALLOWED_ORIGINS=["https://console.example.com"]),
         patch("api.views.auth_password._password_auth_enabled", return_value=True),
         patch("api.views.auth_password.user_has_mfa", return_value=False),
+        # Nothing reaches Redis: emails are queued to a mock
+        patch("api.tasks.emails.django_rq"),
     ):
         yield
     cache.clear()
@@ -89,9 +91,23 @@ def _post(view, path, data, session_key=None):
     return response, request.session.session_key
 
 
-def _session_with_pass(age_seconds=0):
+def _session_with_pass(age_seconds=0, groups=("sign_in", "sign_up", "lockbox")):
+    """A saved session holding a pass for each of `groups`, earned from
+    RequestFactory's client IP."""
     request = _with_session(RequestFactory().get("/"))
-    request.session[human_check.SESSION_KEY] = int(time.time()) - age_seconds
+    at = int(time.time()) - age_seconds
+    request.session[human_check.SESSION_KEY] = {
+        group: {"at": at, "ip": "127.0.0.1"} for group in groups
+    }
+    request.session.save()
+    return request.session.session_key
+
+
+def _session_earned_at(action):
+    """A saved session that passed the check with a token for `action`."""
+    request = _with_session(RequestFactory().post("/"))
+    with _siteverify(action):
+        assert human_check.verify_human(request, action, TOKEN)
     request.session.save()
     return request.session.session_key
 
@@ -155,14 +171,20 @@ class TestAuthConfig:
                 "enabled": True,
                 "provider": "turnstile",
                 "siteKey": "site-key",
-                "passed": False,
+                "passedActions": [],
             }
         }
         assert b"secret-key" not in response.content
 
     def test_on_with_a_recent_pass(self, enabled):
-        request = _with_session(RequestFactory().get("/auth/config/"), _session_with_pass())
-        assert _body(auth_config(request))["humanCheck"]["passed"] is True
+        request = _with_session(
+            RequestFactory().get("/auth/config/"), _session_with_pass(groups=["sign_in"])
+        )
+        assert _body(auth_config(request))["humanCheck"]["passedActions"] == [
+            human_check.CREATE_ORGANISATION,
+            human_check.EMAIL_CHECK,
+            human_check.LOGIN,
+        ]
 
     def test_is_routed(self):
         from django.urls import resolve
@@ -214,13 +236,14 @@ class TestTokenOrPassEndpoints:
     def test_on_honours_a_pass_from_an_earlier_request(
         self, enabled, view, path, action, payload, passed_status
     ):
-        with _no_such_user(), _siteverify(human_check.EMAIL_CHECK):
-            first, session_key = _post(
-                email_check,
-                "/auth/email/check/",
-                {"email": "alice@example.com", "humanCheckToken": TOKEN},
-            )
-        assert first.status_code == 200
+        # Sign-in endpoints share the pass from the email check, a resend the
+        # one from signing up
+        earned_at = {
+            human_check.EMAIL_CHECK: human_check.EMAIL_CHECK,
+            human_check.LOGIN: human_check.EMAIL_CHECK,
+            human_check.RESEND_VERIFICATION: human_check.REGISTER,
+        }[action]
+        session_key = _session_earned_at(earned_at)
         with _no_such_user(), _siteverify(action) as post:
             response, _ = _post(view, path, payload, session_key)
         assert response.status_code == passed_status
@@ -234,6 +257,28 @@ class TestTokenOrPassEndpoints:
         assert response.status_code == passed_status
         post.assert_not_called()
 
+    def test_on_refuses_a_pass_from_another_group(
+        self, enabled, view, path, action, payload, passed_status
+    ):
+        with _no_such_user(), _siteverify(action) as post:
+            response, _ = _post(view, path, payload, _session_with_pass(groups=["lockbox"]))
+        assert response.status_code == 403
+        assert _body(response)["code"] == human_check.REQUIRED
+        post.assert_not_called()
+
+    def test_on_refuses_a_pass_from_another_ip(
+        self, enabled, view, path, action, payload, passed_status
+    ):
+        request = _with_session(
+            APIRequestFactory().post(path, data=payload, format="json", REMOTE_ADDR="198.51.100.7"),
+            _session_with_pass(),
+        )
+        with _no_such_user(), _siteverify(action) as post:
+            response = view(request)
+        assert response.status_code == 403
+        assert _body(response)["code"] == human_check.REQUIRED
+        post.assert_not_called()
+
     def test_on_refuses_a_pass_after_30_minutes(
         self, enabled, view, path, action, payload, passed_status
     ):
@@ -242,6 +287,59 @@ class TestTokenOrPassEndpoints:
         assert response.status_code == 403
         assert _body(response)["code"] == human_check.REQUIRED
         post.assert_not_called()
+
+
+# --- Login: a failed attempt ends the pass ---
+
+
+class TestLoginEndsThePassOnFailure:
+    LOGIN = {"email": "alice@example.com", "authHash": "a" * 64}
+
+    def test_on_a_failed_login_needs_a_fresh_token_next_time(self, enabled):
+        with _no_such_user():
+            first, session_key = _post(
+                password_login, "/auth/password/login/", self.LOGIN, _session_with_pass()
+            )
+            assert first.status_code == 401
+            second, session_key = _post(
+                password_login, "/auth/password/login/", self.LOGIN, session_key
+            )
+            assert second.status_code == 403
+            assert _body(second)["code"] == human_check.REQUIRED
+            # The email check shares the pass, so it's gone there too
+            check, _ = _post(
+                email_check, "/auth/email/check/", {"email": "alice@example.com"}, session_key
+            )
+            assert check.status_code == 403
+        # Other groups keep theirs
+        from django.contrib.sessions.backends.cache import SessionStore
+
+        passes = SessionStore(session_key=session_key)[human_check.SESSION_KEY]
+        assert set(passes) == {"sign_up", "lockbox"}
+
+    def test_on_a_failed_login_with_a_token_leaves_no_pass(self, enabled):
+        with _no_such_user():
+            with _siteverify(human_check.LOGIN):
+                first, session_key = _post(
+                    password_login,
+                    "/auth/password/login/",
+                    {**self.LOGIN, "humanCheckToken": TOKEN},
+                )
+            assert first.status_code == 401
+            second, _ = _post(password_login, "/auth/password/login/", self.LOGIN, session_key)
+        assert second.status_code == 403
+        assert _body(second)["code"] == human_check.REQUIRED
+
+    def test_on_a_wrong_password_ends_the_pass(self, enabled):
+        User = MagicMock()
+        User.objects.get.return_value.check_password.return_value = False
+        with patch("api.views.auth_password.get_user_model", return_value=User):
+            first, session_key = _post(
+                password_login, "/auth/password/login/", self.LOGIN, _session_with_pass()
+            )
+            second, _ = _post(password_login, "/auth/password/login/", self.LOGIN, session_key)
+        assert first.status_code == 401
+        assert second.status_code == 403
 
 
 # --- Register: always a fresh token ---

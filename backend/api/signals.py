@@ -1,5 +1,7 @@
 from datetime import timedelta
 
+import django_rq
+
 from allauth.account.signals import user_signed_up
 from django.contrib.auth.signals import user_logged_in
 from django.db.models.signals import pre_delete
@@ -39,7 +41,11 @@ def notify_new_user_signup(request, user, **kwargs):
                 or user.username
                 or user.email
             )
-            notify_slack(f"New user signup: {full_name} - {user.email}")
+            # In the worker: an outbound call here would make a sign-up take
+            # longer than one with an email that is already registered.
+            django_rq.get_queue("default").enqueue(
+                notify_slack, f"New user signup: {full_name} - {user.email}"
+            )
         except Exception as e:
             print(f"Error notifying Slack: {e}")
 

@@ -37,7 +37,9 @@ const mockedRender = turnstile.render as jest.Mock
 type Widget = { events: HumanCheckEvents; options: any; reset: jest.Mock; remove: jest.Mock }
 let widgets: Widget[] = []
 
-const ENABLED = { enabled: true, provider: 'turnstile', siteKey: 'site-key', passed: false }
+const ENABLED = { enabled: true, provider: 'turnstile', siteKey: 'site-key', passedActions: [] }
+// What the backend lists for a session that signed in a moment ago
+const SIGNED_IN_PASS = ['create_organisation', 'email_check', 'login']
 
 const mockConfig = (humanCheck: object) => {
   ;(globalThis as any).fetch = jest.fn(() =>
@@ -200,7 +202,7 @@ describe('when the check is on', () => {
   })
 
   it('a fresh-token endpoint keeps the check even with a pass', async () => {
-    mockConfig({ ...ENABLED, passed: true })
+    mockConfig({ ...ENABLED, passedActions: [...SIGNED_IN_PASS, 'resend_verification'] })
     await mount(HUMAN_CHECK_ACTIONS.register, true)
     expect(mockedRender).toHaveBeenCalledTimes(1)
     act(() => latestWidget().events.onToken('fresh'))
@@ -212,7 +214,7 @@ describe('when the check is on', () => {
   })
 
   it('with a pass, shows no check, and brings it back if the pass has run out', async () => {
-    mockConfig({ ...ENABLED, passed: true })
+    mockConfig({ ...ENABLED, passedActions: SIGNED_IN_PASS })
     await mount(HUMAN_CHECK_ACTIONS.login)
     expect(mockedRender).not.toHaveBeenCalled()
 
@@ -240,6 +242,105 @@ describe('when the check is on', () => {
     await flush()
     expect(latestWidget().remove).toHaveBeenCalled()
     expect(container.querySelector('[data-testid="human-check"]')).toBeNull()
+  })
+
+  it('a pass covers only the actions in its group', async () => {
+    await mount(HUMAN_CHECK_ACTIONS.emailCheck)
+    act(() => latestWidget().events.onToken('t'))
+    await act(async () => {
+      await control.protect(() => Promise.resolve('ok'))
+    })
+    await flush()
+    expect(mockedRender).toHaveBeenCalledTimes(1)
+
+    // Login shares the email check's pass
+    await mount(HUMAN_CHECK_ACTIONS.login)
+    expect(mockedRender).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-testid="human-check"]')).toBeNull()
+
+    // Opening a lockbox doesn't
+    await mount(HUMAN_CHECK_ACTIONS.lockboxOpen)
+    expect(mockedRender).toHaveBeenCalledTimes(2)
+    expect(latestWidget().options.action).toBe('lockbox_open')
+  })
+
+  it('a pass from the backend covers only the actions it lists', async () => {
+    mockConfig({ ...ENABLED, passedActions: SIGNED_IN_PASS })
+    await mount(HUMAN_CHECK_ACTIONS.lockboxOpen)
+    expect(mockedRender).toHaveBeenCalledTimes(1)
+  })
+
+  it('a refused request does not count as a pass', async () => {
+    await mount(HUMAN_CHECK_ACTIONS.emailCheck)
+    act(() => latestWidget().events.onToken('t'))
+    const tooMany = Object.assign(new Error('429'), { response: { status: 429, data: {} } })
+    await act(async () => {
+      await control.protect(() => Promise.reject(tooMany)).catch(() => null)
+    })
+    await flush()
+    // Still rendered, ready with a new token for the next attempt
+    expect(latestWidget().remove).not.toHaveBeenCalled()
+    act(() => latestWidget().events.onToken('next'))
+    const request = jest.fn((token?: string) => Promise.resolve(token))
+    await act(async () => {
+      await control.protect(request)
+    })
+    expect(request).toHaveBeenCalledWith('next')
+  })
+
+  it('a failed login ends the pass, so the next attempt sends a token', async () => {
+    mockConfig({ ...ENABLED, passedActions: SIGNED_IN_PASS })
+    await mount(HUMAN_CHECK_ACTIONS.login)
+    expect(mockedRender).not.toHaveBeenCalled()
+
+    const wrongPassword = Object.assign(new Error('401'), {
+      response: { status: 401, data: { error: 'Invalid email or password.' } },
+    })
+    const first = jest.fn().mockRejectedValue(wrongPassword)
+    await act(async () => {
+      await control.protect(first).catch(() => null)
+    })
+    await flush()
+    expect(first).toHaveBeenCalledWith(undefined)
+    // The check is back at once, for the next attempt
+    expect(mockedRender).toHaveBeenCalledTimes(1)
+
+    act(() => latestWidget().events.onToken('t'))
+    const second = jest.fn((token?: string) => Promise.resolve(token))
+    await act(async () => {
+      await control.protect(second)
+    })
+    expect(second).toHaveBeenCalledWith('t')
+  })
+
+  it('renders the widget for a token when the pass hint ran out since the last render', async () => {
+    await mount(HUMAN_CHECK_ACTIONS.emailCheck)
+    act(() => latestWidget().events.onToken('t'))
+    await act(async () => {
+      await control.protect(() => Promise.resolve('ok'))
+    })
+    await flush()
+    expect(container.querySelector('[data-testid="human-check"]')).toBeNull()
+
+    // Later, with nothing re-rendering in between
+    const now = Date.now()
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now + 26 * 60 * 1000)
+    try {
+      const request = jest.fn((token?: string) => Promise.resolve(token))
+      let pending!: Promise<unknown>
+      act(() => {
+        pending = control.protect(request)
+      })
+      await flush()
+      expect(mockedRender).toHaveBeenCalledTimes(2)
+      act(() => latestWidget().events.onToken('fresh'))
+      await act(async () => {
+        await pending
+      })
+      expect(request).toHaveBeenCalledWith('fresh')
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('retries once with a fresh token when a token is refused, then shows a message', async () => {

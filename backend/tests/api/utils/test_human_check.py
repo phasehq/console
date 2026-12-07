@@ -47,6 +47,14 @@ def _request(**meta):
     return request
 
 
+def _give_pass(request, group="sign_in", age_seconds=0, ip="127.0.0.1"):
+    """A pass in the session, as a token for an action in `group` leaves it.
+    RequestFactory requests come from 127.0.0.1."""
+    passes = request.session.get(human_check.SESSION_KEY) or {}
+    passes[group] = {"at": int(time.time()) - age_seconds, "ip": ip}
+    request.session[human_check.SESSION_KEY] = passes
+
+
 def _answer(**fields):
     body = {
         "success": True,
@@ -118,14 +126,26 @@ class TestConfig:
             "enabled": True,
             "provider": "turnstile",
             "siteKey": "site-key",
-            "passed": False,
+            "passedActions": [],
         }
         assert "secret-key" not in json.dumps(config)
 
-    def test_public_config_reports_a_recent_pass(self, enabled):
+    def test_public_config_lists_the_actions_a_recent_pass_covers(self, enabled):
         request = _request()
-        request.session[human_check.SESSION_KEY] = int(time.time())
-        assert human_check.public_config(request)["passed"] is True
+        _give_pass(request, "sign_in")
+        assert human_check.public_config(request)["passedActions"] == [
+            human_check.CREATE_ORGANISATION,
+            human_check.EMAIL_CHECK,
+            human_check.LOGIN,
+        ]
+        # Registration never takes a pass, so it isn't listed
+        _give_pass(request, "sign_up")
+        assert human_check.REGISTER not in human_check.public_config(request)[
+            "passedActions"
+        ]
+        assert human_check.RESEND_VERIFICATION in human_check.public_config(request)[
+            "passedActions"
+        ]
 
 
 # --- Off: nothing changes ---
@@ -152,7 +172,7 @@ class TestTokens:
         with _siteverify() as post:
             result = human_check.verify_human(request, human_check.EMAIL_CHECK, TOKEN)
         assert result
-        assert human_check.has_recent_pass(request)
+        assert human_check.has_recent_pass(request, human_check.EMAIL_CHECK)
         post.assert_called_once()
         assert post.call_args.args[0] == turnstile.SITEVERIFY_URL
         assert post.call_args.kwargs["timeout"] == 5
@@ -204,7 +224,7 @@ class TestTokens:
             result = human_check.verify_human(request, human_check.EMAIL_CHECK, TOKEN)
         assert not result
         assert result.code == human_check.FAILED
-        assert not human_check.has_recent_pass(request)
+        assert not human_check.has_recent_pass(request, human_check.EMAIL_CHECK)
         [entry] = _failure_logs(caplog)
         assert entry["error_codes"] == error_codes
         assert entry["reason"] == "rejected"
@@ -221,7 +241,7 @@ class TestTokens:
         with _siteverify(side_effect=side_effect):
             result = human_check.verify_human(request, human_check.EMAIL_CHECK, TOKEN)
         assert result.code == human_check.FAILED
-        assert not human_check.has_recent_pass(request)
+        assert not human_check.has_recent_pass(request, human_check.EMAIL_CHECK)
 
     def test_fails_closed_on_an_error_status_without_an_answer(self, enabled, caplog):
         answer = MagicMock(status_code=502)
@@ -268,7 +288,7 @@ class TestTokens:
         with _siteverify(_answer(hostname=hostname)):
             result = human_check.verify_human(request, human_check.EMAIL_CHECK, TOKEN)
         assert result.code == human_check.FAILED
-        assert not human_check.has_recent_pass(request)
+        assert not human_check.has_recent_pass(request, human_check.EMAIL_CHECK)
         [entry] = _failure_logs(caplog)
         assert entry["reason"] == "hostname_mismatch"
 
@@ -283,7 +303,7 @@ class TestTokens:
         with _siteverify(_answer(action=action)):
             result = human_check.verify_human(request, human_check.EMAIL_CHECK, TOKEN)
         assert result.code == human_check.FAILED
-        assert not human_check.has_recent_pass(request)
+        assert not human_check.has_recent_pass(request, human_check.EMAIL_CHECK)
         [entry] = _failure_logs(caplog)
         assert entry["reason"] == "action_mismatch"
 
@@ -302,14 +322,14 @@ class TestTokens:
 class TestSessionPass:
     def test_recent_pass_is_honoured_without_a_token(self, enabled):
         request = _request()
-        request.session[human_check.SESSION_KEY] = int(time.time()) - 29 * 60
+        _give_pass(request, age_seconds=29 * 60)
         with _siteverify() as post:
             assert human_check.verify_human(request, human_check.LOGIN, None)
         post.assert_not_called()
 
     def test_pass_expires_after_30_minutes(self, enabled):
         request = _request()
-        request.session[human_check.SESSION_KEY] = int(time.time()) - 30 * 60 - 1
+        _give_pass(request, age_seconds=30 * 60 + 1)
         with _siteverify() as post:
             result = human_check.verify_human(request, human_check.LOGIN, None)
         assert result.code == human_check.REQUIRED
@@ -317,18 +337,32 @@ class TestSessionPass:
 
     def test_a_pass_from_the_future_is_not_honoured(self, enabled):
         request = _request()
-        request.session[human_check.SESSION_KEY] = int(time.time()) + 3600
-        assert not human_check.has_recent_pass(request)
+        _give_pass(request, age_seconds=-3600)
+        assert not human_check.has_recent_pass(request, human_check.LOGIN)
 
-    @pytest.mark.parametrize("value", ["not a time", None, [1]])
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "not a pass",
+            None,
+            [1],
+            int(time.time()),
+            {"sign_in": int(time.time())},
+            {"sign_in": {"at": "not a time", "ip": "127.0.0.1"}},
+            {"sign_in": {"ip": "127.0.0.1"}},
+        ],
+    )
     def test_a_malformed_pass_is_ignored(self, enabled, value):
         request = _request()
         request.session[human_check.SESSION_KEY] = value
-        assert not human_check.has_recent_pass(request)
+        assert not human_check.has_recent_pass(request, human_check.LOGIN)
+        with _siteverify(_answer(action=human_check.LOGIN)):
+            assert human_check.verify_human(request, human_check.LOGIN, TOKEN)
+        assert human_check.has_recent_pass(request, human_check.LOGIN)
 
     def test_endpoints_that_need_a_fresh_token_ignore_the_pass(self, enabled):
         request = _request()
-        request.session[human_check.SESSION_KEY] = int(time.time())
+        _give_pass(request, "sign_up")
         with _siteverify() as post:
             result = human_check.verify_human(
                 request, human_check.REGISTER, None, accept_pass=False
@@ -338,10 +372,83 @@ class TestSessionPass:
 
     def test_expired_pass_with_a_valid_token_passes_and_renews(self, enabled):
         request = _request()
-        request.session[human_check.SESSION_KEY] = int(time.time()) - 3600
+        _give_pass(request, age_seconds=3600)
         with _siteverify(_answer(action=human_check.LOGIN)):
             assert human_check.verify_human(request, human_check.LOGIN, TOKEN)
-        assert human_check.has_recent_pass(request)
+        assert human_check.has_recent_pass(request, human_check.LOGIN)
+
+    @pytest.mark.parametrize(
+        "earned_at, covers, does_not_cover",
+        [
+            (
+                human_check.EMAIL_CHECK,
+                [human_check.EMAIL_CHECK, human_check.LOGIN, human_check.CREATE_ORGANISATION],
+                [human_check.RESEND_VERIFICATION, human_check.LOCKBOX_OPEN],
+            ),
+            (
+                human_check.REGISTER,
+                [human_check.RESEND_VERIFICATION],
+                [human_check.EMAIL_CHECK, human_check.LOGIN, human_check.LOCKBOX_OPEN],
+            ),
+            (
+                human_check.LOCKBOX_OPEN,
+                [human_check.LOCKBOX_OPEN],
+                [human_check.EMAIL_CHECK, human_check.LOGIN, human_check.CREATE_ORGANISATION],
+            ),
+        ],
+    )
+    def test_a_pass_covers_only_its_group(self, enabled, earned_at, covers, does_not_cover):
+        request = _request()
+        with _siteverify(_answer(action=earned_at)):
+            assert human_check.verify_human(request, earned_at, TOKEN)
+        with _siteverify() as post:
+            for action in covers:
+                assert human_check.verify_human(request, action, None), action
+            for action in does_not_cover:
+                result = human_check.verify_human(request, action, None)
+                assert result.code == human_check.REQUIRED, action
+        post.assert_not_called()
+
+    def test_passes_in_different_groups_are_kept_apart(self, enabled):
+        request = _request()
+        with _siteverify(_answer(action=human_check.LOCKBOX_OPEN)):
+            assert human_check.verify_human(request, human_check.LOCKBOX_OPEN, TOKEN)
+        with _siteverify(_answer(action=human_check.EMAIL_CHECK)):
+            assert human_check.verify_human(request, human_check.EMAIL_CHECK, TOKEN)
+        assert human_check.has_recent_pass(request, human_check.LOCKBOX_OPEN)
+        assert human_check.has_recent_pass(request, human_check.LOGIN)
+
+    def test_a_pass_is_tied_to_the_client_ip_it_was_earned_from(self, enabled):
+        earned = _request(REMOTE_ADDR="203.0.113.10")
+        with _siteverify(_answer(action=human_check.LOGIN)):
+            assert human_check.verify_human(earned, human_check.LOGIN, TOKEN)
+        stored = earned.session[human_check.SESSION_KEY]["sign_in"]
+        assert stored["ip"] == "203.0.113.10"
+
+        same_session_other_ip = _request(REMOTE_ADDR="198.51.100.7")
+        same_session_other_ip.session[human_check.SESSION_KEY] = {"sign_in": stored}
+        with _siteverify() as post:
+            result = human_check.verify_human(
+                same_session_other_ip, human_check.LOGIN, None
+            )
+        assert result.code == human_check.REQUIRED
+        post.assert_not_called()
+
+        same_ip = _request(REMOTE_ADDR="203.0.113.10")
+        same_ip.session[human_check.SESSION_KEY] = {"sign_in": stored}
+        assert human_check.verify_human(same_ip, human_check.LOGIN, None)
+
+    def test_clear_pass_ends_only_its_groups_pass(self, enabled):
+        request = _request()
+        _give_pass(request, "sign_in")
+        _give_pass(request, "lockbox")
+        human_check.clear_pass(request, human_check.LOGIN)
+        assert not human_check.has_recent_pass(request, human_check.EMAIL_CHECK)
+        assert not human_check.has_recent_pass(request, human_check.LOGIN)
+        assert human_check.has_recent_pass(request, human_check.LOCKBOX_OPEN)
+        # Nothing to clear is fine
+        human_check.clear_pass(request, human_check.LOGIN)
+        human_check.clear_pass(_request(), human_check.LOGIN)
 
 
 # --- Logging ---

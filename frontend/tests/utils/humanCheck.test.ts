@@ -1,5 +1,9 @@
 import {
+  HUMAN_CHECK_ACTIONS,
   HumanCheckError,
+  clearHumanCheckPassHint,
+  hasPassHint,
+  markHumanCheckPassed,
   humanCheckErrorCode,
   humanCheckField,
   isHumanCheckError,
@@ -52,13 +56,28 @@ describe('loadHumanCheckConfig', () => {
 
   it('fetches once and shares the answer', async () => {
     const fetchMock = respond({
-      humanCheck: { enabled: true, provider: 'turnstile', siteKey: 'k', passed: true },
+      humanCheck: {
+        enabled: true,
+        provider: 'turnstile',
+        siteKey: 'k',
+        passedActions: ['login', 'not_an_action'],
+      },
     })
     const [a, b] = await Promise.all([loadHumanCheckConfig(), loadHumanCheckConfig()])
-    expect(a).toEqual({ enabled: true, provider: 'turnstile', siteKey: 'k', passed: true })
+    expect(a).toEqual({
+      enabled: true,
+      provider: 'turnstile',
+      siteKey: 'k',
+      passedActions: ['login'],
+    })
     expect(b).toBe(a)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect((fetchMock.mock.calls[0] as any[])[1]).toMatchObject({ credentials: 'include' })
+  })
+
+  it('reads a missing or malformed pass list as no pass', async () => {
+    respond({ humanCheck: { enabled: true, provider: 'turnstile', siteKey: 'k', passed: true } })
+    expect(await loadHumanCheckConfig()).toMatchObject({ passedActions: [] })
   })
 
   it('treats anything unexpected as off', async () => {
@@ -66,5 +85,22 @@ describe('loadHumanCheckConfig', () => {
     expect(await loadHumanCheckConfig()).toEqual({ enabled: false })
     respond({}, false)
     expect(await loadHumanCheckConfig(true)).toEqual({ enabled: false })
+  })
+})
+
+describe('pass hints', () => {
+  beforeEach(() => resetHumanCheckState())
+
+  it('are kept per group of actions', () => {
+    markHumanCheckPassed(HUMAN_CHECK_ACTIONS.emailCheck)
+    expect(hasPassHint(HUMAN_CHECK_ACTIONS.login)).toBe(true)
+    expect(hasPassHint(HUMAN_CHECK_ACTIONS.createOrganisation)).toBe(true)
+    expect(hasPassHint(HUMAN_CHECK_ACTIONS.lockboxOpen)).toBe(false)
+    expect(hasPassHint(HUMAN_CHECK_ACTIONS.resendVerification)).toBe(false)
+
+    markHumanCheckPassed(HUMAN_CHECK_ACTIONS.lockboxOpen)
+    clearHumanCheckPassHint(HUMAN_CHECK_ACTIONS.login)
+    expect(hasPassHint(HUMAN_CHECK_ACTIONS.emailCheck)).toBe(false)
+    expect(hasPassHint(HUMAN_CHECK_ACTIONS.lockboxOpen)).toBe(true)
   })
 })

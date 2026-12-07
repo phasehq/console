@@ -1,7 +1,7 @@
 'use client'
 
 import { LockboxType } from '@/apollo/graphql'
-import { boxExpiryString, revealBox } from '@/utils/lockbox'
+import { RevealError, boxExpiryString, revealBox } from '@/utils/lockbox'
 import { useEffect, useState } from 'react'
 import { Button } from '../common/Button'
 import CopyButton from '../common/CopyButton'
@@ -56,7 +56,9 @@ export const LockboxViewer = (props: { box: LockboxType }) => {
       setSecret(boxData.text)
     } catch (err) {
       // Human check problems are shown next to the check
-      if (!isHumanCheckError(err)) {
+      if (err instanceof RevealError && err.status === 429) {
+        toast.error('Too many requests. Please try again in a minute.')
+      } else if (!isHumanCheckError(err)) {
         toast.error(
           'Something went wrong while opening this box. Please check the link and try again!'
         )

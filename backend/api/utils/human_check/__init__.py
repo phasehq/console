@@ -5,9 +5,11 @@ TURNSTILE_SECRET_KEY_FILE) are both set. While it is off, nothing here contacts
 a provider, `verify_human` passes every request and the frontend shows nothing.
 
 A request passes with a fresh token from the frontend widget or, where the
-endpoint allows it, with a pass this session earned in the last 30 minutes.
-Callers use only the names in this module, so the provider (Turnstile today)
-can be replaced without changing them.
+endpoint allows it, with a pass this session earned in the last 30 minutes. A
+pass only covers the endpoints in the group it was earned in (see
+`_PASS_GROUPS`), from the same client IP. Callers use only the names in this
+module, so the provider (Turnstile today) can be replaced without changing
+them.
 """
 
 import json
@@ -25,7 +27,8 @@ from backend.utils.secrets import get_secret
 
 logger = logging.getLogger(__name__)
 
-SESSION_KEY = "human_verified_at"
+# {group: {"at": unix time, "ip": client IP}}, one pass per group
+SESSION_KEY = "human_check_passes"
 PASS_LIFETIME_SECONDS = 30 * 60
 
 # The field gated endpoints read the token from
@@ -39,6 +42,19 @@ LOGIN = "login"
 RESEND_VERIFICATION = "resend_verification"
 CREATE_ORGANISATION = "create_organisation"
 LOCKBOX_OPEN = "lockbox_open"
+
+# A pass earned at one endpoint covers the endpoints in its group: signing in
+# solves one check for the email check, login and creating the first
+# organisation, and signing up one for sign-up and resending its email.
+# Registration itself always needs a fresh token.
+_PASS_GROUPS = {
+    EMAIL_CHECK: "sign_in",
+    LOGIN: "sign_in",
+    CREATE_ORGANISATION: "sign_in",
+    REGISTER: "sign_up",
+    RESEND_VERIFICATION: "sign_up",
+    LOCKBOX_OPEN: "lockbox",
+}
 
 # Error codes returned to the frontend
 REQUIRED = "human_check_required"
@@ -85,23 +101,52 @@ def is_enabled():
     return get_config() is not None
 
 
-def has_recent_pass(request):
-    """Whether this session passed the check in the last 30 minutes."""
+def _passes(request):
     session = getattr(request, "session", None)
     if session is None:
+        return None, {}
+    passes = session.get(SESSION_KEY)
+    return session, passes if isinstance(passes, dict) else {}
+
+
+def has_recent_pass(request, action):
+    """Whether this session passed the check for `action`'s group in the last
+    30 minutes, from the client IP it has now."""
+    _, passes = _passes(request)
+    entry = passes.get(_PASS_GROUPS.get(action))
+    if not isinstance(entry, dict):
         return False
     try:
-        verified_at = float(session.get(SESSION_KEY))
+        age = time.time() - float(entry.get("at"))
     except (TypeError, ValueError):
         return False
-    age = time.time() - verified_at
-    return 0 <= age < PASS_LIFETIME_SECONDS
+    if not 0 <= age < PASS_LIFETIME_SECONDS:
+        return False
+    return entry.get("ip") == get_client_ip(request)
+
+
+def _store_pass(request, action):
+    session, passes = _passes(request)
+    group = _PASS_GROUPS.get(action)
+    if session is None or group is None:
+        return
+    passes[group] = {"at": int(time.time()), "ip": get_client_ip(request)}
+    session[SESSION_KEY] = passes
+
+
+def clear_pass(request, action):
+    """Ends the pass for `action`'s group, e.g. after a failed login, so the
+    next attempt needs a fresh token."""
+    session, passes = _passes(request)
+    if session is None or passes.pop(_PASS_GROUPS.get(action), None) is None:
+        return
+    session[SESSION_KEY] = passes
 
 
 def public_config(request):
     """What the frontend needs to render the widget: never the secret key.
-    `passed` says whether this session holds a recent pass, so the frontend
-    can skip the widget where a pass is accepted."""
+    `passedActions` lists the actions this session's passes cover, so the
+    frontend can skip the widget for them."""
     config = get_config()
     if config is None:
         return {"enabled": False}
@@ -109,23 +154,28 @@ def public_config(request):
         "enabled": True,
         "provider": turnstile.NAME,
         "siteKey": config.site_key,
-        "passed": has_recent_pass(request),
+        "passedActions": sorted(
+            action
+            for action in _PASS_GROUPS
+            if action != REGISTER and has_recent_pass(request, action)
+        ),
     }
 
 
 def verify_human(request, action, token, *, accept_pass=True):
     """Check a gated request. Passes everything while the check is off.
 
-    Otherwise the request passes with a recent session pass (when
-    `accept_pass`) or with a token the provider confirms was issued on this
-    instance's frontend for `action`. A confirmed token starts a new pass.
+    Otherwise the request passes with a recent session pass for `action`'s
+    group (when `accept_pass`) or with a token the provider confirms was issued
+    on this instance's frontend for `action`. A confirmed token starts a new
+    pass for the group.
     Fails closed: if the provider can't be reached, the request fails.
     """
     config = get_config()
     if config is None:
         return PASSED
 
-    if accept_pass and has_recent_pass(request):
+    if accept_pass and has_recent_pass(request, action):
         return PASSED
 
     token = token.strip() if isinstance(token, str) else ""
@@ -174,9 +224,7 @@ def verify_human(request, action, token, *, accept_pass=True):
             )
             return Result(False, FAILED)
 
-    session = getattr(request, "session", None)
-    if session is not None:
-        session[SESSION_KEY] = int(time.time())
+    _store_pass(request, action)
     return PASSED
 
 

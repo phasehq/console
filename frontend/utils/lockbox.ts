@@ -1,6 +1,12 @@
 import { Maybe } from '@/apollo/graphql'
 import { humanCheckField } from '@/utils/humanCheck'
 
+export class LockboxFetchError extends Error {
+  constructor(public status: number) {
+    super('Failed to fetch data')
+  }
+}
+
 // Server-side: fetches non-secret metadata only (no payload, does not consume a view).
 // `visitorIp` is the X-Real-IP the request for the page arrived with: passing it on
 // lets the backend's per-IP rate limit count visitors rather than this server.
@@ -12,7 +18,7 @@ export const getBox = async (boxId: string, visitorIp?: string | null) => {
   })
 
   if (!res.ok) {
-    throw new Error('Failed to fetch data')
+    throw new LockboxFetchError(res.status)
   }
 
   return res.json()

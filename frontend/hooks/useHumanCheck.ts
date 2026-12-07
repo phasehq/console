@@ -79,7 +79,7 @@ export const useHumanCheck = (
   const config = shared.config
   const siteKey = config?.enabled ? config.siteKey : null
   const provider = config?.enabled ? config.provider : null
-  const active = !!siteKey && (requireFreshToken || forced || !hasPassHint(shared))
+  const active = !!siteKey && (requireFreshToken || forced || !hasPassHint(action, shared))
 
   const rejectWaiters = useCallback(() => {
     const waiters = waitersRef.current
@@ -181,9 +181,9 @@ export const useHumanCheck = (
 
   const protect = useCallback(
     async <T>(request: (token?: string) => Promise<T>): Promise<T> => {
-      // A pass covers the endpoints that accept one, so they can hide the check again
+      // A pass covers the endpoints in its group, so they can hide the check again
       const passed = () => {
-        markHumanCheckPassed()
+        markHumanCheckPassed(action)
         setForced(false)
       }
       const attempt = async (withToken: boolean) => {
@@ -193,11 +193,13 @@ export const useHumanCheck = (
           if (token) passed()
           return result
         } catch (err) {
-          // Any other answer from the server means the token was accepted
+          // The server refused the request itself (a wrong password, a rate
+          // limit). Don't count on a pass for the next attempt: a failed login
+          // ends it, and a refusal may come before the token was checked.
           const e = err as any
           const answered =
             !!e?.response || !!e?.graphQLErrors?.length || typeof e?.status === 'number'
-          if (token && answered && !humanCheckErrorCode(err)) passed()
+          if (answered && !humanCheckErrorCode(err)) clearHumanCheckPassHint(action)
           throw err
         } finally {
           if (token) renew()
@@ -205,7 +207,10 @@ export const useHumanCheck = (
       }
 
       let current = await loadHumanCheckConfig()
-      const needsToken = current.enabled && (requireFreshToken || !hasPassHint())
+      const needsToken = current.enabled && (requireFreshToken || !hasPassHint(action))
+      // Render the widget if it isn't already (the hint can run out after the
+      // last render), so the token this waits for arrives
+      if (needsToken) setForced(true)
       // A failed widget keeps its message and "Try again" until reset
       if (!failedRef.current) {
         setMessage(null)
@@ -221,7 +226,7 @@ export const useHumanCheck = (
         // The pass ran out or the token was refused: once more, with a fresh token
         if (!current.enabled) current = await loadHumanCheckConfig(true)
         if (!current.enabled) throw err
-        clearHumanCheckPassHint()
+        clearHumanCheckPassHint(action)
         setForced(true)
         try {
           return await attempt(true)
@@ -233,7 +238,7 @@ export const useHumanCheck = (
         }
       }
     },
-    [getToken, renew, requireFreshToken]
+    [action, getToken, renew, requireFreshToken]
   )
 
   return {
