@@ -2,7 +2,8 @@
 
 import clsx from 'clsx'
 import { motion } from 'framer-motion'
-import { FaExclamationTriangle } from 'react-icons/fa'
+import { FaExclamationTriangle, FaRedo } from 'react-icons/fa'
+import { Button } from '@/components/common/Button'
 import type { HumanCheckControl } from '@/hooks/useHumanCheck'
 
 /**
@@ -47,13 +48,16 @@ export const HumanCheck = ({
             <FaExclamationTriangle className="shrink-0" />
             <span className="flex-1">{control.message}</span>
             {control.canRetry && (
-              <button
+              // Negative margins keep the banner as short as its text
+              <Button
                 type="button"
+                variant="ghost"
+                icon={FaRedo}
                 onClick={control.retry}
-                className="shrink-0 font-medium text-emerald-700 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-300"
+                classString="-my-1 -mr-1.5 shrink-0"
               >
                 Try again
-              </button>
+              </Button>
             )}
           </div>
         )}

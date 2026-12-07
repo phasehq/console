@@ -158,8 +158,10 @@ describe('when the check is on', () => {
     act(() => latestWidget().events.onExpired())
     expect(control.awaitingVisitor).toBe(true)
 
-    // A failure shows "Try again" instead
+    // A failure holds it until the visitor presses "Try again"
     act(() => latestWidget().events.onError())
+    expect(control.awaitingVisitor).toBe(true)
+    act(() => control.retry())
     expect(control.awaitingVisitor).toBe(false)
   })
 
@@ -393,8 +395,13 @@ describe('when the check is on', () => {
       HUMAN_CHECK_MESSAGES.rejected
     )
 
-    // The widget starts a new check at once; the message stays until the next attempt
+    // The widget starts a new check at once; the message stays until the next
+    // attempt, and the button is held while the new check needs the visitor
+    expect(control.awaitingVisitor).toBe(false)
+    act(() => latestWidget().events.onInteractive())
+    expect(control.awaitingVisitor).toBe(true)
     act(() => latestWidget().events.onToken('t3'))
+    expect(control.awaitingVisitor).toBe(false)
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       HUMAN_CHECK_MESSAGES.rejected
     )

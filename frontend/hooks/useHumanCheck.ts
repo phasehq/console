@@ -19,7 +19,7 @@ const PROVIDERS: Record<string, HumanCheckProvider> = { turnstile }
 export const HUMAN_CHECK_MESSAGES = {
   widgetFailed: "We couldn't verify that you're human.",
   loadFailed: "The security check couldn't load.",
-  rejected: "Verification didn't go through. Please try again.",
+  rejected: "We couldn't complete the security check. Please try again.",
 }
 
 export type HumanCheckControl = {
@@ -28,9 +28,10 @@ export type HumanCheckControl = {
   /** The widget or a message is showing */
   visible: boolean
   /**
-   * The widget is waiting for the visitor to complete it (e.g. tick a checkbox).
-   * Disable the submit button meanwhile, or a request would wait on the check
-   * with no sign of why.
+   * The check needs the visitor before a request can go: they must complete the
+   * widget (e.g. tick a checkbox), or press "Try again" after it failed. Disable
+   * the submit button meanwhile, or a request would wait on the check with no
+   * sign of why, or be refused at once.
    */
   awaitingVisitor: boolean
   message: string | null
@@ -258,7 +259,9 @@ export const useHumanCheck = (
   return {
     active,
     visible: active && (interactive || !!message),
-    awaitingVisitor: active && interactive && !solved && !message,
+    // Only a widget failure offers "Try again"; after a refusal from the server
+    // the widget renews, and may need the visitor again
+    awaitingVisitor: active && (canRetry || (interactive && !solved)),
     message,
     canRetry,
     containerRef: setContainer,
