@@ -32,6 +32,7 @@ import { userHasPermission } from '@/utils/access/permissions'
 import Accordion from '@/components/common/Accordion'
 import clsx from 'clsx'
 import { StripeBillingInfo } from '../../../ee/billing/StripeBillingInfo'
+import { LicenseActivation } from '../../../ee/billing/LicenseActivation'
 
 const PlanFeatureItem = (props: {
   children: ReactNode
@@ -138,8 +139,14 @@ export const PlanInfo = () => {
                 </div>
               )}
             </div>
-            {license() && <License license={license()!} showExpiry />}
-            {isCloudHosted() && <StripeBillingInfo />}
+            {isCloudHosted() ? (
+              <>
+                {license() && <License license={license()!} showExpiry />}
+                <StripeBillingInfo />
+              </>
+            ) : (
+              licenseData && <LicenseActivation license={license()} />
+            )}
           </div>
         </div>
       </div>

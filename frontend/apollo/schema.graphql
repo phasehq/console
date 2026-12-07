@@ -915,6 +915,7 @@ type PhaseLicenseType {
   signatureDate: String
   issuingAuthority: String
   isActivated: Boolean
+  fromEnvironment: Boolean
   organisationOwner: OrganisationMemberType
 }
 
@@ -1801,29 +1802,17 @@ type Mutation {
   disableMfa(code: String, passkeyCredential: String, recoveryCode: String): DisableMfaMutation
   regenerateRecoveryCodes(code: String, passkeyCredential: String, recoveryCode: String): RegenerateRecoveryCodesMutation
 
-  """
-  Creation options for navigator.credentials.create(). Nothing is stored
-  until finishPasskeyRegistration verifies the browser's response.
-  """
+  """Creation options for navigator.credentials.create()."""
   beginPasskeyRegistration: BeginPasskeyRegistrationMutation
 
-  """
-  Verify a new passkey and describe it, without storing it or using its
-  challenge up, so the user can review it (and name it) before adding.
-  """
+  """Verify and describe a new passkey for review; stores nothing."""
   inspectPasskeyRegistration(credential: String!): InspectPasskeyRegistrationMutation
   finishPasskeyRegistration(code: String, credential: String!, name: String!, passkeyCredential: String, recoveryCode: String): FinishPasskeyRegistrationMutation
 
-  """
-  Request options for proving an existing passkey ahead of a 2FA change
-  (passed back as `passkeyCredential`).
-  """
+  """Request options for a passkey proof (sent back as passkeyCredential)."""
   beginPasskeyVerification: BeginPasskeyVerificationMutation
 
-  """
-  Remove a passkey. Removing the last factor turns 2FA off and deletes
-  the recovery codes.
-  """
+  """Removing the last factor turns 2FA off and deletes recovery codes."""
   deletePasskey(code: String, passkeyCredential: String, passkeyId: ID!, recoveryCode: String): DeletePasskeyMutation
   deleteInvitation(inviteId: ID!): DeleteInviteMutation
   createApp(appSeed: String @deprecated(reason: "Legacy KMS is retired; ignored."), appToken: String @deprecated(reason: "Legacy KMS is retired; ignored."), appVersion: Int @deprecated(reason: "Legacy KMS is retired; ignored."), id: ID!, identityKey: String @deprecated(reason: "Legacy KMS is retired; ignored."), name: String!, organisationId: ID!, wrappedKeyShare: String @deprecated(reason: "Legacy KMS is retired; ignored.")): CreateAppMutation
@@ -1994,6 +1983,12 @@ type Mutation {
     paymentMethodId: String!
   ): SetDefaultPaymentMethodMutation
   migratePricing(organisationId: ID!): MigratePricingMutation
+
+  """
+  Activate or renew a self-hosted organisation's license from a pasted
+  license key.
+  """
+  activateLicense(license: String!, organisationId: ID!): ActivateLicenseMutation
   createAwsDynamicSecret(authenticationId: ID, config: AWSConfigInput!, defaultTtl: Int, description: String, environmentId: ID!, keyMap: [KeyMapInput]!, maxTtl: Int, name: String!, organisationId: ID!, path: String): CreateAWSDynamicSecretMutation
   updateAwsDynamicSecret(authenticationId: ID, config: AWSConfigInput!, defaultTtl: Int, description: String, dynamicSecretId: ID!, keyMap: [KeyMapInput]!, maxTtl: Int, name: String!, organisationId: ID!, path: String): UpdateAWSDynamicSecretMutation
   deleteDynamicSecret(secretId: ID!): DeleteDynamicSecretMutation
@@ -2184,18 +2179,12 @@ type RegenerateRecoveryCodesMutation {
   recoveryCodes: [String]
 }
 
-"""
-Creation options for navigator.credentials.create(). Nothing is stored
-until finishPasskeyRegistration verifies the browser's response.
-"""
+"""Creation options for navigator.credentials.create()."""
 type BeginPasskeyRegistrationMutation {
   options: JSONString
 }
 
-"""
-Verify a new passkey and describe it, without storing it or using its
-challenge up, so the user can review it (and name it) before adding.
-"""
+"""Verify and describe a new passkey for review; stores nothing."""
 type InspectPasskeyRegistrationMutation {
   passkey: PasskeyCandidateType
 }
@@ -2218,18 +2207,12 @@ type FinishPasskeyRegistrationMutation {
   recoveryCodes: [String]
 }
 
-"""
-Request options for proving an existing passkey ahead of a 2FA change
-(passed back as `passkeyCredential`).
-"""
+"""Request options for a passkey proof (sent back as passkeyCredential)."""
 type BeginPasskeyVerificationMutation {
   options: JSONString
 }
 
-"""
-Remove a passkey. Removing the last factor turns 2FA off and deletes
-the recovery codes.
-"""
+"""Removing the last factor turns 2FA off and deletes recovery codes."""
 type DeletePasskeyMutation {
   ok: Boolean
 }
@@ -2793,6 +2776,14 @@ type SetDefaultPaymentMethodMutation {
 type MigratePricingMutation {
   success: Boolean
   message: String
+}
+
+"""
+Activate or renew a self-hosted organisation's license from a pasted
+license key.
+"""
+type ActivateLicenseMutation {
+  license: ActivatedPhaseLicenseType
 }
 
 type CreateAWSDynamicSecretMutation {

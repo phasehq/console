@@ -1,0 +1,7 @@
+query GetInstanceLicense {
+  license {
+    id
+    organisationName
+    fromEnvironment
+  }
+}
