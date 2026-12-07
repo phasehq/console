@@ -1,6 +1,7 @@
 import base64
 from datetime import datetime
 from django.apps import apps
+from django.db import transaction
 from datetime import datetime
 from dataclasses import dataclass
 from enum import Enum
@@ -115,8 +116,48 @@ def check_existing_licenses():
             logging.info(f"!!! Please contact support for a new license. !!!")
 
 
+class LicenseActivationError(Exception):
+    """A license that can't be activated for an organisation."""
+
+
+def _organisation_plan(phase_license):
+    Organisation = apps.get_model("api", "Organisation")
+
+    return {
+        PlanTier.PRO_PLAN.value: Organisation.PRO_PLAN,
+        PlanTier.ENTERPRISE_PLAN.value: Organisation.ENTERPRISE_PLAN,
+    }.get(phase_license.plan)
+
+
+def _license_fields(phase_license, org):
+    return {
+        "customer_name": phase_license.customer_name,
+        "organisation": org,
+        "plan": _organisation_plan(phase_license),
+        "seats": phase_license.seats,
+        "tokens": phase_license.tokens,
+        "metadata": phase_license.metadata,
+        "environment": phase_license.environment,
+        "license_type": phase_license.license_type,
+        "signature_date": datetime.strptime(phase_license.signature_date, "%Y-%m-%d"),
+        "issuing_authority": phase_license.issuing_authority,
+        "issued_at": datetime.now(),
+        "expires_at": phase_license.expires_at,
+        "activated_at": datetime.now(),
+    }
+
+
+def _set_organisation_plan(org, plan):
+    org.plan = plan
+    # Only the plan: a full save would also write back a stale deleted_at.
+    org.save(update_fields=["plan", "updated_at"])
+
+
 def activate_license(phase_license):
-    """Activate a license for the given organisation"""
+    """Activate the PHASE_LICENSE_OFFLINE license for the organisation it names.
+
+    Does nothing once that license has been activated, so a license that is
+    still in the environment never replaces one activated after it."""
     Organisation = apps.get_model("api", "Organisation")
     ActivatedPhaseLicense = apps.get_model("api", "ActivatedPhaseLicense")
 
@@ -126,37 +167,51 @@ def activate_license(phase_license):
 
     try:
         org = Organisation.objects.get(name=phase_license.organisation_name)
-
-        fields = {
-            "id": phase_license.id,
-            "customer_name": phase_license.customer_name,
-            "organisation": org,
-            "plan": None,  # Initialize plan field
-            "seats": phase_license.seats,
-            "tokens": phase_license.tokens,
-            "metadata": phase_license.metadata,
-            "environment": phase_license.environment,
-            "license_type": phase_license.license_type,
-            "signature_date": datetime.strptime(
-                phase_license.signature_date, "%Y-%m-%d"
-            ),
-            "issuing_authority": phase_license.issuing_authority,
-            "issued_at": datetime.now(),
-            "expires_at": phase_license.expires_at,
-            "activated_at": datetime.now(),
-        }
-
-        if phase_license.plan == PlanTier.PRO_PLAN.value:
-            fields["plan"] = Organisation.PRO_PLAN
-            org.plan = Organisation.PRO_PLAN
-        elif phase_license.plan == PlanTier.ENTERPRISE_PLAN.value:
-            fields["plan"] = Organisation.ENTERPRISE_PLAN
-            org.plan = Organisation.ENTERPRISE_PLAN
-
-        new_license = ActivatedPhaseLicense.objects.create(**fields)
-        org.save()
-
-        logger.info(f"Activated license: {new_license}")
     except Organisation.DoesNotExist:
         logger.info("Existing organisation not found for this license")
-        pass
+        return
+
+    fields = _license_fields(phase_license, org)
+
+    with transaction.atomic():
+        new_license = ActivatedPhaseLicense.objects.create(
+            id=phase_license.id, **fields
+        )
+        _set_organisation_plan(org, fields["plan"])
+
+    logger.info(f"Activated license: {new_license}")
+
+
+def activate_license_for_organisation(phase_license, org):
+    """Activate a license an organisation's admin supplied, and make it the
+    organisation's current license even if it was activated before."""
+    ActivatedPhaseLicense = apps.get_model("api", "ActivatedPhaseLicense")
+
+    if phase_license.organisation_name != org.name:
+        raise LicenseActivationError(
+            f'This license is issued to the organisation "{phase_license.organisation_name}", '
+            f'not "{org.name}".'
+        )
+
+    fields = _license_fields(phase_license, org)
+    if fields["plan"] is None:
+        raise LicenseActivationError("This license is for a plan that isn't supported.")
+
+    with transaction.atomic():
+        activated, created = ActivatedPhaseLicense.objects.get_or_create(
+            id=phase_license.id, defaults=fields
+        )
+
+        if not created:
+            if activated.organisation_id != org.id:
+                raise LicenseActivationError(
+                    "This license is already activated for another organisation."
+                )
+            # The current license is the one activated last.
+            activated.activated_at = timezone.now()
+            activated.save(update_fields=["activated_at"])
+
+        _set_organisation_plan(org, activated.plan)
+
+    logger.info(f"Activated license: {activated}")
+    return activated

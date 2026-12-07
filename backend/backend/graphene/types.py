@@ -51,6 +51,7 @@ from api.models import (
     SCIMToken,
     SCIMEvent,
 )
+from django.conf import settings
 from django.db.models import Count
 from django.utils import timezone
 from api.utils.access.roles import OWNER_ROLE_KEY, get_default_role_template, prune_retired_permissions
@@ -1554,7 +1555,12 @@ class PhaseLicenseType(graphene.ObjectType):
     signature_date = graphene.String()
     issuing_authority = graphene.String()
     is_activated = graphene.Boolean()
+    from_environment = graphene.Boolean()
     organisation_owner = graphene.Field(OrganisationMemberType)
+
+    def resolve_from_environment(self, info):
+        env_license = settings.PHASE_LICENSE
+        return bool(env_license) and env_license.id == self.id
 
     def resolve_is_activated(self, info):
         return ActivatedPhaseLicense.objects.filter(id=self.id).exists()
