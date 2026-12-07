@@ -430,7 +430,7 @@ export default function SignInButtons({
             </div>
           )}
 
-          <div className="flex flex-col gap-6 justify-center p-5 md:p-8 border border-neutral-500/20 shadow-lg dark:shadow-2xl rounded-lg bg-neutral-200/10 dark:bg-neutral-800/40 backdrop-blur-lg min-w-[320px]">
+          <div className="flex flex-col gap-6 justify-center p-5 md:p-8 border border-neutral-500/20 shadow-lg dark:shadow-2xl rounded-lg bg-neutral-200/10 dark:bg-neutral-800/40 backdrop-blur-lg min-w-[min(24rem,100vw_-_2rem)]">
             {/* Step 1: Email (with SSO buttons above if configured) */}
             {step === 'email' && (
               <>
