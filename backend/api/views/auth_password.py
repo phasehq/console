@@ -7,6 +7,8 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import login, get_user_model
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect
@@ -23,6 +25,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.throttling import AnonRateThrottle
 
 from api.views.sso import _check_email_domain_allowed
+from api.utils.disposable_email import is_disposable_email
 from api.utils.mfa import user_has_mfa
 from api.utils.reauth import stamp_auth_time
 
@@ -95,6 +98,24 @@ def _smtp_configured():
     return bool(getattr(settings, "EMAIL_HOST", ""))
 
 
+def _is_valid_email(email):
+    """Basic format check. Cloud also requires a plain ASCII address, so that
+    mail goes to the domain the disposable email check looked at."""
+    if "@" not in email or "." not in email.split("@")[-1]:
+        return False
+    if settings.APP_HOST != "cloud":
+        return True
+    # On sending, Unicode forms of "." and "@" become the real characters, and
+    # a quoted or MIME-encoded local part can swallow the domain.
+    if not email.isascii() or '"' in email or "=?" in email:
+        return False
+    try:
+        validate_email(email)
+    except ValidationError:
+        return False
+    return True
+
+
 _INVITE_PATH_RE = re.compile(r"^/invite/[A-Za-z0-9+/=_-]+/?$")
 
 
@@ -165,13 +186,25 @@ def password_register(request):
     if not email or not auth_hash:
         return JsonResponse({"error": "Email and password are required."}, status=400)
 
-    # Basic email format check
-    if "@" not in email or "." not in email.split("@")[-1]:
+    if not _is_valid_email(email):
         return JsonResponse({"error": "Invalid email address."}, status=400)
 
     if not _check_email_domain_allowed(email):
         return JsonResponse(
             {"error": "Registration is not available for this email domain."},
+            status=403,
+        )
+
+    if settings.APP_HOST == "cloud" and is_disposable_email(email):
+        logger.info(
+            "Blocked sign-up from disposable email domain %r",
+            email.rsplit("@", 1)[-1],
+        )
+        return JsonResponse(
+            {
+                "error": "Sign-ups from this email domain are not supported. "
+                "Please use a different email address."
+            },
             status=403,
         )
 

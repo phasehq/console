@@ -3,7 +3,7 @@ from hvac import Client as VaultClient, exceptions as hvac_exceptions
 import graphene
 from django.conf import settings
 from api.utils.network import validate_url_is_safe
-from api.utils.safe_requests import SafeSession
+from api.utils.safe_requests import SafeSession, describe_error
 
 
 class VaultMountType(graphene.ObjectType):
@@ -97,6 +97,6 @@ def sync_vault_secrets(secrets, credential_id, engine, path):
 
     except Exception as e:
         success = False
-        results["error"] = f"An error occurred: {str(e)}"
+        results["error"] = f"An error occurred: {describe_error(e)}"
 
     return success, results

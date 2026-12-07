@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny
 
+from api.utils import safe_requests
 from api.utils.identity.common import (
     resolve_service_account,
     mint_service_account_token,
@@ -58,6 +59,8 @@ def aws_iam_auth(request):
         headers_json = base64.b64decode(aws_iam["httpRequestHeaders"]).decode("utf-8")
         body = base64.b64decode(aws_iam.get("httpRequestBody") or b"").decode("utf-8")
         headers = json.loads(headers_json)
+        if not isinstance(headers, dict):
+            raise ValueError("httpRequestHeaders must be an object")
     except Exception:
         return JsonResponse({"error": "Invalid awsIam request encoding"}, status=400)
 
@@ -125,9 +128,14 @@ def aws_iam_auth(request):
         validate_url_is_safe(configured)
 
         cfg_host = get_normalized_host(configured)
-        header_host = (headers.get("Host") or headers.get("host") or "").lower()
+        # Header names are case-insensitive: check Host however it is spelled
+        header_hosts = [
+            str(value).lower()
+            for name, value in headers.items()
+            if name.lower() == "host"
+        ]
 
-        if req_host != cfg_host or (header_host and header_host != cfg_host):
+        if req_host != cfg_host or any(host != cfg_host for host in header_hosts):
             return JsonResponse(
                 {
                     "error": "STS endpoint mismatch. Please sign the request for the configured STS endpoint.",
@@ -142,7 +150,7 @@ def aws_iam_auth(request):
     # Forward the signed request to AWS STS
     try:
         # STS never redirects; following one would bypass the endpoint check above
-        resp = requests.request(
+        resp = safe_requests.request(
             method,
             configured,
             headers=headers,
