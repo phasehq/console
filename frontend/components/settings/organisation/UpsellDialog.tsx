@@ -73,12 +73,16 @@ export const UpsellDialog = forwardRef<UpsellDialogHandle, UpsellDialogProps>(
           : ApiOrganisationPlanChoices.En
         : ApiOrganisationPlanChoices.En)
 
+    // A Free organisation can move to either paid plan, so only name one when the caller does
+    const anyPaidPlan =
+      !title && !targetPlan && activeOrganisation.plan === ApiOrganisationPlanChoices.Fr
+
     const targetLabel =
       resolvedTarget === ApiOrganisationPlanChoices.En ? 'Enterprise' : 'Pro'
 
     return (
       <GenericDialog
-        title={title || `Upgrade to ${targetLabel}`}
+        title={title || (anyPaidPlan ? 'Upgrade' : `Upgrade to ${targetLabel}`)}
         buttonVariant={buttonVariant || 'primary'}
         buttonContent={buttonLabel}
         size="sm"
@@ -87,7 +91,9 @@ export const UpsellDialog = forwardRef<UpsellDialogHandle, UpsellDialogProps>(
       >
         <div className="space-y-4">
           <div className="text-neutral-500 text-sm">
-            Get access to all the features in Phase {targetLabel}
+            {anyPaidPlan
+              ? 'Get access to the features in Phase Pro or Enterprise'
+              : `Get access to all the features in Phase ${targetLabel}`}
           </div>
           {isCloudHosted() ? (
             userCanUpdateBilling ? (
