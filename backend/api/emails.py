@@ -103,6 +103,25 @@ def send_email(subject, recipient_list, template_name, context):
         return False
 
 
+def send_email_verification(email, verify_url):
+    return send_email(
+        subject="Verify your Phase account",
+        recipient_list=[email],
+        template_name="api/email_verification.html",
+        context={"verify_url": verify_url},
+    )
+
+
+def send_existing_account_notice(email, login_url):
+    """To the owner of an email someone tried to sign up with again."""
+    return send_email(
+        subject="You already have a Phase account",
+        recipient_list=[email],
+        template_name="api/existing_account_notice.html",
+        context={"login_url": login_url},
+    )
+
+
 def _request_meta_context(request):
     user_agent = request.META.get("HTTP_USER_AGENT", "Unknown")
     ip_address = get_client_ip(request)
