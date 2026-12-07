@@ -19,6 +19,17 @@ const UpgradeDialog = dynamic(() => import('@/ee/billing/UpgradeDialog'), {
   ),
 })
 
+const LicenseActivation = dynamic(
+  () => import('@/ee/billing/LicenseActivation').then((module) => module.LicenseActivation),
+  {
+    loading: () => (
+      <div className="flex justify-center py-10">
+        <Spinner size="md" />
+      </div>
+    ),
+  }
+)
+
 export type UpsellDialogHandle = {
   openModal: () => void
   closeModal: () => void
@@ -99,22 +110,7 @@ export const UpsellDialog = forwardRef<UpsellDialogHandle, UpsellDialogProps>(
               </EmptyState>
             )
           ) : (
-            <div className="text-zinc-900 dark:text-zinc-100">
-              Please contact us at{' '}
-              <a href="mailto:info@phase.dev" className="text-emerald-500 hover:text-emerald-600">
-                info@phase.dev
-              </a>{' '}
-              or get in touch via{' '}
-              <a
-                href="https://slack.phase.dev"
-                className="text-emerald-500 hover:text-emerald-600"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Slack
-              </a>{' '}
-              to request an upgrade.
-            </div>
+            <LicenseActivation onSuccess={closeModal} />
           )}
         </div>
       </GenericDialog>

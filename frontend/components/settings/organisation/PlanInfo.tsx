@@ -32,7 +32,7 @@ import { userHasPermission } from '@/utils/access/permissions'
 import Accordion from '@/components/common/Accordion'
 import clsx from 'clsx'
 import { StripeBillingInfo } from '../../../ee/billing/StripeBillingInfo'
-import { LicenseActivation } from '../../../ee/billing/LicenseActivation'
+import { RenewLicenseDialog } from '../../../ee/billing/LicenseActivation'
 
 const PlanFeatureItem = (props: {
   children: ReactNode
@@ -103,6 +103,11 @@ export const PlanInfo = () => {
       )
     : 0
 
+  const canUpgrade = activeOrganisation?.plan !== ApiOrganisationPlanChoices.En
+
+  // Self-hosted plans come from a license, which is renewed with a new key
+  const canRenewLicense = !isCloudHosted() && !!license() && userCanUpdateBilling
+
   const progressBarColor = (value: number, maxValue: number) =>
     value >= maxValue ? 'bg-red-500' : value === maxValue - 1 ? 'bg-amber-500' : 'bg-emerald-500'
 
@@ -128,25 +133,22 @@ export const PlanInfo = () => {
               {isCloudHosted() &&
                 activeOrganisation.plan === ApiOrganisationPlanChoices.En &&
                 activeOrganisation.pricingVersion === 1 && <MigratePricingDialog />}
-              {activeOrganisation.plan !== ApiOrganisationPlanChoices.En && (
+              {(canUpgrade || canRenewLicense) && (
                 <div className="flex items-center gap-4">
-                  <Link href="https://phase.dev/pricing" target="_blank" rel="noreferrer">
-                    <Button variant="secondary">
-                      <div className="whitespace-nowrap">Compare plans</div>
-                    </Button>
-                  </Link>
-                  {userCanUpdateBilling && <UpsellDialog buttonLabel="Upgrade" />}
+                  {canUpgrade && (
+                    <Link href="https://phase.dev/pricing" target="_blank" rel="noreferrer">
+                      <Button variant="secondary">
+                        <div className="whitespace-nowrap">Compare plans</div>
+                      </Button>
+                    </Link>
+                  )}
+                  {canRenewLicense && <RenewLicenseDialog />}
+                  {canUpgrade && userCanUpdateBilling && <UpsellDialog buttonLabel="Upgrade" />}
                 </div>
               )}
             </div>
-            {isCloudHosted() ? (
-              <>
-                {license() && <License license={license()!} showExpiry />}
-                <StripeBillingInfo />
-              </>
-            ) : (
-              licenseData && <LicenseActivation license={license()} />
-            )}
+            {license() && <License license={license()!} showExpiry />}
+            {isCloudHosted() && <StripeBillingInfo />}
           </div>
         </div>
       </div>

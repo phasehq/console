@@ -1,10 +1,10 @@
-import { FormEvent, useContext, useState } from 'react'
+import { FormEvent, useContext, useRef, useState } from 'react'
 import { ApolloError, useMutation, useQuery } from '@apollo/client'
 import { toast } from 'react-toastify'
-import { FaCheck, FaSyncAlt, FaTimes } from 'react-icons/fa'
-import { ActivatedPhaseLicenseType } from '@/apollo/graphql'
+import { FaCheck, FaSyncAlt } from 'react-icons/fa'
 import { Alert } from '@/components/common/Alert'
 import { Button } from '@/components/common/Button'
+import GenericDialog from '@/components/common/GenericDialog'
 import { Textarea } from '@/components/common/TextArea'
 import { organisationContext } from '@/contexts/organisationContext'
 import { ActivateLicenseOp } from '@/graphql/mutations/billing/activateLicense.gql'
@@ -13,23 +13,30 @@ import { GetInstanceLicense } from '@/graphql/queries/organisation/getInstanceLi
 import { GetOrgLicense } from '@/graphql/queries/organisation/getOrganisationLicense.gql'
 import { GetOrganisationPlan } from '@/graphql/queries/organisation/getOrganisationPlan.gql'
 import { userHasPermission } from '@/utils/access/permissions'
-import { relativeTimeFromDates } from '@/utils/time'
-import { License } from './License'
 
 const ENV_VAR = 'PHASE_LICENSE_OFFLINE'
 
-const EXPIRY_WARNING_DAYS = 30
-const DAY_MS = 24 * 60 * 60 * 1000
+const LINK_STYLE = 'font-medium underline hover:no-underline'
 
-/** Self-hosted: the organisation's license, and a form to activate or renew it. */
-export const LicenseActivation = ({ license }: { license: ActivatedPhaseLicenseType | null }) => {
+/** Self-hosted: how to get a license, and a form to activate or renew one. */
+export const LicenseActivation = ({
+  renew = false,
+  onSuccess,
+}: {
+  renew?: boolean
+  onSuccess?: () => void
+}) => {
   const { activeOrganisation } = useContext(organisationContext)
 
   const [licenseKey, setLicenseKey] = useState('')
-  const [renewing, setRenewing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const [activateLicense, { loading }] = useMutation(ActivateLicenseOp)
+  const { data: licenseData } = useQuery(GetOrgLicense, {
+    variables: { organisationId: activeOrganisation?.id },
+    skip: !activeOrganisation,
+    fetchPolicy: 'cache-and-network',
+  })
   const { data: instanceData } = useQuery(GetInstanceLicense, { fetchPolicy: 'cache-and-network' })
 
   if (!activeOrganisation) return null
@@ -40,15 +47,7 @@ export const LicenseActivation = ({ license }: { license: ActivatedPhaseLicenseT
     'update'
   )
 
-  const expiresAt = license ? new Date(license.expiresAt) : null
-  const msLeft = expiresAt ? expiresAt.getTime() - Date.now() : 0
-  const isExpired = !!license && msLeft < 0
-  const expiresSoon = !!license && !isExpired && msLeft < EXPIRY_WARNING_DAYS * DAY_MS
-
-  // A license that is still good keeps the form out of the way until asked for.
-  const canCollapse = !!license && !isExpired
-  const showForm = userCanUpdateBilling && (!canCollapse || renewing)
-
+  const license = licenseData?.organisationLicense ?? null
   const envLicense = instanceData?.license?.fromEnvironment ? instanceData.license : null
   const envLicenseIsCurrent = !!license && envLicense?.id === license.id
   const envLicenseIsReplaced =
@@ -56,12 +55,6 @@ export const LicenseActivation = ({ license }: { license: ActivatedPhaseLicenseT
     !!envLicense &&
     !envLicenseIsCurrent &&
     envLicense.organisationName === activeOrganisation.name
-
-  const closeForm = () => {
-    setRenewing(false)
-    setLicenseKey('')
-    setError(null)
-  }
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
@@ -86,78 +79,61 @@ export const LicenseActivation = ({ license }: { license: ActivatedPhaseLicenseT
       return
     }
 
-    toast.success(license ? 'License renewed' : 'License activated')
-    closeForm()
+    toast.success(renew ? 'License renewed' : 'License activated')
+    setLicenseKey('')
+    onSuccess?.()
   }
-
-  const submitLabel = license ? 'Renew license' : 'Activate license'
 
   return (
     <div className="space-y-4">
-      <div className="space-y-1">
-        <div className="font-semibold text-xl">License</div>
-        {!license && (
-          <p className="text-neutral-500 text-sm">
-            {userCanUpdateBilling
-              ? `Paste a Phase Pro or Enterprise license key to activate it for ${activeOrganisation.name}.`
-              : `No license is activated for ${activeOrganisation.name}.`}
-          </p>
-        )}
-      </div>
+      <Alert variant="info" size="sm" icon>
+        <div>
+          Please contact us at{' '}
+          <a href="mailto:info@phase.dev" className={LINK_STYLE}>
+            info@phase.dev
+          </a>{' '}
+          or get in touch via{' '}
+          <a href="https://slack.phase.dev" className={LINK_STYLE} target="_blank" rel="noreferrer">
+            Slack
+          </a>{' '}
+          to request {renew ? 'a renewal' : 'an upgrade'}.
+        </div>
+      </Alert>
 
-      {license && <License license={license} showExpiry />}
-
-      {isExpired && (
-        <Alert variant="danger" size="sm" icon>
-          This license has expired.{' '}
-          {userCanUpdateBilling
-            ? 'Paste a new license key to restore your plan.'
-            : 'Ask an organisation admin to renew it.'}
-        </Alert>
-      )}
-
-      {expiresSoon && (
-        <Alert variant="warning" size="sm" icon>
-          This license expires {relativeTimeFromDates(expiresAt)}. Renew it to keep your plan.
-        </Alert>
-      )}
-
-      {envLicenseIsCurrent && (
-        <Alert variant="info" size="sm" icon>
-          <div>
-            This license comes from the <code className="font-mono">{ENV_VAR}</code> environment
-            variable. A license key activated here replaces it.
-          </div>
-        </Alert>
-      )}
-
-      {envLicenseIsReplaced && (
-        <Alert variant="info" size="sm" icon>
-          <div>
-            <code className="font-mono">{ENV_VAR}</code> is still set to an earlier license (
-            <code className="font-mono break-all">{envLicense.id}</code>). It is no longer in use
-            and can be removed.
-          </div>
-        </Alert>
-      )}
-
-      {showForm ? (
+      {userCanUpdateBilling && (
         <form onSubmit={handleSubmit} className="space-y-3">
-          <Textarea
-            id="license-key"
-            label={license ? 'New license key' : 'License key'}
-            value={licenseKey}
-            setValue={(value) => {
-              setLicenseKey(value)
-              setError(null)
-            }}
-            placeholder="phase_license:v1:..."
-            rows={4}
-            required
-            spellCheck={false}
-            autoComplete="off"
-            className="font-mono text-xs break-all ph-no-capture"
-          />
+          <div className="space-y-1">
+            <Textarea
+              id="license-key"
+              label="License key"
+              value={licenseKey}
+              setValue={(value) => {
+                setLicenseKey(value)
+                setError(null)
+              }}
+              placeholder="phase_license:v1:..."
+              rows={5}
+              required
+              spellCheck={false}
+              autoComplete="off"
+              className="font-mono text-xs break-all ph-no-capture"
+            />
+
+            {envLicenseIsCurrent && (
+              <p className="text-xs text-neutral-500">
+                The current license comes from the <code className="font-mono">{ENV_VAR}</code>{' '}
+                environment variable. A license key activated here replaces it.
+              </p>
+            )}
+
+            {envLicenseIsReplaced && (
+              <p className="text-xs text-neutral-500">
+                <code className="font-mono">{ENV_VAR}</code> is still set to an earlier license (
+                <code className="font-mono break-all">{envLicense.id}</code>). It is no longer in
+                use and can be removed.
+              </p>
+            )}
+          </div>
 
           {error && (
             <Alert variant="danger" size="sm" icon>
@@ -165,32 +141,43 @@ export const LicenseActivation = ({ license }: { license: ActivatedPhaseLicenseT
             </Alert>
           )}
 
-          <div className="flex items-center justify-end gap-2">
-            {canCollapse && (
-              <Button type="button" variant="secondary" icon={FaTimes} onClick={closeForm}>
-                Cancel
-              </Button>
-            )}
+          <div className="flex justify-end">
             <Button
               type="submit"
               variant="primary"
-              icon={license ? FaSyncAlt : FaCheck}
+              icon={renew ? FaSyncAlt : FaCheck}
               isLoading={loading}
               disabled={!licenseKey.trim()}
             >
-              {submitLabel}
+              {renew ? 'Renew license' : 'Activate license'}
             </Button>
           </div>
         </form>
-      ) : (
-        userCanUpdateBilling && (
-          <div className="flex justify-end">
-            <Button variant="secondary" icon={FaSyncAlt} onClick={() => setRenewing(true)}>
-              Renew license
-            </Button>
-          </div>
-        )
       )}
     </div>
+  )
+}
+
+/** Self-hosted: the way to a new license key for an organisation that has one. */
+export const RenewLicenseDialog = () => {
+  const { activeOrganisation } = useContext(organisationContext)
+  const dialogRef = useRef<{ closeModal: () => void }>(null)
+
+  return (
+    <GenericDialog
+      title="Renew license"
+      buttonVariant="secondary"
+      buttonContent="Renew license"
+      buttonProps={{ icon: FaSyncAlt }}
+      size="sm"
+      ref={dialogRef}
+    >
+      <div className="space-y-4">
+        <div className="text-neutral-500 text-sm">
+          Paste a new license key to renew the license for {activeOrganisation?.name}.
+        </div>
+        <LicenseActivation renew onSuccess={() => dialogRef.current?.closeModal()} />
+      </div>
+    </GenericDialog>
   )
 }
