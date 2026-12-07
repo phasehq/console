@@ -2,7 +2,7 @@
 share an organisation: the license activated last is the current one, and the
 one in the environment is only ever activated once."""
 
-from datetime import date, datetime, timezone as dt_timezone
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -13,6 +13,7 @@ from ee.licensing.utils import (
     PhaseLicense,
     activate_license,
     activate_license_for_organisation,
+    get_instance_license,
 )
 from tests.ee.licensing.licenses import license_payload
 
@@ -173,3 +174,62 @@ class TestActivateFromEnvironment:
 
         models.ActivatedPhaseLicense.objects.create.assert_not_called()
 
+
+class TestInstanceLicense:
+    def _latest_unexpired(self, models):
+        return (
+            models.ActivatedPhaseLicense.objects.filter.return_value.select_related.return_value.order_by.return_value.first
+        )
+
+    def test_license_in_the_environment_comes_first(self, models, settings):
+        settings.APP_HOST = "self"
+        settings.PHASE_LICENSE = _license(id="lic_env")
+
+        assert get_instance_license().id == "lic_env"
+        models.ActivatedPhaseLicense.objects.filter.assert_not_called()
+
+    def test_cloud_never_reads_activated_licenses(self, models, settings):
+        settings.APP_HOST = "cloud"
+        settings.PHASE_LICENSE = None
+
+        assert get_instance_license() is None
+        models.ActivatedPhaseLicense.objects.filter.assert_not_called()
+
+    def test_falls_back_to_the_unexpired_license_activated_last(self, models, settings):
+        settings.APP_HOST = "self"
+        settings.PHASE_LICENSE = None
+        expires_at = datetime.now(dt_timezone.utc) + timedelta(days=30)
+        self._latest_unexpired(models).return_value = MagicMock(
+            id="lic_console",
+            customer_name="Acme Inc",
+            organisation=_org(),
+            plan="EN",
+            seats=50,
+            tokens=100,
+            issued_at=datetime(2026, 1, 1, tzinfo=dt_timezone.utc),
+            expires_at=expires_at,
+            metadata={},
+            environment="production",
+            license_type="offline",
+            signature_date=date(2026, 1, 1),
+            issuing_authority="Phase",
+        )
+
+        phase_license = get_instance_license()
+
+        filters = models.ActivatedPhaseLicense.objects.filter.call_args.kwargs
+        assert list(filters) == ["expires_at__gte"]
+        models.ActivatedPhaseLicense.objects.filter.return_value.select_related.return_value.order_by.assert_called_once_with(
+            "-activated_at"
+        )
+        assert phase_license.id == "lic_console"
+        assert phase_license.organisation_name == "acme"
+        assert phase_license.plan == "ENTERPRISE"
+        assert phase_license.expires_at == expires_at.date()
+
+    def test_no_license_at_all(self, models, settings):
+        settings.APP_HOST = "self"
+        settings.PHASE_LICENSE = None
+        self._latest_unexpired(models).return_value = None
+
+        assert get_instance_license() is None

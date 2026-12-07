@@ -89,6 +89,48 @@ def organisation_has_valid_license(organisation):
     ).exists()
 
 
+def get_instance_license():
+    """The license this instance runs under: the one in PHASE_LICENSE_OFFLINE,
+    or else the unexpired license that was activated last."""
+    from django.conf import settings
+
+    if settings.PHASE_LICENSE or settings.APP_HOST == "cloud":
+        return settings.PHASE_LICENSE
+
+    Organisation = apps.get_model("api", "Organisation")
+    ActivatedPhaseLicense = apps.get_model("api", "ActivatedPhaseLicense")
+
+    activated = (
+        ActivatedPhaseLicense.objects.filter(expires_at__gte=timezone.now())
+        .select_related("organisation")
+        .order_by("-activated_at")
+        .first()
+    )
+    if activated is None:
+        return None
+
+    plan = {
+        Organisation.PRO_PLAN: PlanTier.PRO_PLAN.value,
+        Organisation.ENTERPRISE_PLAN: PlanTier.ENTERPRISE_PLAN.value,
+    }.get(activated.plan)
+
+    return PhaseLicense(
+        id=activated.id,
+        customer_name=activated.customer_name,
+        organisation_name=activated.organisation.name,
+        plan=plan,
+        seats=activated.seats,
+        tokens=activated.tokens,
+        issued_at=activated.issued_at.date(),
+        expires_at=activated.expires_at.date(),
+        metadata=activated.metadata,
+        environment=activated.environment,
+        license_type=activated.license_type,
+        signature_date=str(activated.signature_date),
+        issuing_authority=activated.issuing_authority,
+    )
+
+
 def check_existing_licenses():
     """Check for existing licenses for all orgs and validate them"""
     Organisation = apps.get_model("api", "Organisation")
