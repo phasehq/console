@@ -225,8 +225,8 @@ def activate_license(phase_license):
 
 
 def activate_license_for_organisation(phase_license, org):
-    """Activate a license an organisation's admin supplied, and make it the
-    organisation's current license even if it was activated before."""
+    """Activate a license an organisation's admin supplied. A license can be
+    activated once."""
     ActivatedPhaseLicense = apps.get_model("api", "ActivatedPhaseLicense")
 
     if phase_license.organisation_name != org.name:
@@ -249,9 +249,7 @@ def activate_license_for_organisation(phase_license, org):
                 raise LicenseActivationError(
                     "This license is already activated for another organisation."
                 )
-            # The current license is the one activated last.
-            activated.activated_at = timezone.now()
-            activated.save(update_fields=["activated_at"])
+            raise LicenseActivationError("This license has already been activated.")
 
         _set_organisation_plan(org, activated.plan)
 

@@ -1,6 +1,6 @@
 """How a license in PHASE_LICENSE_OFFLINE and one activated in the Console
-share an organisation: the license activated last is the current one, and the
-one in the environment is only ever activated once."""
+share an organisation: the license activated last is the current one, and a
+license is only ever activated once."""
 
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 from unittest.mock import MagicMock, patch
@@ -80,7 +80,7 @@ class TestActivateForOrganisation:
         assert defaults["plan"] == "PR"
         assert org.plan == "PR"
 
-    def test_license_activated_before_becomes_the_current_one_again(self, models):
+    def test_license_already_activated_is_refused(self, models):
         org = _org(plan="PR")
         activated_long_ago = datetime(2026, 1, 1, tzinfo=dt_timezone.utc)
         row = MagicMock(
@@ -88,12 +88,13 @@ class TestActivateForOrganisation:
         )
         models.ActivatedPhaseLicense.objects.get_or_create.return_value = (row, False)
 
-        activate_license_for_organisation(_license(), org)
+        with pytest.raises(LicenseActivationError, match="already been activated"):
+            activate_license_for_organisation(_license(), org)
 
-        assert row.activated_at > activated_long_ago
-        row.save.assert_called_once_with(update_fields=["activated_at"])
-        assert org.plan == "EN"
-        org.save.assert_called_once_with(update_fields=["plan", "updated_at"])
+        assert row.activated_at == activated_long_ago
+        row.save.assert_not_called()
+        assert org.plan == "PR"
+        org.save.assert_not_called()
 
     def test_license_held_by_another_organisation_is_refused(self, models):
         org = _org()
