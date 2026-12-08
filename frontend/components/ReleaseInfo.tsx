@@ -7,7 +7,7 @@ import clsx from 'clsx'
 import { relativeTimeFromDates } from '@/utils/time'
 import { Popover, Transition } from '@headlessui/react'
 
-const GITHUB_REPO = 'phasehq/console'
+const GITHUB_REPO = 'phasehq/phase'
 
 interface HealthData {
   version: string

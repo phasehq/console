@@ -20,7 +20,7 @@ export const printConsoleBranding = () => {
     'color: #ffaa00; font-size: 14px'
   )
   console.log(
-    '%cFeature requests: %chttps://github.com/phasehq/console/issues',
+    '%cFeature requests: %chttps://github.com/phasehq/phase/issues',
     'color: #888; font-size: 12px',
     'color: #58a6ff; font-size: 12px'
   )
