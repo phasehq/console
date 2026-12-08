@@ -300,8 +300,8 @@ export const parseSecretSearch = (query: string): ParsedSearch => {
       const value = stripQuotes(qualifier[2]).trim()
       const lower = value.toLowerCase()
       if (key === 'type') {
-        const type = SECRET_TYPE_BY_NAME[lower]
-        if (type) {
+        if (Object.hasOwn(SECRET_TYPE_BY_NAME, lower)) {
+          const type = SECRET_TYPE_BY_NAME[lower]
           if (!result.types.includes(type)) result.types.push(type)
           continue
         }
@@ -399,15 +399,21 @@ export const processEnvFile = (
   withValues: boolean = true,
   withComments: boolean = true
 ): SecretType[] => {
-  const lines = envFileString.split('\n')
+  const lines = envFileString.replace(/^\uFEFF/, '').split(/\r?\n/)
   const newSecrets: SecretType[] = []
   let lastComment = ''
   let i = 0
 
   const findClosingQuote = (str: string, quote: '"' | "'"): number => {
-    // first unescaped quote
     for (let idx = 0; idx < str.length; idx++) {
-      if (str[idx] === quote && str[idx - 1] !== '\\') return idx
+      if (str[idx] !== quote) continue
+      // Single-quoted values are literal; only double quotes support backslash escapes
+      if (quote === "'") return idx
+      let backslashes = 0
+      while (idx - 1 - backslashes >= 0 && str[idx - 1 - backslashes] === '\\') {
+        backslashes++
+      }
+      if (backslashes % 2 === 0) return idx
     }
     return -1
   }
@@ -471,9 +477,9 @@ export const processEnvFile = (
         valueStr = parts.join('\n')
         // i now points at the line with the closing quote (or EOF)
       }
-      // Unescape escaped quotes and backslashes in double-quoted values
+      // Unescape escaped quotes and backslashes in double-quoted values in a single pass
       if (quote === '"') {
-        valueStr = valueStr.replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+        valueStr = valueStr.replace(/\\([\\"])/g, '$1')
       }
     } else {
       // Unquoted: strip inline comment (first #) if present

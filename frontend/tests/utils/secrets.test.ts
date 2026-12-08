@@ -521,6 +521,45 @@ describe('processEnvFile', () => {
   test('returns empty array for comments-only input', () => {
     expect(processEnvFile('# just a comment\n# another one', mockEnv, '/')).toEqual([])
   })
+
+  test('strips UTF-8 BOM and handles CRLF line endings including multiline values', () => {
+    const input = '\uFEFFFOO=bar\r\nMULTI="line1\r\nline2"\r\nBAZ=qux'
+    const result = processEnvFile(input, mockEnv, '/')
+    expect(result).toHaveLength(3)
+    expect(result[0].key).toBe('FOO')
+    expect(result[0].value).toBe('bar')
+    expect(result[1].key).toBe('MULTI')
+    expect(result[1].value).toBe('line1\nline2')
+    expect(result[2].key).toBe('BAZ')
+    expect(result[2].value).toBe('qux')
+  })
+
+  test('closes double-quoted values ending with an escaped backslash', () => {
+    const input = 'WIN_PATH="C:\\\\dir\\\\"\nNEXT_KEY=ok'
+    const result = processEnvFile(input, mockEnv, '/')
+    expect(result).toHaveLength(2)
+    expect(result[0].key).toBe('WIN_PATH')
+    expect(result[0].value).toBe('C:\\dir\\')
+    expect(result[1].key).toBe('NEXT_KEY')
+    expect(result[1].value).toBe('ok')
+  })
+
+  test('unescapes adjacent backslash and quote sequences in a single pass', () => {
+    const input = 'ESCAPED="a\\\\\\"b"'
+    const result = processEnvFile(input, mockEnv, '/')
+    expect(result).toHaveLength(1)
+    expect(result[0].value).toBe('a\\"b')
+  })
+
+  test('treats single-quoted values literally when ending with a backslash', () => {
+    const input = "RAW='C:\\path\\'\nAFTER=yes"
+    const result = processEnvFile(input, mockEnv, '/')
+    expect(result).toHaveLength(2)
+    expect(result[0].key).toBe('RAW')
+    expect(result[0].value).toBe('C:\\path\\')
+    expect(result[1].key).toBe('AFTER')
+    expect(result[1].value).toBe('yes')
+  })
 })
 
 describe('readEnvFile', () => {
@@ -758,6 +797,14 @@ describe('parseSecretSearch', () => {
     expect(parseSecretSearch('type:foo').text).toEqual(['type:foo'])
     expect(parseSecretSearch('type:foo').types).toEqual([])
     expect(parseSecretSearch('http://x').text).toEqual(['http://x'])
+  })
+
+  test('prototype property names for type qualifier fall back to free text', () => {
+    for (const prop of ['constructor', '__proto__', 'toString']) {
+      const parsed = parseSecretSearch(`type:${prop}`)
+      expect(parsed.types).toEqual([])
+      expect(parsed.text).toEqual([`type:${prop.toLowerCase()}`])
+    }
   })
 })
 
