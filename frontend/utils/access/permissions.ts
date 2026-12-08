@@ -426,3 +426,23 @@ export const describeAccessBeyondCaller = (beyond?: readonly (string | null)[] |
     .join(' and ')
 }
 
+/**
+ * Builds a custom-role policy from a managed role's stored permissions JSON,
+ * for use as the starting point of a new custom role. Custom roles cannot
+ * carry global_access (the backend reserves it for the managed Owner/Admin
+ * templates), so it is always stripped while the explicit permission tables
+ * are copied as-is. Returns null when the JSON cannot be parsed.
+ */
+export const customRolePolicyFromTemplate = (
+  permissionsJson: string | null | undefined
+): PermissionPolicy | null => {
+  const parsed = permissionsJson ? parsePermissions(permissionsJson) : null
+  if (!parsed) return null
+
+  return {
+    permissions: parsed.permissions ?? {},
+    app_permissions: parsed.app_permissions ?? {},
+    global_access: false,
+  }
+}
+

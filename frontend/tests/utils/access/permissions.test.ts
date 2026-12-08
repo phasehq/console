@@ -11,6 +11,7 @@ import {
   arePoliciesEqual,
   describeAccessBeyondCaller,
   togglePolicyResourcePermission,
+  customRolePolicyFromTemplate,
   PermissionPolicy,
 } from '@/utils/access/permissions'
 
@@ -322,3 +323,50 @@ describe('describeAccessBeyondCaller', () => {
   })
 })
 
+
+describe('customRolePolicyFromTemplate', () => {
+  const ownerPermissions = JSON.stringify({
+    permissions: { Organisation: ['read', 'create', 'update', 'delete'] },
+    app_permissions: { Secrets: ['read', 'create', 'update', 'delete'] },
+    global_access: true,
+  })
+
+  test('copies the permission tables from a managed role', () => {
+    const policy = customRolePolicyFromTemplate(ownerPermissions)
+    expect(policy).not.toBeNull()
+    expect(policy!.permissions).toEqual({
+      Organisation: ['read', 'create', 'update', 'delete'],
+    })
+    expect(policy!.app_permissions).toEqual({
+      Secrets: ['read', 'create', 'update', 'delete'],
+    })
+  })
+
+  test('always strips global_access since custom roles cannot carry it', () => {
+    const policy = customRolePolicyFromTemplate(ownerPermissions)
+    expect(policy!.global_access).toBe(false)
+  })
+
+  test('drops keys outside the policy shape', () => {
+    const policy = customRolePolicyFromTemplate(
+      JSON.stringify({
+        permissions: { Roles: ['read'] },
+        app_permissions: {},
+        global_access: true,
+        meta: { version: 2 },
+      })
+    )
+    expect(policy).toEqual({
+      permissions: { Roles: ['read'] },
+      app_permissions: {},
+      global_access: false,
+    })
+  })
+
+  test('returns null for missing or invalid JSON', () => {
+    expect(customRolePolicyFromTemplate(null)).toBeNull()
+    expect(customRolePolicyFromTemplate(undefined)).toBeNull()
+    expect(customRolePolicyFromTemplate('')).toBeNull()
+    expect(customRolePolicyFromTemplate('not json')).toBeNull()
+  })
+})
