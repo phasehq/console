@@ -1,17 +1,20 @@
-import { SecretTagType } from '@/apollo/graphql'
+import { EnvironmentType, SecretTagType } from '@/apollo/graphql'
 import { useLazyQuery, useMutation } from '@apollo/client'
 import clsx from 'clsx'
-import { useState, useEffect, useRef } from 'react'
-import { FaCheckSquare, FaSquare, FaTags, FaPlus, FaPalette } from 'react-icons/fa'
-import { FaCircle } from 'react-icons/fa6'
+import { ReactNode, useContext, useState, useRef } from 'react'
+import { FaCheckSquare, FaMinusSquare, FaSquare, FaTags, FaPlus, FaPalette } from 'react-icons/fa'
+import { FaCircle, FaRegCircle } from 'react-icons/fa6'
 import { Tag } from '../Tag'
 import { GetSecretTags } from '@/graphql/queries/secrets/getSecretTags.gql'
 import { CreateNewSecretTag } from '@/graphql/mutations/environments/createSecretTag.gql'
 import { Button, ButtonSize } from '../../common/Button'
 import GenericDialog from '@/components/common/GenericDialog'
+import { organisationContext } from '@/contexts/organisationContext'
+import { EnvLabel } from './EnvLabel'
 import { LabelFrom, iconBoxClass, labelClass } from './menuLabels'
 import { areTagsAreSame } from '@/utils/tags'
-import { generateRandomHexColor } from '@/utils/copy'
+import { generateRandomHexColor, listNames } from '@/utils/copy'
+import { tagsAcross, withTagAcross } from '@/utils/appSecrets'
 
 const TagCreator = (props: { orgId: string }) => {
   const { orgId } = props
@@ -95,146 +98,185 @@ const TagCreator = (props: { orgId: string }) => {
   )
 }
 
+/** One env's tags on a secret */
+export type EnvTags = { env: Partial<EnvironmentType>; tags: SecretTagType[] }
+
+type TagState = 'all' | 'some' | 'none'
+
+const STATE_ICON: Record<TagState, ReactNode> = {
+  all: <FaCheckSquare className="text-emerald-500" />,
+  some: <FaMinusSquare className="text-emerald-500" />,
+  none: <FaSquare className="text-zinc-300 dark:text-zinc-700" />,
+}
+
+/**
+ * A secret's tags in one env, or in several. Each env has its own: a tag is ticked when every env
+ * given has it and shows a dash when only some do. Picking one adds it to all of them or takes it
+ * off all of them, and leaves their other tags be
+ */
 export const TagsDialog = (props: {
-  orgId: string
-  secretId: string
   secretName: string
-  tags: Array<SecretTagType>
-  handlePropertyChange: Function
+  values: EnvTags[]
+  /** The envs whose tags changed, each with its new tags */
+  onChange: (byEnv: Record<string, SecretTagType[]>) => void
   disabled?: boolean
-  /** A fixed-width button (tag colors as dots, names in the tooltip) instead of the tag list */
-  compact?: boolean
+  /** Envs holding the secret that aren't among `values`: they keep their tags */
+  keptEnvNames?: string[]
   /** Breakpoint from which the button shows its text label */
   labelFrom?: LabelFrom
   size?: ButtonSize
 }) => {
   const {
-    orgId,
-    secretId,
     secretName,
-    tags,
-    handlePropertyChange,
+    values,
+    onChange,
     disabled,
-    compact,
+    keptEnvNames = [],
     labelFrom = '2xl',
     size,
   } = props
-  const showTagList = tags.length > 0 && !compact
+
+  const { activeOrganisation: organisation } = useContext(organisationContext)
+  const orgId = organisation?.id
 
   const dialogRef = useRef<{ openModal: () => void; closeModal: () => void }>(null)
 
   const [getOrgTags, { data: orgTags }] = useLazyQuery(GetSecretTags)
 
-  const [secretTags, setSecretTags] = useState<Array<SecretTagType>>(tags)
+  // Each env's tags while the dialog is open, taken from the values as it opens
+  const [draft, setDraft] = useState<Record<string, SecretTagType[]>>({})
 
-  useEffect(() => {
-    setSecretTags(tags)
-  }, [tags])
+  const single = values.length === 1
+  const across = tagsAcross(values.map(({ env, tags }) => ({ envId: env.id!, tags })))
+  const namesOf = (envIds: string[]) =>
+    listNames(values.filter(({ env }) => envIds.includes(env.id!)).map(({ env }) => env.name!))
+
+  const holders = (tagId: string) =>
+    values
+      .filter(({ env }) => draft[env.id!]?.some((tag) => tag.id === tagId))
+      .map(({ env }) => env.id!)
+
+  const stateOf = (tagId: string): TagState => {
+    const held = holders(tagId).length
+    return held === 0 ? 'none' : held === values.length ? 'all' : 'some'
+  }
+
+  const handleOpen = () => {
+    getOrgTags({ variables: { orgId } })
+    setDraft(Object.fromEntries(values.map(({ env, tags }) => [env.id!, tags])))
+  }
 
   const handleClose = () => {
-    if (!areTagsAreSame(tags, secretTags)) {
-      handlePropertyChange(secretId, 'tags', secretTags)
+    const changed: Record<string, SecretTagType[]> = {}
+    for (const { env, tags } of values) {
+      const next = draft[env.id!]
+      if (next && !areTagsAreSame(tags, next)) changed[env.id!] = next
     }
+    if (Object.keys(changed).length > 0) onChange(changed)
   }
 
-  const TagSelector = (props: { tag: SecretTagType }) => {
-    const { id, name, color } = props.tag
+  if (!orgId) return null
 
-    const isSelected = secretTags.map((secretTag) => secretTag.name).includes(name)
-
-    const handleTagClick = () => {
-      if (isSelected) {
-        setSecretTags(secretTags.filter((tag) => tag.name !== name))
-      } else setSecretTags([...secretTags, ...[{ id, name, color }]])
-    }
-
-    return (
-      <div
-        className="flex items-center gap-2 p-2 rounded-md cursor-pointer hover:bg-zinc-200 dark:hover:bg-zinc-600 transition-colors ease"
-        onClick={handleTagClick}
-      >
-        {isSelected ? (
-          <FaCheckSquare className="text-emerald-500" />
-        ) : (
-          <FaSquare className="text-zinc-300 dark:text-zinc-700" />
-        )}
-        <div className={clsx(isSelected ? 'opacity-100' : 'opacity-70', 'transition-opacity ease')}>
-          <Tag tag={props.tag} />
-        </div>
-      </div>
-    )
-  }
+  const envNames = listNames(values.map(({ env }) => env.name!))
+  const kept =
+    keptEnvNames.length > 0
+      ? ` ${listNames(keptEnvNames)} ${keptEnvNames.length === 1 ? 'keeps its' : 'keep their'} own.`
+      : ''
 
   return (
-    <>
-      {showTagList && (
-        <div
-          className={clsx(
-            'flex items-center gap-1.5',
-            disabled ? 'cursor-not-allowed' : 'cursor-pointer'
-          )}
-          role="button"
-          onClick={disabled ? undefined : () => dialogRef.current?.openModal()}
-        >
-          {tags.map((tag) => (
-            <Tag key={tag.id} tag={tag} />
-          ))}
-        </div>
-      )}
-
-      <GenericDialog
-        ref={dialogRef}
-        title={`Update ${secretName} tags`}
-        dialogTitle={
+    <GenericDialog
+      ref={dialogRef}
+      title={`Update ${secretName} tags`}
+      dialogTitle={
+        <div className="min-w-0 space-y-1">
           <h3 className="text-sm font-medium leading-6 text-zinc-800 dark:text-zinc-200">
             Update <span className="font-mono ph-no-capture break-all">{secretName}</span> tags
           </h3>
-        }
-        buttonVariant="menu"
-        buttonContent={
-          showTagList ? undefined : (
-            <>
-              <span className={iconBoxClass(size)}>
-                <FaTags />
-              </span>{' '}
-              {tags.length > 0 && (
-                <span
-                  className="flex items-center gap-0.5"
-                  title={tags.map((tag) => tag.name).join(', ')}
-                >
-                  {tags.slice(0, 4).map((tag) => (
-                    <FaCircle key={tag.id} className="text-[7px]" style={{ color: tag.color }} />
-                  ))}
-                  {tags.length > 4 && <span className="text-3xs">+{tags.length - 4}</span>}
-                </span>
-              )}
-              <span className={labelClass(labelFrom, size)}>Tags</span>
-            </>
-          )
-        }
-        buttonProps={showTagList ? undefined : { tabIndex: -1, disabled, size }}
-        onOpen={() => {
-          getOrgTags({ variables: { orgId } })
-          setSecretTags(tags)
-        }}
-        onClose={handleClose}
-      >
-        <div className="space-y-4 pt-4">
-          <div className="grid grid-cols-4">
-            {orgTags?.secretTags.map((tag: SecretTagType) => (
-              <TagSelector key={tag.id} tag={tag} />
-            ))}
-          </div>
-          <div className="flex justify-end">
-            <Button variant="primary" onClick={() => dialogRef.current?.closeModal()}>
-              Done
-            </Button>
-          </div>
-          <div className="border-t border-neutral-500/40 pt-4">
-            <TagCreator orgId={orgId} />
-          </div>
+          {single && <EnvLabel env={values[0].env} className="text-xs text-neutral-500" />}
         </div>
-      </GenericDialog>
-    </>
+      }
+      buttonVariant="menu"
+      buttonContent={
+        <>
+          <span className={iconBoxClass(size)}>
+            <FaTags />
+          </span>{' '}
+          {across.length > 0 && (
+            <span
+              className="flex items-center gap-0.5"
+              // A tag only some envs have names them
+              title={across
+                .map(({ tag, envIds }) =>
+                  envIds.length === values.length ? tag.name : `${tag.name} (${namesOf(envIds)})`
+                )
+                .join(', ')}
+            >
+              {across
+                .slice(0, 4)
+                .map(({ tag, envIds }) =>
+                  envIds.length === values.length ? (
+                    <FaCircle key={tag.id} className="text-[7px]" style={{ color: tag.color }} />
+                  ) : (
+                    <FaRegCircle key={tag.id} className="text-[7px]" style={{ color: tag.color }} />
+                  )
+                )}
+              {across.length > 4 && <span className="text-3xs">+{across.length - 4}</span>}
+            </span>
+          )}
+          <span className={labelClass(labelFrom, size)}>Tags</span>
+        </>
+      }
+      buttonProps={{ tabIndex: -1, disabled, size }}
+      onOpen={handleOpen}
+      onClose={handleClose}
+    >
+      <div className="space-y-4 pt-4">
+        {!single && (
+          <p className="text-xs text-neutral-500">
+            Applies to {envNames}. A dash marks a tag only some of them have.{kept}
+          </p>
+        )}
+        <div className="grid grid-cols-2 sm:grid-cols-4">
+          {orgTags?.secretTags.map((tag: SecretTagType) => {
+            const state = stateOf(tag.id)
+            return (
+              <button
+                key={tag.id}
+                type="button"
+                role="checkbox"
+                aria-checked={state === 'some' ? 'mixed' : state === 'all'}
+                onClick={() => setDraft((prev) => withTagAcross(prev, tag, state !== 'all'))}
+                className="flex min-w-0 items-start gap-2 rounded-md p-2 text-left transition-colors ease hover:bg-zinc-200 dark:hover:bg-zinc-600"
+              >
+                <span className="flex h-[1.125rem] shrink-0 items-center">{STATE_ICON[state]}</span>
+                <span className="min-w-0">
+                  <span
+                    className={clsx(
+                      'block w-fit transition-opacity ease',
+                      state === 'none' ? 'opacity-70' : 'opacity-100'
+                    )}
+                  >
+                    <Tag tag={tag} />
+                  </span>
+                  {state === 'some' && (
+                    <span className="mt-0.5 block truncate text-3xs text-neutral-500">
+                      {namesOf(holders(tag.id))}
+                    </span>
+                  )}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+        <div className="flex justify-end">
+          <Button variant="primary" onClick={() => dialogRef.current?.closeModal()}>
+            Done
+          </Button>
+        </div>
+        <div className="border-t border-neutral-500/40 pt-4">
+          <TagCreator orgId={orgId} />
+        </div>
+      </div>
+    </GenericDialog>
   )
 }

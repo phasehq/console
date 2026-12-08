@@ -1,4 +1,4 @@
-import { ApiSecretTypeChoices, EnvironmentType, SecretType } from '@/apollo/graphql'
+import { ApiSecretTypeChoices, EnvironmentType, SecretTagType, SecretType } from '@/apollo/graphql'
 import { AppSecret } from '@/app/[team]/apps/[app]/types'
 import {
   alignServerRows,
@@ -24,9 +24,13 @@ import {
   searchedFolders,
   selectionExport,
   selectionTraits,
+  sharedComment,
+  sharedTags,
   sharedValueType,
   snapshotHasDeploy,
   staleAppSecretEntries,
+  tagsAcross,
+  withTagAcross,
 } from '@/utils/appSecrets'
 import {
   ReferenceContext,
@@ -489,6 +493,50 @@ describe('sharedValueType', () => {
       ApiSecretTypeChoices.Secret
     )
     expect(sharedValueType(row('K', {}))).toBe(ApiSecretTypeChoices.Secret)
+  })
+})
+
+describe("a key's tags and comments, one set per env", () => {
+  const pii = { id: 'pii', name: 'pii', color: '#f00' } as SecretTagType
+  const ops = { id: 'ops', name: 'ops', color: '#0f0' } as SecretTagType
+  const noted = (id: string, comment: string, tags: SecretTagType[] = []) =>
+    secret(id, 'K', 'x', { comment, tags })
+
+  it('lists each tag once, in the order met, with the envs that hold it', () => {
+    expect(
+      tagsAcross([
+        { envId: 'dev', tags: [pii, ops] },
+        { envId: 'staging', tags: [ops] },
+        { envId: 'prod', tags: [] },
+      ])
+    ).toEqual([
+      { tag: pii, envIds: ['dev'] },
+      { tag: ops, envIds: ['dev', 'staging'] },
+    ])
+  })
+
+  it('adds a tag to every env missing it, and takes it off every env, leaving other tags be', () => {
+    const byEnv = { dev: [pii, ops], staging: [ops], prod: [] }
+    expect(withTagAcross(byEnv, pii, true)).toEqual({
+      dev: [pii, ops],
+      staging: [ops, pii],
+      prod: [pii],
+    })
+    expect(withTagAcross(byEnv, ops, false)).toEqual({ dev: [pii], staging: [], prod: [] })
+  })
+
+  it("gives a new value the tags on every other value, hidden envs' too", () => {
+    const tagged = row('K', { dev: noted('1', '', [pii, ops]), prod: noted('2', '', [ops]) })
+    expect(sharedTags(tagged)).toEqual([ops])
+    expect(sharedTags(row('K', {}))).toEqual([])
+  })
+
+  it('gives a new value the comment the others share, and none where they differ', () => {
+    const same = row('K', { dev: noted('1', 'Rotate monthly'), prod: noted('2', 'Rotate monthly') })
+    expect(sharedComment(same)).toBe('Rotate monthly')
+    const differ = row('K', { dev: noted('1', 'Rotate monthly'), prod: noted('2', '') })
+    expect(sharedComment(differ)).toBe('')
+    expect(sharedComment(row('K', {}))).toBe('')
   })
 })
 

@@ -1,7 +1,7 @@
 import React, { act } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 
-import { ApiSecretTypeChoices, EnvironmentType, SecretType } from '@/apollo/graphql'
+import { ApiSecretTypeChoices, EnvironmentType, SecretTagType, SecretType } from '@/apollo/graphql'
 
 // The cell's dialogs load GraphQL documents; none of them opens here
 jest.mock('@/components/environments/secrets/HistoryDialog', () => ({ HistoryDialog: () => null }))
@@ -10,6 +10,13 @@ jest.mock('@/components/environments/secrets/OverrideDialog', () => ({
 }))
 jest.mock('@/components/environments/secrets/ShareSecretDialog', () => ({
   ShareSecretDialog: () => null,
+}))
+const mockTagsDialog = jest.fn()
+jest.mock('@/components/environments/secrets/TagsDialog', () => ({
+  TagsDialog: (props: unknown) => {
+    mockTagsDialog(props)
+    return null
+  },
 }))
 const mockAutocompleteOptions = jest.fn()
 jest.mock('@/hooks/useSecretReferenceAutocomplete', () => ({
@@ -56,6 +63,8 @@ describe('EnvValueCell', () => {
   let root: Root
   const logReads = jest.fn()
   const updateType = jest.fn()
+  const updateTags = jest.fn()
+  const updateComment = jest.fn()
 
   /** The cell with `client` on screen and `server` as its saved copy */
   const cell = (
@@ -79,6 +88,8 @@ describe('EnvValueCell', () => {
       canCreateLockbox
       updateValue={() => {}}
       updateType={updateType}
+      updateTags={updateTags}
+      updateComment={updateComment}
       addValue={() => {}}
       deleteValue={() => {}}
       logReads={logReads}
@@ -92,6 +103,9 @@ describe('EnvValueCell', () => {
   beforeEach(() => {
     logReads.mockClear()
     updateType.mockClear()
+    updateTags.mockClear()
+    updateComment.mockClear()
+    mockTagsDialog.mockClear()
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -166,6 +180,72 @@ describe('EnvValueCell', () => {
       // The menu is open, without the toggle
       expect(container.querySelector('button[title="Reveal value"]')).not.toBeNull()
       expect(typeButton('Config')).toBeNull()
+    })
+  })
+
+  describe("the value's tags and comment", () => {
+    const pii = { id: 'pii', name: 'pii', color: '#888' } as SecretTagType
+    const openMenu = async () => {
+      await act(async () => {
+        container
+          .querySelector('.group\\/cell')!
+          .dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+      await act(async () =>
+        container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click()
+      )
+    }
+    // In the menu, which renders into the page's body, as does the dialog it opens
+    const commentItem = () =>
+      document.querySelector<HTMLButtonElement>(
+        '[role="menu"] button[title="Update TOKEN comment"]'
+      )
+
+    it("are this env's own, set from its menu", async () => {
+      await render(saved('s3cret'), saved('s3cret'))
+      await openMenu()
+
+      expect(mockTagsDialog).toHaveBeenLastCalledWith(
+        expect.objectContaining({ values: [{ env, tags: [] }], disabled: false })
+      )
+      await act(async () => mockTagsDialog.mock.lastCall[0].onChange({ staging: [pii] }))
+      expect(updateTags).toHaveBeenCalledWith('row-1', { staging: [pii] })
+
+      await act(async () => commentItem()!.click())
+      const comment = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+          comment,
+          'Rotate monthly'
+        )
+        comment.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () =>
+        Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
+          .find((button) => button.textContent === 'Done')!
+          .click()
+      )
+      expect(updateComment).toHaveBeenCalledWith('row-1', { staging: 'Rotate monthly' })
+    })
+
+    it('tint the value as changed when only they are', async () => {
+      const tinted = () => field().className.includes('text-amber')
+      await render({ ...saved('s3cret'), comment: 'Rotate monthly' }, saved('s3cret'))
+      expect(tinted()).toBe(true)
+      await render({ ...saved('s3cret'), tags: [pii] }, saved('s3cret'))
+      expect(tinted()).toBe(true)
+      await render(saved('s3cret'), saved('s3cret'))
+      expect(tinted()).toBe(false)
+    })
+
+    it('can be read, not changed, without permission to edit', async () => {
+      await render(saved('s3cret'), saved('s3cret'), { canUpdateSecrets: false })
+      await openMenu()
+      expect(mockTagsDialog).toHaveBeenLastCalledWith(expect.objectContaining({ disabled: true }))
+      await act(async () => commentItem()!.click())
+      expect(document.querySelector('[role="dialog"] textarea')!.hasAttribute('disabled')).toBe(
+        true
+      )
     })
   })
 
@@ -340,6 +420,20 @@ describe('EnvValueCell', () => {
     it('stays while the presses are on its own cell', async () => {
       await add()
       await pressOn(field())
+      expect(deleteValue).not.toHaveBeenCalled()
+    })
+
+    it('stays while the presses are in a dialog its menu opened', async () => {
+      await add()
+      await act(async () =>
+        container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click()
+      )
+      await act(async () =>
+        document
+          .querySelector<HTMLButtonElement>('[role="menu"] button[title="Update TOKEN comment"]')!
+          .click()
+      )
+      await pressOn(document.querySelector('[role="dialog"] textarea')!)
       expect(deleteValue).not.toHaveBeenCalled()
     })
 

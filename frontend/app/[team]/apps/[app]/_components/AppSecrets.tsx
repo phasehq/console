@@ -151,6 +151,8 @@ import {
   searchedFolders,
   selectionExport,
   selectionTraits,
+  sharedComment,
+  sharedTags,
   sharedValueType,
   restoreAppSecretEntries,
   revertAppSecretEntries,
@@ -840,14 +842,21 @@ export const AppSecrets = ({
     []
   )
 
+  // Each env's value has its own tags and comment: a value's menu sets one env's, the key's menu
+  // those of the envs shown
   const handleUpdateSecretTags = useCallback(
-    (id: string, tags: SecretTagType[]) => updateCheckedEntries(id, (secret) => ({ ...secret, tags })),
+    (id: string, byEnv: Record<string, SecretTagType[]>) =>
+      updateCheckedEntries(id, (secret, envId) =>
+        envId in byEnv ? { ...secret, tags: byEnv[envId] } : secret
+      ),
     [updateCheckedEntries]
   )
 
   const handleUpdateSecretComment = useCallback(
-    (id: string, comment: string) =>
-      updateCheckedEntries(id, (secret) => ({ ...secret, comment })),
+    (id: string, byEnv: Record<string, string>) =>
+      updateCheckedEntries(id, (secret, envId) =>
+        envId in byEnv ? { ...secret, comment: byEnv[envId] } : secret
+      ),
     [updateCheckedEntries]
   )
 
@@ -873,14 +882,11 @@ export const AppSecrets = ({
       setClientAppSecrets((prev) =>
         prev.map((row) => {
           if (row.id !== id) return row
-          // Tags and comment are the key's, from its values in the shown envs
-          const source =
-            row.envs.find((entry) => entry.secret && editableEnvIdsRef.current.has(entry.env.id!))
-              ?.secret ?? row.envs.find((entry) => entry.secret)?.secret
+          // Its type, tags and comment are those the key's other values share
           const secret = newEnvSecret(environment, row.key, row.path ?? secretPath, {
             type: sharedValueType(row),
-            tags: source?.tags ?? [],
-            comment: source?.comment ?? '',
+            tags: sharedTags(row),
+            comment: sharedComment(row),
           })
           return {
             ...row,

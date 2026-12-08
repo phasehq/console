@@ -1,6 +1,6 @@
 'use client'
 
-import { ApiSecretTypeChoices, EnvironmentType, SecretType } from '@/apollo/graphql'
+import { ApiSecretTypeChoices, EnvironmentType, SecretTagType, SecretType } from '@/apollo/graphql'
 import { Switch } from '@headlessui/react'
 import clsx from 'clsx'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -18,15 +18,18 @@ import {
 import { Button } from '@/components/common/Button'
 import CopyButton from '@/components/common/CopyButton'
 import { MaskedTextarea } from '@/components/common/MaskedTextarea'
+import { CommentDialog } from '@/components/environments/secrets/CommentDialog'
 import { HistoryDialog } from '@/components/environments/secrets/HistoryDialog'
 import { OverrideDialog } from '@/components/environments/secrets/OverrideDialog'
 import { ShareSecretDialog } from '@/components/environments/secrets/ShareSecretDialog'
+import { TagsDialog } from '@/components/environments/secrets/TagsDialog'
 import { TypeSelector } from '@/components/environments/secrets/TypeSelector'
 import { ReferenceAutocompleteDropdown } from '@/components/secrets/ReferenceAutocompleteDropdown'
 import { SecretReferenceHighlight } from '@/components/secrets/SecretReferenceHighlight'
 import { useSecretReferenceAutocomplete } from '@/hooks/useSecretReferenceAutocomplete'
 import { envColor } from '@/utils/environment'
 import { toggleBooleanKeepingCase } from '@/utils/secrets'
+import { areTagsAreSame } from '@/utils/tags'
 import { STATUS_CELL_STYLES, STATUS_FLASH_STYLES, SecretCellStatus, tintFade } from './cellStatus'
 import {
   CellMenu,
@@ -110,6 +113,9 @@ export type EnvValueCellProps = {
   updateValue: (rowId: string, envId: string, value: string) => void
   /** This value's type: a key's values can differ in type from one env to the next */
   updateType: (rowId: string, envId: string, type: ApiSecretTypeChoices) => void
+  /** This value's tags and comment, by env id like the key's: each value has its own */
+  updateTags: (rowId: string, byEnv: Record<string, SecretTagType[]>) => void
+  updateComment: (rowId: string, byEnv: Record<string, string>) => void
   addValue: (rowId: string, env: EnvironmentType) => void
   deleteValue: (rowId: string, env: EnvironmentType) => void
   /** Logs reveals of saved values (one mutation shared by the grid) */
@@ -137,6 +143,8 @@ const EnvValueCellBase = ({
   canCreateLockbox,
   updateValue,
   updateType,
+  updateTags,
+  updateComment,
   addValue,
   deleteValue,
   logReads,
@@ -155,16 +163,21 @@ const EnvValueCellBase = ({
   const value = secret?.value ?? ''
   const isBoolean = secret !== null && !isSealedAndSaved && ['true', 'false'].includes(value.toLowerCase())
   const isMultiLine = value.includes('\n')
-  // Each value has its own type: a change to that alone is a change to the value
+  // Each value has its own type, tags and comment: a change to those alone is a change to the value
   const valueModified =
     !isNew &&
     secret !== null &&
     serverSecret !== null &&
-    (serverSecret.value !== value || serverSecret.type !== secret.type)
+    (serverSecret.value !== value ||
+      serverSecret.type !== secret.type ||
+      (serverSecret.comment ?? '') !== (secret.comment ?? '') ||
+      !areTagsAreSame(serverSecret.tags ?? [], secret.tags ?? []))
 
   // Rotation owns the value; a brand-new value is always editable by whoever added it
   const userCanUpdate = !isRotating && (canUpdateSecrets || isNew)
   const userCanDelete = !isRotating && (canDeleteSecrets || isNew)
+  // Tags and comment aren't the engine's: a rotating value takes them like any other
+  const userCanAnnotate = canUpdateSecrets || isNew
 
   const [isRevealed, setIsRevealed] = useState<boolean>(() => {
     if (isNew) return true
@@ -270,9 +283,9 @@ const EnvValueCellBase = ({
     const root = rootRef.current
     if (!addedUntouched || !hasSecret || !root) return
     const leaveFor = (target: EventTarget | null) => {
-      // Its menu renders into the page's body
+      // Its menu renders into the page's body, as do the dialogs it opens (tags, comment)
       if (!(target instanceof Node) || root.contains(target)) return
-      if (target instanceof Element && target.closest('[role="menu"]')) return
+      if (target instanceof Element && target.closest('[role="menu"], [role="dialog"]')) return
       setAddedUntouched(false)
       if (untouchedRef.current.isNew && untouchedRef.current.value === '') deleteValue(rowId, env)
     }
@@ -601,20 +614,46 @@ const EnvValueCellBase = ({
               onClick={() => setExpanded((current) => !current)}
             />
           )}
+          <CellMenuDivider />
           {showTypeToggle && (
+            <div className="px-1 py-0.5">
+              <TypeSelector
+                currentType={secret.type ?? ApiSecretTypeChoices.Secret}
+                onChange={(type) => {
+                  setAddedUntouched(false)
+                  updateType(rowId, env.id, type)
+                }}
+                condensed
+                labelled
+              />
+            </div>
+          )}
+          {/* This value's own; the key's menu sets them across the values shown */}
+          {!stagedForDelete && (
             <>
-              <CellMenuDivider />
-              <div className="px-1 py-0.5">
-                <TypeSelector
-                  currentType={secret.type ?? ApiSecretTypeChoices.Secret}
-                  onChange={(type) => {
-                    setAddedUntouched(false)
-                    updateType(rowId, env.id, type)
-                  }}
-                  condensed
-                  labelled
-                />
-              </div>
+              <TagsDialog
+                secretName={rowKey}
+                values={[{ env, tags: secret.tags ?? [] }]}
+                onChange={(byEnv) => {
+                  setAddedUntouched(false)
+                  updateTags(rowId, byEnv)
+                }}
+                disabled={!userCanAnnotate}
+                labelFrom="always"
+                size="sm"
+              />
+              {/* Offered to read-only roles too: the dialog is where a comment is read */}
+              <CommentDialog
+                secretName={rowKey}
+                values={[{ env, comment: secret.comment ?? '' }]}
+                onChange={(byEnv) => {
+                  setAddedUntouched(false)
+                  updateComment(rowId, byEnv)
+                }}
+                userCanUpdateSecrets={userCanAnnotate}
+                labelFrom="always"
+                size="sm"
+              />
             </>
           )}
           <CellMenuDivider />
@@ -667,6 +706,8 @@ const cellSecretEqual = (a: SecretWithFlags | null | undefined, b: SecretWithFla
     a.id === b.id &&
     a.value === b.value &&
     a.type === b.type &&
+    (a.comment ?? '') === (b.comment ?? '') &&
+    areTagsAreSame(a.tags ?? [], b.tags ?? []) &&
     a.rotatingSecretId === b.rotatingSecretId &&
     (a.stagedForDelete ?? false) === (b.stagedForDelete ?? false) &&
     (a.override?.value ?? null) === (b.override?.value ?? null) &&
@@ -690,6 +731,8 @@ const areEnvValueCellsEqual = (prev: EnvValueCellProps, next: EnvValueCellProps)
   prev.canCreateLockbox === next.canCreateLockbox &&
   prev.updateValue === next.updateValue &&
   prev.updateType === next.updateType &&
+  prev.updateTags === next.updateTags &&
+  prev.updateComment === next.updateComment &&
   prev.addValue === next.addValue &&
   prev.deleteValue === next.deleteValue &&
   prev.logReads === next.logReads &&

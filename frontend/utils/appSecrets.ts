@@ -1,4 +1,4 @@
-import { ApiSecretTypeChoices, EnvironmentType, SecretType } from '@/apollo/graphql'
+import { ApiSecretTypeChoices, EnvironmentType, SecretTagType, SecretType } from '@/apollo/graphql'
 import { AppSecret } from '@/app/[team]/apps/[app]/types'
 import {
   KeyAt,
@@ -522,6 +522,54 @@ export const sharedValueType = (row: AppSecret): ApiSecretTypeChoices => {
     )
   )
   return types.size === 1 ? [...types][0] : ApiSecretTypeChoices.Secret
+}
+
+/** A tag on one or more of a key's values, and the envs that hold it */
+export type TagAcross = { tag: SecretTagType; envIds: string[] }
+
+/** Every tag on the values given, in the order first met, each with the envs that hold it */
+export const tagsAcross = (values: { envId: string; tags: SecretTagType[] }[]): TagAcross[] => {
+  const byId = new Map<string, TagAcross>()
+  for (const { envId, tags } of values) {
+    for (const tag of tags) {
+      const held = byId.get(tag.id)
+      if (!held) byId.set(tag.id, { tag, envIds: [envId] })
+      else if (!held.envIds.includes(envId)) held.envIds.push(envId)
+    }
+  }
+  return [...byId.values()]
+}
+
+/** Each env's tags with one tag added where it's missing, or taken off every env */
+export const withTagAcross = (
+  byEnv: Record<string, SecretTagType[]>,
+  tag: SecretTagType,
+  add: boolean
+): Record<string, SecretTagType[]> =>
+  Object.fromEntries(
+    Object.entries(byEnv).map(([envId, tags]) => {
+      const held = tags.some((t) => t.id === tag.id)
+      if (add) return [envId, held ? tags : [...tags, tag]]
+      return [envId, held ? tags.filter((t) => t.id !== tag.id) : tags]
+    })
+  )
+
+/** The tags a key's new value starts with: those on every value it has, hidden envs too */
+export const sharedTags = (row: AppSecret): SecretTagType[] => {
+  const values = row.envs.flatMap((entry) =>
+    entry.secret ? [{ envId: entry.env.id!, tags: entry.secret.tags ?? [] }] : []
+  )
+  return tagsAcross(values)
+    .filter((across) => across.envIds.length === values.length)
+    .map((across) => across.tag)
+}
+
+/** The comment a key's new value starts with: the one its values share, hidden envs too. None when they differ */
+export const sharedComment = (row: AppSecret): string => {
+  const comments = new Set(
+    row.envs.flatMap((entry) => (entry.secret ? [entry.secret.comment ?? ''] : []))
+  )
+  return comments.size === 1 ? [...comments][0] : ''
 }
 
 /** What a deploy sent, kept until a snapshot shows it */

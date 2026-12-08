@@ -30,6 +30,10 @@ export const camelCaseToSpaces = (str: string): string => {
   return str.replace(/([a-z])([A-Z])/g, '$1 $2')
 }
 
+/** "Development", "Development and Staging", "Development, Staging and Production" */
+export const listNames = (names: string[]) =>
+  names.length <= 1 ? names[0] ?? '' : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+
 /**
  * Generates a hex color code from a given string.
  * The same string will always return the same color.

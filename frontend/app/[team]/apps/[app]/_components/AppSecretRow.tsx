@@ -10,15 +10,15 @@ import {
   FaUndo,
 } from 'react-icons/fa'
 import { toast } from 'react-toastify'
-import { FaCircle, FaHashtag } from 'react-icons/fa6'
+import { FaCircle, FaHashtag, FaRegCircle } from 'react-icons/fa6'
 import { AppSecret } from '../types'
-import { organisationContext } from '@/contexts/organisationContext'
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, memo } from 'react'
+import { useEffect, useMemo, useRef, useState, memo } from 'react'
 import { Button } from '@/components/common/Button'
 import { TagsDialog } from '@/components/environments/secrets/TagsDialog'
 import { CommentDialog } from '@/components/environments/secrets/CommentDialog'
 import { LabelFrom } from '@/components/environments/secrets/menuLabels'
 import { areTagsAreSame } from '@/utils/tags'
+import { TagAcross, tagsAcross } from '@/utils/appSecrets'
 import { EnvEntry, EnvValueCell, SecretWithFlags, focusNextGridField } from './EnvValueCell'
 import {
   GRID_CELL_BASE,
@@ -85,8 +85,9 @@ interface AppSecretRowProps {
   updateKey: (id: string, key: string) => void
   /** One env's value type: values of one key can differ in type */
   updateValueType: (id: string, envId: string, type: ApiSecretTypeChoices) => void
-  updateTags: (id: string, tags: SecretTagType[]) => void
-  updateComment: (id: string, comment: string) => void
+  /** Tags and comments by env id: each env's value has its own */
+  updateTags: (id: string, byEnv: Record<string, SecretTagType[]>) => void
+  updateComment: (id: string, byEnv: Record<string, string>) => void
   updateValue: (id: string, envId: string, value: string) => void
   addEnvValue: (id: string, env: EnvironmentType) => void
   deleteEnvValue: (id: string, env: EnvironmentType) => void
@@ -122,7 +123,6 @@ const AppSecretRowComponent = ({
   deleteKey,
   logReads,
 }: AppSecretRowProps) => {
-  const { activeOrganisation: organisation } = useContext(organisationContext)
   // The key's buttons (tags and comment dialogs) mount on first hover/focus, like the values'
   const [keyRailMounted, setKeyRailMounted] = useState(false)
 
@@ -143,15 +143,19 @@ const AppSecretRowComponent = ({
   const secretIsNew = !serverAppSecret
   const isRotating = checkedEntries.some((entry) => Boolean(entry.secret!.rotatingSecretId))
 
-  // Tags and comment are edited for every checked env at once, shown from the first one. Each
-  // value has its own type, set from its menu
-  const leadSecret = checkedEntries[0]?.secret
-  const secretTags = leadSecret?.tags ?? []
-  const secretComment = leadSecret?.comment ?? ''
-
   const stagedForDelete =
     checkedEntries.length > 0 &&
     checkedEntries.every((entry) => (entry.secret as SecretWithFlags).stagedForDelete)
+
+  // Each value has its own tags and comment. The key's marks and dialogs cover the values shown,
+  // less those staged for delete (all of them, read-only, once the whole key is)
+  const annotatedEntries = stagedForDelete
+    ? checkedEntries
+    : checkedEntries.filter((entry) => !(entry.secret as SecretWithFlags).stagedForDelete)
+  const keyTags = tagsAcross(
+    annotatedEntries.map((entry) => ({ envId: entry.env.id!, tags: entry.secret!.tags ?? [] }))
+  )
+  const hasComment = annotatedEntries.some((entry) => (entry.secret!.comment ?? '') !== '')
 
   const modified =
     !secretIsNew &&
@@ -178,10 +182,13 @@ const AppSecretRowComponent = ({
           .filter((entry) => entry.secret && entry.secret.key !== clientAppSecret.key)
           .map((entry) => entry.env.name!)
       : []
-  const inHiddenEnvs = clientAppSecret.envs.some(
-    (entry) =>
-      entry.secret && !columns.some((column) => column.checked && column.env.id === entry.env.id)
-  )
+  const hiddenEnvNames = clientAppSecret.envs
+    .filter(
+      (entry) =>
+        entry.secret && !columns.some((column) => column.checked && column.env.id === entry.env.id)
+    )
+    .map((entry) => entry.env.name!)
+  const inHiddenEnvs = hiddenEnvNames.length > 0
 
   const userCanUpdateSecrets = canUpdateSecrets || secretIsNew
   // Rotating values belong to the engine; delete them through its manage dialog
@@ -229,46 +236,48 @@ const AppSecretRowComponent = ({
     })
   }
 
-  // Adapter for the shared Tags/Comment dialogs, which report handlePropertyChange(id, property, value)
-  const handleKeyLevelPropertyChange = useCallback(
-    (secretId: string, property: string, value: any) => {
-      if (property === 'tags') updateTags(secretId, value)
-      else if (property === 'comment') updateComment(secretId, value)
-    },
-    [updateTags, updateComment]
-  )
-
-  // Tags and comment, in the key's buttons and its menu
-  const keyActions = (labelFrom: LabelFrom) => (
-    <>
-      {organisation && (
+  // Tags and comment across the values shown, in the key's buttons and its menu. Each value's own
+  // are in its menu
+  const keyActions = (labelFrom: LabelFrom) =>
+    annotatedEntries.length > 0 && (
+      <>
         <TagsDialog
-          orgId={organisation.id}
           secretName={clientAppSecret.key}
-          secretId={clientAppSecret.id}
-          tags={secretTags}
-          handlePropertyChange={handleKeyLevelPropertyChange}
+          values={annotatedEntries.map((entry) => ({
+            env: entry.env,
+            tags: entry.secret!.tags ?? [],
+          }))}
+          onChange={(byEnv) => updateTags(clientAppSecret.id, byEnv)}
           disabled={stagedForDelete || !userCanUpdateSecrets}
-          compact
+          keptEnvNames={hiddenEnvNames}
           labelFrom={labelFrom}
           size="sm"
         />
-      )}
-      {/* Offered to read-only roles too: the dialog is where a comment is read */}
-      {!stagedForDelete && (
-        <CommentDialog
-          secretName={clientAppSecret.key}
-          secretId={clientAppSecret.id}
-          comment={secretComment}
-          handlePropertyChange={handleKeyLevelPropertyChange}
-          userCanUpdateSecrets={userCanUpdateSecrets}
-          compact
-          labelFrom={labelFrom}
-          size="sm"
-        />
-      )}
-    </>
-  )
+        {/* Offered to read-only roles too: the dialog is where a comment is read */}
+        {!stagedForDelete && (
+          <CommentDialog
+            secretName={clientAppSecret.key}
+            values={annotatedEntries.map((entry) => ({
+              env: entry.env,
+              comment: entry.secret!.comment ?? '',
+            }))}
+            onChange={(byEnv) => updateComment(clientAppSecret.id, byEnv)}
+            userCanUpdateSecrets={userCanUpdateSecrets}
+            keptEnvNames={hiddenEnvNames}
+            labelFrom={labelFrom}
+            size="sm"
+          />
+        )}
+      </>
+    )
+
+  // A tag on every value shown is filled, one on only some is a ring
+  const tagMark = ({ tag, envIds }: TagAcross, className: string) =>
+    envIds.length === annotatedEntries.length ? (
+      <FaCircle key={tag.id} className={className} color={tag.color} />
+    ) : (
+      <FaRegCircle key={tag.id} className={className} color={tag.color} />
+    )
 
   const rowTint = stagedForDelete
     ? 'bg-red-400/20 dark:bg-red-400/10'
@@ -390,11 +399,9 @@ const AppSecretRowComponent = ({
               className="pointer-events-none absolute right-1 top-0 flex h-9 items-center gap-1 text-2xs opacity-100 group-focus-within/key:opacity-0 group-hover/key:opacity-0"
             >
               <div className="flex items-center gap-0.5">
-                {secretTags.map((tag) => (
-                  <FaCircle key={`tag-indicator-${tag.id}`} className="text-[8px]" color={tag.color} />
-                ))}
+                {keyTags.map((across) => tagMark(across, 'text-[8px]'))}
               </div>
-              {secretComment.length > 0 && <FaHashtag className="text-emerald-500" />}
+              {hasComment && <FaHashtag className="text-emerald-500" />}
             </div>
 
             {/* Inside the key field, where its tag and comment marks sit; the rest in its menu. As
@@ -419,17 +426,15 @@ const AppSecretRowComponent = ({
                     {keyActions('never')}
                   </span>
                   {/* Too narrow for tags and comment: their marks stay, beside ⋯ */}
-                  {(secretTags.length > 0 || secretComment.length > 0) && (
+                  {(keyTags.length > 0 || hasComment) && (
                     <span
                       aria-hidden
                       className="flex items-center gap-1 px-1 text-2xs [@container_(min-width:12rem)]:hidden"
                     >
                       <span className="flex items-center gap-0.5">
-                        {secretTags.slice(0, 4).map((tag) => (
-                          <FaCircle key={tag.id} className="text-[7px]" color={tag.color} />
-                        ))}
+                        {keyTags.slice(0, 4).map((across) => tagMark(across, 'text-[7px]'))}
                       </span>
-                      {secretComment.length > 0 && <FaHashtag className="text-emerald-500" />}
+                      {hasComment && <FaHashtag className="text-emerald-500" />}
                     </span>
                   )}
                   <Button
@@ -520,6 +525,8 @@ const AppSecretRowComponent = ({
               rowKey={clientAppSecret.key}
               keyIsStagedForDelete={stagedForDelete}
               updateType={updateValueType}
+              updateTags={updateTags}
+              updateComment={updateComment}
               sameAsProd={repeatsProd(clientEntry) ? (prodEntry!.env as EnvironmentType) : null}
               inRotatingGroup={isRotating}
               envRevealed={revealedEnvIds.has(env.id)}
