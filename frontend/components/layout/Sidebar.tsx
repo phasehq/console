@@ -267,7 +267,7 @@ const MENU_ROW_ICON = 'size-3.5 shrink-0 text-neutral-500'
 const HELP_LINKS: { name: string; href: string; icon: IconType }[] = [
   { name: 'Docs', href: 'https://docs.phase.dev', icon: FaBook },
   { name: 'Join Slack', href: 'https://slack.phase.dev', icon: FaSlack },
-  { name: 'GitHub', href: 'https://github.com/phasehq/console', icon: FaGithub },
+  { name: 'GitHub', href: 'https://github.com/phasehq/phase', icon: FaGithub },
   { name: 'Changelog', href: 'https://phase.dev/changelog', icon: FaCodeMerge },
 ]
 
