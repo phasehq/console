@@ -767,7 +767,7 @@ class SsoCallbackDeferralTest(unittest.TestCase):
         )
         _add_session_to_request(request)
         request.session["sso_state"] = "st-1"
-        request.session["sso_token_url"] = _FAKE_GOOGLE_CONFIG["token_url"]
+        request.session["sso_provider"] = "google"
         request.user = AnonymousUser()
 
         with patch("api.views.sso.SocialToken"):
@@ -783,7 +783,7 @@ class SsoCallbackDeferralTest(unittest.TestCase):
         self.assertEqual(request.session["mfa_pending_method"], "sso")
         self.assertEqual(request.session["mfa_pending_return_to"], "/")
         # SSO scratch keys are cleaned up
-        self.assertNotIn("sso_token_url", request.session)
+        self.assertNotIn("sso_provider", request.session)
 
     @patch("api.views.sso.stamp_auth_time")
     @patch("api.views.sso.login")
@@ -821,7 +821,7 @@ class SsoCallbackDeferralTest(unittest.TestCase):
         )
         _add_session_to_request(request)
         request.session["sso_state"] = "st-1"
-        request.session["sso_token_url"] = _FAKE_GOOGLE_CONFIG["token_url"]
+        request.session["sso_provider"] = "google"
         request.user = AnonymousUser()
 
         with patch("api.views.sso.SocialToken"):

@@ -1,32 +1,55 @@
 import { Maybe } from '@/apollo/graphql'
+import { humanCheckField } from '@/utils/humanCheck'
+
+export class LockboxFetchError extends Error {
+  constructor(public status: number) {
+    super('Failed to fetch data')
+  }
+}
 
 // Server-side: fetches non-secret metadata only (no payload, does not consume a view).
-export const getBox = async (boxId: string) => {
+// `visitorIp` is the X-Real-IP the request for the page arrived with: passing it on
+// lets the backend's per-IP rate limit count visitors rather than this server.
+export const getBox = async (boxId: string, visitorIp?: string | null) => {
+  const ip = visitorIp?.trim()
   const res = await fetch(`${process.env.BACKEND_API_BASE}/lockbox/${boxId}`, {
     cache: 'no-store',
+    headers: ip && /^[0-9a-fA-F:.]{2,45}$/.test(ip) ? { 'X-Real-IP': ip } : undefined,
   })
 
   if (!res.ok) {
-    throw new Error('Failed to fetch data')
+    throw new LockboxFetchError(res.status)
   }
 
   return res.json()
 }
 
+export class RevealError extends Error {
+  constructor(
+    public status: number,
+    public code?: string
+  ) {
+    super('Failed to reveal box')
+  }
+}
+
 // Client-side: reveals the secret. This is the only call that returns the payload
 // and the only one that consumes a view — fired when the user clicks "View Secret".
-export const revealBox = async (boxId: string) => {
+// The session cookie goes along only so that a recent human check pass counts.
+export const revealBox = async (boxId: string, humanCheckToken?: string) => {
   const res = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_API_BASE}/lockbox/${boxId}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
     },
-    credentials: 'omit',
+    body: JSON.stringify(humanCheckField(humanCheckToken)),
+    credentials: 'include',
     cache: 'no-store',
   })
 
   if (!res.ok) {
-    throw new Error('Failed to reveal box')
+    const body = await res.json().catch(() => null)
+    throw new RevealError(res.status, typeof body?.code === 'string' ? body.code : undefined)
   }
 
   return res.json()

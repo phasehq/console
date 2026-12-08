@@ -73,6 +73,10 @@ module.exports = {
         1: 1,
         5: 5,
       },
+      keyframes: {
+        // No end: the sidebar opens to its own width, which a drag may still be changing
+        'sidebar-open': { from: { width: '4rem' } },
+      },
     },
   },
   plugins: [

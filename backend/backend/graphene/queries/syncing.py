@@ -23,6 +23,7 @@ from api.utils.access.permissions import (
     user_is_org_member,
 )
 from api.services import Providers, ServiceConfig
+from api.utils.safe_requests import describe_error
 from api.utils.syncing.aws.secrets_manager import list_aws_secrets
 from api.utils.syncing.github.actions import list_repos, list_environments, list_orgs
 from api.utils.syncing.vault.main import test_vault_creds
@@ -241,7 +242,7 @@ def resolve_gh_repos(root, info, credential_id):
         secrets = list_repos(credential_id)
         return secrets
     except Exception as ex:
-        raise GraphQLError(ex)
+        raise GraphQLError(describe_error(ex))
 
 
 def resolve_github_environments(root, info, credential_id, owner, repo_name):
@@ -251,7 +252,7 @@ def resolve_github_environments(root, info, credential_id, owner, repo_name):
         envs = list_environments(credential_id, owner, repo_name)
         return envs
     except Exception as ex:
-        raise GraphQLError(ex)
+        raise GraphQLError(describe_error(ex))
 
 
 def resolve_gh_orgs(root, info, credential_id):
@@ -261,7 +262,7 @@ def resolve_gh_orgs(root, info, credential_id):
         orgs = list_orgs(credential_id)
         return orgs
     except Exception as ex:
-        raise GraphQLError(ex)
+        raise GraphQLError(describe_error(ex))
 
 
 def resolve_test_vault_creds(root, info, credential_id):
@@ -273,7 +274,7 @@ def resolve_test_vault_creds(root, info, credential_id):
         valid = test_vault_creds(credential_id)
         return valid
     except Exception as ex:
-        raise GraphQLError(f"Error testing Vault credentials: {str(ex)}")
+        raise GraphQLError(f"Error testing Vault credentials: {describe_error(ex)}")
 
 
 def resolve_test_nomad_creds(root, info, credential_id):
@@ -285,7 +286,7 @@ def resolve_test_nomad_creds(root, info, credential_id):
         valid = test_nomad_creds(credential_id)
         return valid
     except Exception as ex:
-        raise GraphQLError(f"Error testing Nomad credentials: {str(ex)}")
+        raise GraphQLError(f"Error testing Nomad credentials: {describe_error(ex)}")
 
 
 def resolve_gitlab_projects(root, info, credential_id):
@@ -295,7 +296,7 @@ def resolve_gitlab_projects(root, info, credential_id):
         projects = list_gitlab_projects(credential_id)
         return projects
     except Exception as ex:
-        raise GraphQLError(f"Error listing GitLab projects: {str(ex)}")
+        raise GraphQLError(f"Error listing GitLab projects: {describe_error(ex)}")
 
 
 def resolve_gitlab_groups(root, info, credential_id):
@@ -305,7 +306,7 @@ def resolve_gitlab_groups(root, info, credential_id):
         groups = list_gitlab_groups(credential_id)
         return groups
     except Exception as ex:
-        raise GraphQLError(f"Error listing GitLab groups: {str(ex)}")
+        raise GraphQLError(f"Error listing GitLab groups: {describe_error(ex)}")
 
 
 def resolve_gitlab_environments(root, info, credential_id, project_id):
@@ -315,7 +316,7 @@ def resolve_gitlab_environments(root, info, credential_id, project_id):
         environments = list_gitlab_environments(credential_id, project_id)
         return environments
     except Exception as ex:
-        raise GraphQLError(f"Error listing GitLab environments: {str(ex)}")
+        raise GraphQLError(f"Error listing GitLab environments: {describe_error(ex)}")
 
 
 def resolve_gitlab_group_environment_scopes(root, info, credential_id, group_path):
@@ -324,7 +325,7 @@ def resolve_gitlab_group_environment_scopes(root, info, credential_id, group_pat
     try:
         return list_gitlab_group_environment_scopes(credential_id, group_path)
     except Exception as ex:
-        raise GraphQLError(f"Error listing GitLab environment scopes: {str(ex)}")
+        raise GraphQLError(f"Error listing GitLab environment scopes: {describe_error(ex)}")
 
 
 def resolve_railway_projects(root, info, credential_id):
@@ -354,7 +355,7 @@ def resolve_coolify_applications(root, info, credential_id):
         applications = list_coolify_applications(credential_id)
         return applications
     except Exception as ex:
-        raise GraphQLError(f"Error listing Coolify applications. {str(ex)}")
+        raise GraphQLError(f"Error listing Coolify applications. {describe_error(ex)}")
 
 
 def resolve_render_services(root, info, credential_id):

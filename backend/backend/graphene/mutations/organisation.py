@@ -13,6 +13,7 @@ from api.utils.access.roles import (
     OWNER_ROLE_KEY,
     role_has_managed_key,
 )
+from api.utils import human_check
 from api.utils.agents import retire_unusable_agent_tokens
 from api.utils.audit_logging import log_audit_event, get_actor_info_from_graphql, get_member_display_name
 from api.utils.keys import provision_pending_team_keys
@@ -60,13 +61,30 @@ class CreateOrganisationMutation(graphene.Mutation):
         identity_key = graphene.String(required=True)
         wrapped_keyring = graphene.String(required=True)
         wrapped_recovery = graphene.String(required=True)
+        # Needed only when the optional human check is on and this session
+        # has no recent pass.
+        human_check_token = graphene.String(required=False)
 
     organisation = graphene.Field(OrganisationType)
 
     @classmethod
     def mutate(
-        cls, root, info, id, name, identity_key, wrapped_keyring, wrapped_recovery
+        cls,
+        root,
+        info,
+        id,
+        name,
+        identity_key,
+        wrapped_keyring,
+        wrapped_recovery,
+        human_check_token=None,
     ):
+        check = human_check.verify_human(
+            info.context, human_check.CREATE_ORGANISATION, human_check_token
+        )
+        if not check:
+            raise GraphQLError(check.message, extensions={"code": check.code.upper()})
+
         if Organisation.objects.filter(name__iexact=name).exists():
             raise GraphQLError("This organisation name is not available.")
 

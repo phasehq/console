@@ -34,6 +34,7 @@ from api.views.auth import (
     logout_view,
     health_check,
     csrf_token,
+    auth_config,
     github_integration_authorize,
     github_integration_callback,
     SecretsTokensView,
@@ -71,6 +72,7 @@ urlpatterns = [
     # Auth endpoints
     path("auth/me/", auth_me),
     path("auth/csrf/", csrf_token),
+    path("auth/config/", auth_config),
     path("auth/sso/org/<str:config_id>/authorize/", OrgSSOAuthorizeView.as_view()),
     path("auth/sso/<str:provider>/authorize/", SSOAuthorizeView.as_view()),
     path("auth/sso/<str:provider>/callback/", SSOCallbackView.as_view()),

@@ -131,11 +131,15 @@ const NAV_INACTIVE_TEXT =
 const TOOLTIP_STYLE =
   'invisible group-hover/item:visible absolute left-full ml-4 top-1/2 -translate-y-1/2 bg-zinc-800 text-white px-2 py-1 rounded text-xs whitespace-nowrap z-50'
 
-// How long the sidebar takes to collapse or expand. Must match the duration in SLIDE
+// How long the sidebar takes to collapse or expand. Must match the durations in SLIDE and SLIDE_OPEN
 const SLIDE_MS = 300
 // Applied only while that runs, so the sidebar never animates on load or while it is resized
 const SLIDE =
   'transition-[width,height,grid-template-columns,opacity,transform] duration-300 ease-in-out motion-reduce:transition-none'
+// For the rail dragged open. Its keyframes only fix the start, so it ends at the width the pointer has
+// reached by then; a transition would start again with every move of the pointer
+const SLIDE_OPEN =
+  'animate-[sidebar-open_300ms_cubic-bezier(0.4,0,0.2,1)] motion-reduce:animate-none'
 
 // Fades its child in and out as the sidebar expands and collapses
 const Fade = ({ show, children }: { show: boolean; children: React.ReactElement }) => (
@@ -900,12 +904,15 @@ const Sidebar = () => {
   const collapsed = isAutoCollapsed || sidebarState === 'collapsed'
   // True while the sidebar moves between the two: see SLIDE
   const [animating, setAnimating] = useState(false)
+  // The resize handle is opening the rail: see SLIDE_OPEN
+  const [openingByHandle, setOpeningByHandle] = useState(false)
   const animationTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const pathname = usePathname()
   const [, team, section, page] = pathname?.split('/') ?? []
   const { activeOrganisation } = useContext(organisationContext)
   const billingIssue = useBillingIssueNotice()
 
+  const asideRef = useRef<HTMLElement>(null)
   const navRef = useRef<HTMLElement>(null)
 
   const stopAnimating = useCallback(() => {
@@ -913,12 +920,22 @@ const Sidebar = () => {
     setAnimating(false)
   }, [])
 
-  const animate = useCallback(() => {
-    setAnimating(true)
-    clearTimeout(animationTimer.current)
-    // A fallback: the width transition normally ends it, but reduced motion has no transition
-    animationTimer.current = setTimeout(stopAnimating, SLIDE_MS + 50)
-  }, [stopAnimating])
+  const animate = useCallback(
+    (byHandle = false) => {
+      setAnimating(true)
+      setOpeningByHandle(byHandle)
+      clearTimeout(animationTimer.current)
+      // A fallback: the end of the width's animation normally stops it, but reduced motion has none.
+      // An animation that started late is still running here, and is left to stop it
+      const settle = () => {
+        if (asideRef.current?.getAnimations().length)
+          animationTimer.current = setTimeout(settle, 50)
+        else stopAnimating()
+      }
+      animationTimer.current = setTimeout(settle, SLIDE_MS + 50)
+    },
+    [stopAnimating]
+  )
 
   useEffect(() => () => clearTimeout(animationTimer.current), [])
 
@@ -941,6 +958,11 @@ const Sidebar = () => {
   const toggleCollapsed = () => {
     animate()
     setUserPreference(collapsed ? 'expanded' : 'collapsed')
+  }
+
+  const setCollapsedByHandle = (collapse: boolean) => {
+    animate(!collapse)
+    setUserPreference(collapse ? 'collapsed' : 'expanded')
   }
 
   // null until the stored state has loaded, so it isn't overwritten on mount
@@ -1161,14 +1183,16 @@ const Sidebar = () => {
   return (
     <>
       <aside
+        ref={asideRef}
         style={collapsed ? undefined : { width: SIDEBAR_WIDTH }}
         onTransitionEnd={(event) => {
           if (event.target === event.currentTarget && event.propertyName === 'width')
             stopAnimating()
         }}
+        onAnimationEnd={(event) => event.target === event.currentTarget && stopAnimating()}
         className={clsx(
           'relative hidden h-dvh shrink-0 flex-col text-black dark:text-white md:flex',
-          animating && SLIDE,
+          animating && (openingByHandle ? SLIDE_OPEN : SLIDE),
           collapsed && 'w-16'
         )}
       >
@@ -1252,7 +1276,14 @@ const Sidebar = () => {
           />
         </div>
 
-        {!collapsed && <SidebarResizeHandle />}
+        {/* A window too narrow for the full sidebar has nothing to drag it out to */}
+        {!isAutoCollapsed && (
+          <SidebarResizeHandle
+            collapsed={collapsed}
+            animating={animating}
+            setCollapsed={setCollapsedByHandle}
+          />
+        )}
       </aside>
 
       {/* Below md the links become a tab bar, drawn on the shell colour like the sidebar. */}

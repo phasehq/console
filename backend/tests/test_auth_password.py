@@ -10,7 +10,7 @@ from datetime import timedelta
 from unittest.mock import patch, MagicMock
 
 from django.core.cache import cache
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -22,6 +22,7 @@ from api.views.auth_password import (
     resend_verification,
     email_check,
     invite_lookup,
+    _is_valid_email,
 )
 
 
@@ -46,6 +47,17 @@ class _ThrottleClearMixin:
         )
         self._totp_patcher.start()
         self.addCleanup(self._totp_patcher.stop)
+        # Emails go through RQ: record what is queued instead of using Redis
+        self.queue = MagicMock()
+        self._rq_patcher = patch("api.tasks.emails.django_rq")
+        self._rq_patcher.start().get_queue.return_value = self.queue
+        self.addCleanup(self._rq_patcher.stop)
+
+    def queued(self, func):
+        """The arguments of each job queued to run `func`."""
+        return [
+            c.args[1:] for c in self.queue.enqueue.call_args_list if c.args[0] is func
+        ]
 
 
 def _add_session_to_request(request):
@@ -71,6 +83,50 @@ def _make_get(path):
     request = factory.get(path)
     _add_session_to_request(request)
     return request
+
+
+class EmailValidationTest(unittest.TestCase):
+    """Cloud accepts only a plain ASCII address, so mail goes to the domain
+    the disposable email check looked at. Self-hosted keeps the basic check."""
+
+    def test_self_hosted_keeps_the_basic_check(self):
+        self.assertTrue(_is_valid_email("alice@example.com"))
+        self.assertTrue(_is_valid_email("alice@m\u00fcller.de"))
+        self.assertFalse(_is_valid_email("not-an-email"))
+        self.assertFalse(_is_valid_email("alice@localhost"))
+
+    @override_settings(APP_HOST="cloud")
+    def test_cloud_accepts_plain_addresses(self):
+        emails = (
+            "alice@example.com",
+            "a.b+tag_1@sub.example.co.uk",
+            "alice@xn--5nx.cc",
+        )
+        for email in emails:
+            with self.subTest(email=email):
+                self.assertTrue(_is_valid_email(email))
+
+    @override_settings(APP_HOST="cloud")
+    def test_cloud_rejects_addresses_that_hide_the_domain(self):
+        emails = (
+            "<bob@mailinator.com>",
+            "x <bob@mailinator.com>",
+            "bob@mailinator.com (x@example.com)",
+            "bob@mailinator.com,x@example.com",
+            "bob@mailinator.com.",
+            "bob@mailinator.com\u3002",
+            "bob@mailinator\uff0ecom",
+            "bob@example.com\uff20mailinator.com",
+            "bob@mail\u00adinator.com",
+            '"bob@mailinator.com"@example.com',
+            "=?utf-8?q?=62ob=40mailinator.com=3e@example.com",
+            "bob@localhost",
+            "not-an-email",
+            "a@" + "a." * 20000 + "com",
+        )
+        for email in emails:
+            with self.subTest(email=email[:50]):
+                self.assertFalse(_is_valid_email(email))
 
 
 # ---------------------------------------------------------------------------
@@ -117,17 +173,179 @@ class PasswordRegisterTest(_ThrottleClearMixin, unittest.TestCase):
         # Verify full_name was saved on the user object
         self.assertEqual(new_user.full_name, "Alice Test")
 
+    @patch("api.views.auth_password._smtp_configured", return_value=True)
+    @patch("api.views.auth_password.transaction")
+    @patch("api.views.auth_password._send_verification_email")
+    @patch("api.views.auth_password.EmailVerification")
     @patch("api.views.auth_password.get_user_model")
-    def test_register_rejects_duplicate_email(self, mock_get_user):
-        """Registration fails if email already exists."""
+    def test_register_existing_email_gets_the_new_signup_response(
+        self, mock_get_user, mock_ev, mock_send_verification, mock_tx, mock_smtp
+    ):
+        """Registering an email that already has an account answers exactly
+        as a new signup does, so the response doesn't reveal which emails
+        are registered. Nothing is created or changed; the address's owner
+        is emailed a notice instead."""
+        User = MagicMock()
+        mock_get_user.return_value = User
+
+        User.objects.filter.return_value.exists.return_value = False
+        User.objects.create_user.return_value = MagicMock()
+        new = password_register(_make_post("/auth/password/register/", self.VALID_PAYLOAD))
+        User.reset_mock()
+        mock_ev.reset_mock()
+        mock_send_verification.reset_mock()
+        # A later attempt, after the per-address cooldown the sign-up started
+        cache.clear()
+
+        User.objects.filter.return_value.exists.return_value = True
+        with patch(
+            "allauth.account.signals.user_signed_up.send"
+        ) as mock_signal, patch(
+            "api.views.auth_password.make_password"
+        ) as mock_make_password:
+            existing = password_register(
+                _make_post("/auth/password/register/", self.VALID_PAYLOAD)
+            )
+
+        self.assertEqual(existing.status_code, new.status_code)
+        self.assertEqual(existing.status_code, 201)
+        self.assertEqual(json.loads(existing.content), json.loads(new.content))
+
+        User.objects.create_user.assert_not_called()
+        mock_ev.objects.create.assert_not_called()
+        mock_send_verification.assert_not_called()
+        mock_signal.assert_not_called()
+        # Hashed anyway, so it takes about as long as a new signup
+        mock_make_password.assert_called_once_with(self.VALID_PAYLOAD["authHash"])
+
+        # The notice is queued, as the verification email is for a new account
+        from api.emails import send_existing_account_notice
+
+        [(email, login_url)] = self.queued(send_existing_account_notice)
+        self.assertEqual(email, "alice@example.com")
+        self.assertTrue(login_url.endswith("/login"))
+
+    def test_existing_account_notice_email(self):
+        """What the worker sends for a queued notice."""
+        from api.emails import send_existing_account_notice
+
+        with patch("api.emails.send_email", return_value=True) as mock_send_email:
+            send_existing_account_notice("alice@example.com", "https://x.example/login")
+        kwargs = mock_send_email.call_args.kwargs
+        self.assertEqual(kwargs["recipient_list"], ["alice@example.com"])
+        self.assertEqual(kwargs["template_name"], "api/existing_account_notice.html")
+        self.assertEqual(kwargs["context"], {"login_url": "https://x.example/login"})
+
+    @patch("api.views.auth_password._smtp_configured", return_value=True)
+    @patch("api.views.auth_password.transaction")
+    @patch("api.views.auth_password.EmailVerification")
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_twice_for_a_new_email_sends_no_notice(
+        self, mock_get_user, mock_ev, mock_tx, mock_smtp
+    ):
+        """Signing up again soon after creating the account (a double submit,
+        or a retry while the email is on its way) doesn't send its owner an
+        "already have an account" notice: only the verification email."""
+        from api.emails import send_email_verification, send_existing_account_notice
+
+        User = MagicMock()
+        mock_get_user.return_value = User
+        User.objects.filter.return_value.exists.return_value = False
+        User.objects.create_user.return_value = MagicMock()
+        first = password_register(_make_post("/auth/password/register/", self.VALID_PAYLOAD))
+
+        User.objects.filter.return_value.exists.return_value = True
+        second = password_register(_make_post("/auth/password/register/", self.VALID_PAYLOAD))
+
+        self.assertEqual(json.loads(first.content), json.loads(second.content))
+        self.assertEqual(len(self.queued(send_email_verification)), 1)
+        self.assertEqual(self.queued(send_existing_account_notice), [])
+
+    @patch("api.views.auth_password._smtp_configured", return_value=True)
+    @patch("api.views.auth_password.transaction")
+    @patch("api.views.auth_password.EmailVerification")
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_queues_the_verification_email_and_remembers_the_signup(
+        self, mock_get_user, mock_ev, mock_tx, mock_smtp
+    ):
+        """Nothing outbound happens in the request: the email is queued. The
+        session remembers the account, for "Resend email"."""
+        from api.emails import send_email_verification
+
+        User = MagicMock()
+        mock_get_user.return_value = User
+        User.objects.filter.return_value.exists.return_value = False
+        User.objects.create_user.return_value = MagicMock(pk="user-1")
+        request = _make_post("/auth/password/register/", self.VALID_PAYLOAD)
+        with patch("api.emails.send_email") as mock_send_email:
+            response = password_register(request)
+
+        self.assertEqual(response.status_code, 201)
+        mock_send_email.assert_not_called()
+        [(email, verify_url)] = self.queued(send_email_verification)
+        self.assertEqual(email, "alice@example.com")
+        self.assertIn("/service/auth/verify-email/", verify_url)
+        self.assertEqual(request.session["signup_user_id"], "user-1")
+
+    @patch("api.views.auth_password._smtp_configured", return_value=True)
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_existing_email_notice_is_sent_at_most_once_per_cooldown(
+        self, mock_get_user, mock_smtp
+    ):
+        """Repeated attempts for the same address can't flood its inbox; the
+        response stays the same either way."""
         User = MagicMock()
         User.objects.filter.return_value.exists.return_value = True
         mock_get_user.return_value = User
 
-        request = _make_post("/auth/password/register/", self.VALID_PAYLOAD)
-        response = password_register(request)
+        first = password_register(_make_post("/auth/password/register/", self.VALID_PAYLOAD))
+        second = password_register(_make_post("/auth/password/register/", self.VALID_PAYLOAD))
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(json.loads(second.content), json.loads(first.content))
+        self.queue.enqueue.assert_called_once()
+
+    @patch("api.views.auth_password._smtp_configured", return_value=True)
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_existing_email_notice_failure_is_not_revealed(
+        self, mock_get_user, mock_smtp
+    ):
+        User = MagicMock()
+        User.objects.filter.return_value.exists.return_value = True
+        mock_get_user.return_value = User
+
+        self.queue.enqueue.side_effect = RuntimeError("redis down")
+        response = password_register(_make_post("/auth/password/register/", self.VALID_PAYLOAD))
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(json.loads(response.content), {"message": "Verification required."})
+
+    @patch("api.views.auth_password._smtp_configured", return_value=False)
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_rejects_duplicate_email_when_verification_is_skipped(
+        self, mock_get_user, mock_smtp
+    ):
+        """Without verification emails a new account can be signed in to at
+        once, so an existing email is reported plainly, as before."""
+        User = MagicMock()
+        User.objects.filter.return_value.exists.return_value = True
+        mock_get_user.return_value = User
+
+        response = password_register(_make_post("/auth/password/register/", self.VALID_PAYLOAD))
 
         self.assertEqual(response.status_code, 409)
+        User.objects.create_user.assert_not_called()
+        self.queue.enqueue.assert_not_called()
+
+    def test_existing_account_notice_template_links_to_sign_in(self):
+        from django.template.loader import render_to_string
+
+        html = render_to_string(
+            "api/existing_account_notice.html",
+            {"login_url": "https://console.example.com/login"},
+        )
+        self.assertIn('href="https://console.example.com/login"', html)
+        self.assertIn("You already have a Phase account", html)
 
     def test_register_rejects_missing_fields(self):
         """Registration fails with missing required fields."""
@@ -174,6 +392,78 @@ class PasswordRegisterTest(_ThrottleClearMixin, unittest.TestCase):
 
         self.assertEqual(response.status_code, 403)
         User.objects.create_user.assert_not_called()
+
+    @override_settings(APP_HOST="cloud")
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_rejects_disposable_domain_on_cloud(self, mock_get_user):
+        """Cloud refuses a disposable domain, including its subdomains."""
+        User = MagicMock()
+        mock_get_user.return_value = User
+
+        emails = ("bob@mailinator.com", "bob@inbox.mailinator.com", "bob@[192.0.2.1]")
+        for email in emails:
+            with self.subTest(email=email):
+                payload = dict(self.VALID_PAYLOAD, email=email)
+                request = _make_post("/auth/password/register/", payload)
+                response = password_register(request)
+
+                self.assertEqual(response.status_code, 403)
+                self.assertIn("email domain", json.loads(response.content)["error"])
+
+        User.objects.filter.assert_not_called()
+        User.objects.create_user.assert_not_called()
+
+    @override_settings(APP_HOST="cloud")
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_rejects_addresses_that_hide_the_domain_on_cloud(
+        self, mock_get_user
+    ):
+        """Cloud accepts only a plain address, so the domain that is checked
+        is the one the verification email goes to."""
+        User = MagicMock()
+        mock_get_user.return_value = User
+
+        emails = (
+            "<bob@mailinator.com>",
+            "bob@mailinator.com (x@example.com)",
+            "bob@mailinator.com\u3002",
+            "bob@example.com\uff20mailinator.com",
+            "a@" + "a." * 20000 + "com",
+        )
+        for email in emails:
+            with self.subTest(email=email[:40]):
+                payload = dict(self.VALID_PAYLOAD, email=email)
+                request = _make_post("/auth/password/register/", payload)
+                response = password_register(request)
+
+                self.assertEqual(response.status_code, 400)
+
+        User.objects.filter.assert_not_called()
+        User.objects.create_user.assert_not_called()
+
+    @patch("api.views.auth_password._smtp_configured", return_value=True)
+    @patch("api.views.auth_password.transaction")
+    @patch("api.views.auth_password._send_verification_email")
+    @patch("api.views.auth_password.EmailVerification")
+    @patch("api.views.auth_password.get_user_model")
+    def test_register_disposable_block_is_cloud_only(
+        self, mock_get_user, mock_ev, mock_send_email, mock_tx, mock_smtp
+    ):
+        """Self-hosted accepts disposable domains; Cloud still accepts others."""
+        User = MagicMock()
+        User.objects.filter.return_value.exists.return_value = False
+        mock_get_user.return_value = User
+
+        cases = (("self", "bob@mailinator.com"), ("cloud", "bob@example.com"))
+        for app_host, email in cases:
+            with self.subTest(app_host=app_host), override_settings(APP_HOST=app_host):
+                payload = dict(self.VALID_PAYLOAD, email=email)
+                request = _make_post("/auth/password/register/", payload)
+                response = password_register(request)
+
+                self.assertEqual(response.status_code, 201)
+
+        self.assertEqual(User.objects.create_user.call_count, 2)
 
 
 # ---------------------------------------------------------------------------
@@ -323,22 +613,63 @@ class PasswordLoginTest(_ThrottleClearMixin, unittest.TestCase):
 
         self.assertEqual(response.status_code, 401)
 
+    @patch("api.views.auth_password._smtp_configured", return_value=True)
     @patch("api.views.auth_password.get_user_model")
-    def test_login_fails_if_not_verified(self, mock_get_user):
-        """Unverified user (active=False) returns 403."""
+    def test_login_fails_if_not_verified(self, mock_get_user, mock_smtp):
+        """An unverified account, even with the right password, gets the same
+        answer as a wrong password: anyone can sign up with an email and so
+        know its password. Its owner is sent a fresh link instead."""
+        from api.views.auth_password import send_new_verification_link
+
         User = MagicMock()
-        user = MagicMock()
-        user.active = False
+        user = MagicMock(pk="user-1", active=False)
+        user.check_password.return_value = True
+        User.objects.get.return_value = user
+        mock_get_user.return_value = User
+        payload = {"email": "alice@example.com", "authHash": "a" * 64}
+
+        response = password_login(_make_post("/auth/password/login/", payload))
+
+        user.check_password.return_value = False
+        wrong_password = password_login(_make_post("/auth/password/login/", payload))
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.content, wrong_password.content)
+        self.assertIn("Invalid email or password", json.loads(response.content)["error"])
+        self.assertEqual(self.queued(send_new_verification_link), [("user-1",)])
+
+    @patch("api.views.auth_password._smtp_configured", return_value=True)
+    @patch("api.views.auth_password.get_user_model")
+    def test_login_sends_a_verification_link_at_most_once_per_cooldown(
+        self, mock_get_user, mock_smtp
+    ):
+        User = MagicMock()
+        user = MagicMock(pk="user-1", active=False)
+        user.check_password.return_value = True
+        User.objects.get.return_value = user
+        mock_get_user.return_value = User
+        payload = {"email": "alice@example.com", "authHash": "a" * 64}
+
+        for _ in range(3):
+            response = password_login(_make_post("/auth/password/login/", payload))
+            self.assertEqual(response.status_code, 401)
+        self.queue.enqueue.assert_called_once()
+
+    @patch("api.views.auth_password.get_user_model")
+    def test_login_wrong_password_on_an_unverified_account_sends_nothing(
+        self, mock_get_user
+    ):
+        User = MagicMock()
+        user = MagicMock(pk="user-1", active=False)
+        user.check_password.return_value = False
         User.objects.get.return_value = user
         mock_get_user.return_value = User
 
-        request = _make_post(
-            "/auth/password/login/",
-            {"email": "alice@example.com", "authHash": "a" * 64},
+        response = password_login(
+            _make_post("/auth/password/login/", {"email": "a@example.com", "authHash": "b"})
         )
-        response = password_login(request)
-
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 401)
+        self.queue.enqueue.assert_not_called()
 
     @patch("api.views.auth_password.get_user_model")
     def test_login_fails_for_nonexistent_user(self, mock_get_user):
@@ -483,24 +814,47 @@ class EmailCheckTest(_ThrottleClearMixin, unittest.TestCase):
 class ResendVerificationTest(_ThrottleClearMixin, unittest.TestCase):
     """Tests for POST /auth/verify-email/resend/."""
 
+    def _resend(self, user, signup_user_id=None):
+        User = MagicMock()
+        User.objects.get.return_value = user
+        request = _make_post("/auth/verify-email/resend/", {"email": "alice@example.com"})
+        if signup_user_id:
+            request.session["signup_user_id"] = signup_user_id
+        with patch("api.views.auth_password.get_user_model", return_value=User):
+            return resend_verification(request)
+
     @patch("api.views.auth_password._send_verification_email")
     @patch("api.views.auth_password.EmailVerification")
-    @patch("api.views.auth_password.get_user_model")
-    def test_resend_creates_new_token(self, mock_get_user, mock_ev, mock_send_email):
-        """Resend deletes old token and creates new one."""
-        User = MagicMock()
-        user = MagicMock()
-        user.active = False
-        User.objects.get.return_value = user
-        mock_get_user.return_value = User
+    def test_resend_creates_new_token(self, mock_ev, mock_send_email):
+        """For the account this session signed up, resend deletes the old
+        token and sends a new one."""
+        user = MagicMock(pk="user-1", active=False)
 
-        request = _make_post("/auth/verify-email/resend/", {"email": "alice@example.com"})
-        response = resend_verification(request)
+        response = self._resend(user, signup_user_id="user-1")
 
         self.assertEqual(response.status_code, 200)
         mock_ev.objects.filter.return_value.delete.assert_called_once()
         mock_ev.objects.create.assert_called_once()
         mock_send_email.assert_called_once()
+
+    @patch("api.views.auth_password._send_verification_email")
+    @patch("api.views.auth_password.EmailVerification")
+    def test_resend_sends_nothing_for_an_account_this_session_did_not_sign_up(
+        self, mock_ev, mock_send_email
+    ):
+        """Someone else may have signed up with this email. A link sent from
+        here would let the email's owner verify that account by mistake, and
+        so sign in to an account whose password someone else knows."""
+        user = MagicMock(pk="user-1", active=False)
+
+        no_signup = self._resend(user)
+        other_signup = self._resend(user, signup_user_id="user-2")
+
+        own = self._resend(MagicMock(pk="user-2", active=False), signup_user_id="user-2")
+        self.assertEqual(no_signup.content, own.content)
+        self.assertEqual(other_signup.content, own.content)
+        mock_send_email.assert_called_once()
+        mock_ev.objects.create.assert_called_once()
 
     @patch("api.views.auth_password.get_user_model")
     def test_resend_does_not_leak_for_unknown_email(self, mock_get_user):
@@ -868,7 +1222,7 @@ class PasswordSignupFlowTest(_ThrottleClearMixin, unittest.TestCase):
             "authHash": "h" * 64,
         })
         login_response = password_login(login_request)
-        self.assertEqual(login_response.status_code, 403)
+        self.assertEqual(login_response.status_code, 401)
 
 
 class SSOSignupFlowTest(_ThrottleClearMixin, unittest.TestCase):

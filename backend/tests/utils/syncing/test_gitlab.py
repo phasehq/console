@@ -508,7 +508,7 @@ def test_request_validates_each_redirect_in_cloud():
     )
     validate = MagicMock(side_effect=ValidationError("restricted IP"))
 
-    with patch.object(gitlab.requests, "request", request), patch.object(
+    with patch.object(gitlab.safe_requests, "request", request), patch.object(
         gitlab, "validate_url_is_safe", validate
     ), patch.object(gitlab.settings, "APP_HOST", "cloud"):
         with pytest.raises(ValidationError):

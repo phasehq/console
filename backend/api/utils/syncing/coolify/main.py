@@ -7,7 +7,9 @@ import graphene
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from graphene import ObjectType
+from api.utils import safe_requests
 from api.utils.network import validate_url_is_safe
+from api.utils.safe_requests import describe_error
 from api.utils.syncing.auth import get_credentials
 
 # Some Coolify instances sit behind Cloudflare, which rejects requests that
@@ -96,7 +98,7 @@ def coolify_request(
 ):
     """Send a request, waiting and retrying when Coolify rate limits it."""
     for attempt in range(retries + 1):
-        response = requests.request(
+        response = safe_requests.request(
             method,
             url,
             headers=headers,
@@ -125,6 +127,7 @@ def coolify_error_message(
 
     message = None
     try:
+        # On Phase Cloud the message is only read to recognize a disabled API below
         body = response.json()
         if isinstance(body, dict):
             message = body.get("message")
@@ -143,6 +146,9 @@ def coolify_error_message(
             "The Coolify API is disabled. Enable API access in your Coolify "
             "instance settings, then try again."
         )
+    if settings.APP_HOST == "cloud":
+        # The rest of the body is whatever the host chose to answer
+        message = None
     if response.status_code == 401:
         return "Coolify rejected the API token. Check that it is valid."
     if response.status_code == 403:
@@ -326,6 +332,6 @@ def sync_coolify_secrets(secrets, credential_id, application_uuid, sync_preview=
     except CoolifyError as e:
         return False, {"message": str(e)}
     except requests.RequestException as e:
-        return False, {"message": f"HTTP request error: {str(e)}"}
+        return False, {"message": f"HTTP request error: {describe_error(e)}"}
     except Exception as e:
         return False, {"message": f"An unexpected error occurred: {str(e)}"}

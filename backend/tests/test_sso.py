@@ -8,14 +8,17 @@ import unittest
 from unittest.mock import patch, MagicMock
 from urllib.parse import urlparse, parse_qs
 
+from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory
 from django.contrib.sessions.middleware import SessionMiddleware
 
 from api.views.sso import (
     auth_me,
+    OrgSSOAuthorizeView,
     SSOAuthorizeView,
     SSOCallbackView,
     SSO_PROVIDER_REGISTRY,
+    _SSO_FLOW_KEYS,
     _get_callback_url,
     _check_email_domain_allowed,
     _safe_oidc_request,
@@ -350,12 +353,221 @@ class SSOCallbackViewTest(unittest.TestCase):
         request = self.factory.get("/auth/sso/nonexistent/callback/?code=abc&state=valid")
         _add_session_to_request(request)
         request.session["sso_state"] = "valid"
+        request.session["sso_provider"] = "nonexistent"
         request.session.save()
 
         view = SSOCallbackView()
         response = view.get(request, "nonexistent")
         self.assertEqual(response.status_code, 302)
         self.assertIn("error=unknown_provider", response.url)
+
+
+_GOOGLE = {
+    "client_id": "google-client-id",
+    "client_secret": "google-client-secret",
+    "authorize_url": "https://accounts.google.com/o/oauth2/v2/auth",
+    "token_url": "https://oauth2.googleapis.com/token",
+    "scopes": "openid profile email",
+    "adapter_module": "api.authentication.adapters.google",
+    "adapter_class": "CustomGoogleOAuth2Adapter",
+    "provider_id": "google",
+    "token_auth_method": "client_secret_post",
+}
+
+_INSTANCE_OIDC = {
+    "client_id": "oidc-client-id",
+    "client_secret": "oidc-client-secret",
+    "issuer": "https://oidc.example.com",
+    "scopes": "openid profile email",
+    "is_oidc": True,
+    "adapter_module": "api.authentication.adapters.google",
+    "adapter_class": "CustomGoogleOAuth2Adapter",
+    "provider_id": "test-oidc",
+}
+
+_ORG_ISSUER = "https://idp.tenant.example"
+_ORG_CONFIG = {
+    "issuer": _ORG_ISSUER,
+    "client_id": "org-client-id",
+    "client_secret": "org-client-secret",
+}
+_ORG_ENDPOINTS = {
+    "authorize_url": f"{_ORG_ISSUER}/authorize",
+    "token_url": f"{_ORG_ISSUER}/token",
+}
+
+
+class SSOFlowBindingTest(unittest.TestCase):
+    """A callback completes only the round trip its own provider started,
+    and the client secret goes only to that provider's token endpoint."""
+
+    def setUp(self):
+        self.factory = RequestFactory()
+        patcher = patch.dict(
+            SSO_PROVIDER_REGISTRY,
+            {"google": dict(_GOOGLE), "test-oidc": dict(_INSTANCE_OIDC)},
+            clear=True,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.org_provider = MagicMock()
+        self.org_provider.id = "cfg-1"
+        self.org_provider.provider_type = "okta"
+        patcher = patch(
+            "api.utils.sso.get_org_sso_config",
+            return_value=(self.org_provider, dict(_ORG_CONFIG)),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _request(self, path, session=None):
+        request = self.factory.get(path)
+        request.user = AnonymousUser()
+        if session is None:
+            _add_session_to_request(request)
+        else:
+            request.session = session
+        return request
+
+    def _callback(self, provider, session, state="st-1"):
+        """Run the callback, stopping at the token exchange."""
+        request = self._request(
+            f"/auth/sso/{provider}/callback/?code=abc&state={state}", session
+        )
+        with patch(
+            "api.views.sso._exchange_code_for_token", side_effect=Exception("stop")
+        ) as mock_exchange:
+            response = SSOCallbackView().get(request, provider)
+        return response, mock_exchange
+
+    def _session(self, **values):
+        request = self._request("/")
+        request.session.update(values)
+        return request.session
+
+    def test_org_round_trip_cannot_finish_on_an_instance_callback(self):
+        """Start an org sign-in, bounce off an instance provider's link
+        URL, then call that provider's callback with the org state."""
+        first = self._request("/auth/sso/org/cfg-1/authorize/")
+        with patch("api.views.sso._get_oidc_endpoints", return_value=_ORG_ENDPOINTS):
+            response = OrgSSOAuthorizeView().get(first, config_id="cfg-1")
+        state = parse_qs(urlparse(response.url).query)["state"][0]
+
+        second = self._request("/auth/sso/google/authorize/?intent=link", first.session)
+        SSOAuthorizeView().get(second, "google")
+
+        response, mock_exchange = self._callback("google", first.session, state)
+
+        self.assertIn("error=invalid_state", response.url)
+        mock_exchange.assert_not_called()
+
+    def test_callback_rejects_another_providers_state(self):
+        session = self._session(sso_state="st-1", sso_provider="okta-oidc")
+
+        response, mock_exchange = self._callback("google", session)
+
+        self.assertIn("error=invalid_state", response.url)
+        mock_exchange.assert_not_called()
+        self.assertNotIn("sso_state", session)
+
+    def test_callback_rejects_a_state_with_no_provider(self):
+        session = self._session(sso_state="st-1")
+
+        response, mock_exchange = self._callback("google", session)
+
+        self.assertIn("error=invalid_state", response.url)
+        mock_exchange.assert_not_called()
+
+    def test_token_endpoint_ignores_the_session(self):
+        session = self._session(
+            sso_state="st-1",
+            sso_provider="google",
+            sso_token_url=_ORG_ENDPOINTS["token_url"],
+        )
+
+        _, mock_exchange = self._callback("google", session)
+
+        token_url, _, _, client_id, client_secret = mock_exchange.call_args[0]
+        self.assertEqual(token_url, _GOOGLE["token_url"])
+        self.assertEqual(client_id, _GOOGLE["client_id"])
+        self.assertEqual(client_secret, _GOOGLE["client_secret"])
+
+    def test_oidc_token_endpoint_comes_from_the_providers_issuer(self):
+        session = self._session(sso_state="st-1", sso_provider="test-oidc")
+        endpoints = {
+            "authorize_url": "https://oidc.example.com/auth",
+            "token_url": "https://oidc.example.com/token",
+        }
+
+        with patch(
+            "api.views.sso._get_oidc_endpoints", return_value=endpoints
+        ) as mock_discovery:
+            _, mock_exchange = self._callback("test-oidc", session)
+
+        mock_discovery.assert_called_once_with(_INSTANCE_OIDC["issuer"])
+        self.assertEqual(mock_exchange.call_args[0][0], endpoints["token_url"])
+
+    def test_oidc_callback_fails_when_discovery_does(self):
+        session = self._session(sso_state="st-1", sso_provider="test-oidc")
+
+        with patch("api.views.sso._get_oidc_endpoints", return_value=None):
+            response, mock_exchange = self._callback("test-oidc", session)
+
+        self.assertIn("error=token_exchange_failed", response.url)
+        mock_exchange.assert_not_called()
+
+    def test_org_token_endpoint_comes_from_the_orgs_issuer(self):
+        session = self._session(
+            sso_state="st-1",
+            sso_provider="okta-oidc",
+            sso_org_config_id="cfg-1",
+            sso_token_url=_GOOGLE["token_url"],
+        )
+
+        with patch(
+            "api.views.sso._get_oidc_endpoints", return_value=_ORG_ENDPOINTS
+        ) as mock_discovery:
+            _, mock_exchange = self._callback("okta-oidc", session)
+
+        mock_discovery.assert_called_once_with(_ORG_ISSUER)
+        token_url, _, _, client_id, client_secret = mock_exchange.call_args[0]
+        self.assertEqual(token_url, _ORG_ENDPOINTS["token_url"])
+        self.assertEqual(client_id, _ORG_CONFIG["client_id"])
+        self.assertEqual(client_secret, _ORG_CONFIG["client_secret"])
+
+    def test_authorize_starts_from_a_clean_session(self):
+        stale = {key: "stale" for key in _SSO_FLOW_KEYS}
+
+        link_bounce = self._request(
+            "/auth/sso/google/authorize/?intent=link", self._session(**stale)
+        )
+        SSOAuthorizeView().get(link_bounce, "google")
+
+        failed_org = self._request(
+            "/auth/sso/org/gone/authorize/", self._session(**stale)
+        )
+        with patch("api.utils.sso.get_org_sso_config", side_effect=Exception("gone")):
+            OrgSSOAuthorizeView().get(failed_org, config_id="gone")
+
+        for request in (link_bounce, failed_org):
+            for key in _SSO_FLOW_KEYS:
+                self.assertNotIn(key, request.session)
+
+    def test_authorize_does_not_store_a_token_endpoint(self):
+        instance = self._request("/auth/sso/google/authorize/")
+        SSOAuthorizeView().get(instance, "google")
+
+        org = self._request("/auth/sso/org/cfg-1/authorize/")
+        with patch("api.views.sso._get_oidc_endpoints", return_value=_ORG_ENDPOINTS):
+            OrgSSOAuthorizeView().get(org, config_id="cfg-1")
+
+        self.assertEqual(instance.session["sso_provider"], "google")
+        self.assertNotIn("sso_org_config_id", instance.session)
+        self.assertEqual(org.session["sso_provider"], "okta-oidc")
+        self.assertEqual(org.session["sso_org_config_id"], "cfg-1")
+        for request in (instance, org):
+            self.assertNotIn("sso_token_url", request.session)
 
 
 class DomainWhitelistTest(unittest.TestCase):
@@ -410,7 +622,7 @@ class SSRFGuardTest(unittest.TestCase):
 
     @patch("api.views.sso.settings")
     @patch("api.views.sso.validate_url_is_safe")
-    @patch("api.views.sso.http_requests.request")
+    @patch("api.views.sso.safe_requests.request")
     def test_safe_oidc_request_validates_on_cloud(
         self, mock_request, mock_validate, mock_settings
     ):
@@ -422,7 +634,7 @@ class SSRFGuardTest(unittest.TestCase):
 
     @patch("api.views.sso.settings")
     @patch("api.views.sso.validate_url_is_safe")
-    @patch("api.views.sso.http_requests.request")
+    @patch("api.views.sso.safe_requests.request")
     def test_safe_oidc_request_skips_validation_self_hosted(
         self, mock_request, mock_validate, mock_settings
     ):
@@ -444,7 +656,7 @@ class SSRFGuardTest(unittest.TestCase):
             _safe_oidc_request("GET", "http://169.254.169.254/latest/meta-data/")
 
     @patch("api.views.sso.settings")
-    @patch("api.views.sso.http_requests.request")
+    @patch("api.views.sso.safe_requests.request")
     @patch("api.views.sso.validate_url_is_safe")
     def test_discovery_rejects_unsafe_token_endpoint(
         self, mock_validate, mock_request, mock_settings
@@ -545,7 +757,7 @@ class SSRFGuardTest(unittest.TestCase):
         app.save.assert_called_once()
 
     @patch("api.views.sso.settings")
-    @patch("api.views.sso.http_requests.request")
+    @patch("api.views.sso.safe_requests.request")
     def test_exchange_code_uses_safe_request(self, mock_request, mock_settings):
         """Token exchange must go through _safe_oidc_request so the
         POST can't be redirected to an internal host."""

@@ -90,7 +90,7 @@ class TestAutheliaAdapterConfiguration(unittest.TestCase):
         {"AUTHELIA_URL": AUTHELIA_BASE_URL},
     )
     @patch(
-        "api.authentication.adapters.generic.views.requests.get",
+        "api.authentication.adapters.generic.views.safe_requests.get",
     )
     def test_provider_id(self, mock_get):
         # Arrange: OIDC discovery succeeds
@@ -110,7 +110,7 @@ class TestAutheliaAdapterConfiguration(unittest.TestCase):
         {"AUTHELIA_URL": AUTHELIA_BASE_URL},
     )
     @patch(
-        "api.authentication.adapters.generic.views.requests.get",
+        "api.authentication.adapters.generic.views.safe_requests.get",
     )
     def test_default_config_urls(self, mock_get):
         # Arrange: OIDC discovery succeeds
@@ -140,7 +140,7 @@ class TestOIDCDiscovery(unittest.TestCase):
     """Test OIDC discovery fetch and fallback to default_config."""
 
     @patch(
-        "api.authentication.adapters.generic.views.requests.get",
+        "api.authentication.adapters.generic.views.safe_requests.get",
     )
     def test_successful_oidc_discovery(self, mock_get):
         # Arrange
@@ -174,7 +174,7 @@ class TestOIDCDiscovery(unittest.TestCase):
         self.assertEqual(adapter.issuer, OIDC_DISCOVERY_RESPONSE["issuer"])
 
     @patch(
-        "api.authentication.adapters.generic.views.requests.get",
+        "api.authentication.adapters.generic.views.safe_requests.get",
     )
     def test_oidc_discovery_failure_falls_back_to_defaults(self, mock_get):
         # Arrange: discovery request raises
@@ -205,7 +205,7 @@ class TestOIDCDiscovery(unittest.TestCase):
         self.assertEqual(adapter.issuer, AUTHELIA_BASE_URL)
 
     @patch(
-        "api.authentication.adapters.generic.views.requests.get",
+        "api.authentication.adapters.generic.views.safe_requests.get",
     )
     def test_oidc_discovery_failure_no_defaults_raises(self, mock_get):
         # Arrange: discovery fails and no default_config is set
@@ -222,7 +222,7 @@ class TestOIDCDiscovery(unittest.TestCase):
             adapter._fetch_oidc_config()
 
     @patch(
-        "api.authentication.adapters.generic.views.requests.get",
+        "api.authentication.adapters.generic.views.safe_requests.get",
     )
     def test_oidc_discovery_no_url_raises_without_defaults(self, mock_get):
         # Arrange: no oidc_config_url and no defaults
@@ -260,7 +260,7 @@ class TestCompleteLogin(unittest.TestCase):
         return adapter
 
     @patch(
-        "api.authentication.adapters.generic.views.requests.get",
+        "api.authentication.adapters.generic.views.safe_requests.get",
     )
     def test_complete_login_userinfo_fallback_when_id_token_is_none(self, mock_get):
         """
@@ -301,7 +301,7 @@ class TestCompleteLogin(unittest.TestCase):
         "api.authentication.adapters.generic.views.jwt.decode",
     )
     @patch(
-        "api.authentication.adapters.generic.views.jwt.PyJWKClient",
+        "api.authentication.adapters.generic.views.SafePyJWKClient",
     )
     def test_complete_login_with_id_token_from_kwargs_response(self, mock_jwk_client_cls, mock_jwt_decode):
         """
@@ -352,7 +352,7 @@ class TestCompleteLogin(unittest.TestCase):
         "api.authentication.adapters.generic.views.jwt.decode",
     )
     @patch(
-        "api.authentication.adapters.generic.views.jwt.PyJWKClient",
+        "api.authentication.adapters.generic.views.SafePyJWKClient",
     )
     def test_complete_login_with_id_token_on_token_object(self, mock_jwk_client_cls, mock_jwt_decode):
         """
@@ -394,7 +394,7 @@ class TestCompleteLogin(unittest.TestCase):
         self.assertEqual(result, mock_login)
 
     @patch(
-        "api.authentication.adapters.generic.views.requests.get",
+        "api.authentication.adapters.generic.views.safe_requests.get",
     )
     def test_complete_login_raises_on_userinfo_failure(self, mock_get):
         """When the userinfo endpoint returns an error, it propagates up."""
@@ -433,7 +433,7 @@ class TestFetchUserInfo(unittest.TestCase):
         return adapter
 
     @patch(
-        "api.authentication.adapters.generic.views.requests.get",
+        "api.authentication.adapters.generic.views.safe_requests.get",
     )
     def test_fetch_user_info_success(self, mock_get):
         # Arrange
@@ -460,7 +460,7 @@ class TestFetchUserInfo(unittest.TestCase):
         self.assertTrue(result["email_verified"])
 
     @patch(
-        "api.authentication.adapters.generic.views.requests.get",
+        "api.authentication.adapters.generic.views.safe_requests.get",
     )
     def test_fetch_user_info_401_raises(self, mock_get):
         # Arrange
@@ -493,7 +493,7 @@ class TestFetchUserInfo(unittest.TestCase):
             )
         self.assertIn("nonce verification", str(ctx.exception).lower())
 
-    @patch("api.authentication.adapters.generic.views.requests.get")
+    @patch("api.authentication.adapters.generic.views.safe_requests.get")
     def test_get_user_data_falls_through_to_userinfo_when_no_nonce(self, mock_get):
         """No-nonce flows still use the userinfo fallback."""
         adapter = self._make_adapter()
@@ -535,7 +535,7 @@ class TestProcessIdToken(unittest.TestCase):
         "api.authentication.adapters.generic.views.jwt.decode",
     )
     @patch(
-        "api.authentication.adapters.generic.views.jwt.PyJWKClient",
+        "api.authentication.adapters.generic.views.SafePyJWKClient",
     )
     def test_process_id_token_success(self, mock_jwk_client_cls, mock_jwt_decode):
         # Arrange
@@ -573,7 +573,7 @@ class TestProcessIdToken(unittest.TestCase):
         "api.authentication.adapters.generic.views.jwt.decode",
     )
     @patch(
-        "api.authentication.adapters.generic.views.jwt.PyJWKClient",
+        "api.authentication.adapters.generic.views.SafePyJWKClient",
     )
     def test_process_id_token_invalid_raises_oauth2error(self, mock_jwk_client_cls, mock_jwt_decode):
         # Arrange
@@ -786,7 +786,7 @@ class TestGetUserData(unittest.TestCase):
         return adapter
 
     @patch(
-        "api.authentication.adapters.generic.views.requests.get",
+        "api.authentication.adapters.generic.views.safe_requests.get",
     )
     def test_routes_to_userinfo_when_no_id_token(self, mock_get):
         # Arrange
@@ -811,7 +811,7 @@ class TestGetUserData(unittest.TestCase):
         "api.authentication.adapters.generic.views.jwt.decode",
     )
     @patch(
-        "api.authentication.adapters.generic.views.jwt.PyJWKClient",
+        "api.authentication.adapters.generic.views.SafePyJWKClient",
     )
     def test_routes_to_id_token_processing_when_id_token_present(self, mock_jwk_client_cls, mock_jwt_decode):
         # Arrange

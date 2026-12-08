@@ -31,6 +31,9 @@ import {
 } from '@/utils/crypto'
 import { createApplication } from '@/utils/app'
 import { License } from '@/ee/billing/License'
+import { HumanCheck } from '@/components/common/humanCheck/HumanCheck'
+import { useHumanCheck } from '@/hooks/useHumanCheck'
+import { HUMAN_CHECK_ACTIONS, humanCheckField, isHumanCheckError } from '@/utils/humanCheck'
 
 const bip39 = require('bip39')
 
@@ -54,6 +57,9 @@ const Onboard = () => {
   const [isloading, setIsLoading] = useState<boolean>(false)
   const [recoveryDownloaded, setRecoveryDownloaded] = useState<boolean>(false)
   const [success, setSuccess] = useState<boolean>(false)
+
+  // The optional human check: only shown if this session hasn't passed it recently
+  const createOrgHumanCheck = useHumanCheck(HUMAN_CHECK_ACTIONS.createOrganisation)
 
   const router = useRouter()
 
@@ -218,16 +224,19 @@ const Onboard = () => {
         const { publicKey, encryptedKeyring, encryptedMnemonic } = await computeAccountKeys()
 
         // Create organisation
-        const result = await createOrganisation({
-          variables: {
-            id: orgId,
-            name: teamName,
-            identityKey: publicKey,
-            wrappedKeyring: encryptedKeyring,
-            wrappedRecovery: encryptedMnemonic,
-          },
-          refetchQueries: [{ query: GetOrganisations }],
-        })
+        const result = await createOrgHumanCheck.protect((token) =>
+          createOrganisation({
+            variables: {
+              id: orgId,
+              name: teamName,
+              identityKey: publicKey,
+              wrappedKeyring: encryptedKeyring,
+              wrappedRecovery: encryptedMnemonic,
+              ...humanCheckField(token),
+            },
+            refetchQueries: [{ query: GetOrganisations }],
+          })
+        )
 
         if (!result.data?.createOrganisation?.organisation) {
           throw new Error('Organisation creation failed. Please try again.')
@@ -310,7 +319,12 @@ const Onboard = () => {
         await toast.promise(handleAccountInit, {
           pending: 'Setting up your account',
           success: 'Account setup complete!',
-          error: 'Failed to set up account',
+          error: {
+            render: ({ data }) =>
+              isHumanCheckError(data)
+                ? 'Please complete the security check, then select Finish again.'
+                : 'Failed to set up account',
+          },
         })
 
         // Only redirect after everything is successful
@@ -396,23 +410,30 @@ const Onboard = () => {
               />
             )}
 
-            <div className="flex justify-between w-full">
-              <div>
-                {step !== 0 && (
-                  <Button variant="secondary" onClick={decrementStep} type="button">
-                    Previous
+            <div>
+              {isRecoveryStep && (
+                <HumanCheck control={createOrgHumanCheck} className="pb-4 sm:ml-auto sm:max-w-xs" />
+              )}
+              <div className="flex justify-between w-full">
+                <div>
+                  {step !== 0 && (
+                    <Button variant="secondary" onClick={decrementStep} type="button">
+                      Previous
+                    </Button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="primary"
+                    type="submit"
+                    isLoading={isloading || loading}
+                    disabled={
+                      (isRecoveryStep && !recoveryDownloaded) || createOrgHumanCheck.awaitingVisitor
+                    }
+                  >
+                    {isRecoveryStep ? 'Finish' : 'Next'}
                   </Button>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="primary"
-                  type="submit"
-                  isLoading={isloading || loading}
-                  disabled={isRecoveryStep && !recoveryDownloaded}
-                >
-                  {isRecoveryStep ? 'Finish' : 'Next'}
-                </Button>
+                </div>
               </div>
             </div>
           </form>
