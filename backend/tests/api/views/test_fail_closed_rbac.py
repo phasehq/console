@@ -82,6 +82,17 @@ _CASES = [
 _EXEMPT = {
     ("api.views.auth", "SecretsTokensView"),
     ("api.views.audit", "PublicAuditLogsView"),
+    # Agent views check their principal and Workflow access; see tests/api/agents.
+    ("api.views.agents.app_secrets", "AgentAppAccessView"),
+    ("api.views.agents.events", "AgentRuntimeEventsView"),
+    ("api.views.agents.management", "AgentRegistryView"),
+    ("api.views.agents.views", "AgentIdentityView"),
+    ("api.views.agents.views", "AgentRequestCancelView"),
+    ("api.views.agents.views", "AgentRequestCollectionView"),
+    ("api.views.agents.views", "AgentRequestDetailView"),
+    ("api.views.agents.views", "AgentRuntimeCapabilitiesView"),
+    ("api.views.agents.views", "AgentRuntimeConfigView"),
+    ("api.views.agents.views", "AgentRuntimeContextView"),
 }
 
 _PERMISSION_HELPERS = [
@@ -250,8 +261,9 @@ def _token_authenticated_views():
                 walk(entry.url_patterns)
             elif isinstance(entry, URLPattern):
                 view_cls = getattr(entry.callback, "view_class", None)
-                if view_cls is not None and PhaseTokenAuthentication in getattr(
-                    view_cls, "authentication_classes", []
+                if view_cls is not None and any(
+                    issubclass(auth_cls, PhaseTokenAuthentication)
+                    for auth_cls in getattr(view_cls, "authentication_classes", [])
                 ):
                     found.add((view_cls.__module__, view_cls.__name__))
 

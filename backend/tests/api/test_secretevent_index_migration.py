@@ -205,6 +205,10 @@ def test_model_matches_the_migrated_state():
         "user": True,
         "service_token": True,
         "service_account": True,
+        # Added later, and left without an index on purpose.
+        "agent": False,
+        "agent_token": False,
+        "agent_workflow": False,
     }
 
 

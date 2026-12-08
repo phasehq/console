@@ -1,15 +1,10 @@
 'use client'
 
-import AppsHomeCard from '@/components/apps/AppsHomeCard'
-import Link from 'next/link'
-import { useContext, use } from 'react'
+import { useContext } from 'react'
 import { organisationContext } from '@/contexts/organisationContext'
-import MembersHomeCard from '@/components/users/MembersHomeCard'
-import IntegrationsHomeCard from '@/components/syncing/IntegrationsHomeCard'
 import { GetStarted } from '@/components/dashboard/GetStarted'
 
-export default function AppsHome(props: { params: Promise<{ team: string }> }) {
-  const params = use(props.params)
+export default function AppsHome() {
   const { activeOrganisation: organisation } = useContext(organisationContext)
 
   return (
@@ -26,24 +21,6 @@ export default function AppsHome(props: { params: Promise<{ team: string }> }) {
                 <GetStarted organisation={organisation} />
               </div>
             )}
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3 sm:gap-4 lg:gap-6">
-              {organisation && (
-                <Link href={`/${params.team}/apps`}>
-                  <AppsHomeCard organisation={organisation} />
-                </Link>
-              )}
-              {organisation && (
-                <Link href={`/${params.team}/access/members`}>
-                  <MembersHomeCard organisation={organisation} />
-                </Link>
-              )}
-              {organisation && (
-                <Link href={`/${params.team}/integrations/syncs`}>
-                  <IntegrationsHomeCard organisation={organisation} />
-                </Link>
-              )}
-            </div>
           </div>
         </div>
       </div>

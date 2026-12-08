@@ -8,6 +8,14 @@ from django.core.exceptions import ObjectDoesNotExist
 from api.views.roles import PublicRolesView, PublicRoleDetailView
 
 
+@pytest.fixture(autouse=True)
+def _no_agent_tokens():
+    """These tests stand mocks in for the database, where there is no Agent
+    token to retire."""
+    with patch("api.views.roles.retire_unusable_agent_tokens", return_value=0):
+        yield
+
+
 # ────────────────────────────────────────────────────────────────────
 # Auto-patch IsIPAllowed for all tests in this module
 # ────────────────────────────────────────────────────────────────────

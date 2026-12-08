@@ -9,38 +9,56 @@ from api.utils.secrets import (
     decompose_path_and_key,
     decrypt_secret_value,
     get_referenced_environment_ids,
-    CROSS_APP_ENV_PATTERN,
-    CROSS_ENV_PATTERN,
-    LOCAL_REF_PATTERN,
+    split_references,
+    _REFERENCE_BODY_PATTERN,
+    _classify_reference,
 )
 
 
 # --- reference pattern matching ---
 # A dot-less local ref placed before a dotted ref must not make the dotted
-# pattern span across the local ref's braces (regression for combined refs
+# ref span across the local ref's braces (regression for combined refs
 # like "${LOCAL}+${env.KEY}").
+
+
+def _references(kind, value):
+    """The references of one kind the scan finds in a value: (app, env, key)
+    for "app", (env, key) for "env" and the key for "local"."""
+    found = []
+    for body in _REFERENCE_BODY_PATTERN.findall(value):
+        reference = _classify_reference(body)
+        if reference is not None and reference[0] == kind:
+            found.append(reference[1] if kind == "local" else reference[1:])
+    return found
 
 
 def test_reference_patterns_do_not_span_adjacent_references():
     # local then cross-env: cross-env must match ONLY the dotted ref
-    assert CROSS_ENV_PATTERN.findall("${LOCAL}+${staging.HOST}") == [
-        ("staging", "HOST")
-    ]
+    assert _references("env", "${LOCAL}+${staging.HOST}") == [("staging", "HOST")]
+    assert split_references("${LOCAL}+${staging.HOST}") == ([], ["staging"], True)
     # local then cross-app: cross-app must match ONLY the dotted ref
-    assert CROSS_APP_ENV_PATTERN.findall("${LOCAL}+${backend::prod.KEY}") == [
+    assert _references("app", "${LOCAL}+${backend::prod.KEY}") == [
         ("backend", "prod", "KEY")
     ]
-    # local pattern must not swallow the dotted ref that follows it
-    assert LOCAL_REF_PATTERN.findall("${A}+${staging.HOST}") == ["A"]
+    assert split_references("${LOCAL}+${backend::prod.KEY}") == (
+        [("backend", "prod")],
+        [],
+        True,
+    )
+    # a local ref must not swallow the dotted ref that follows it
+    assert _references("local", "${A}+${staging.HOST}") == ["A"]
     # all three types combined in one value resolve to three distinct matches
     combo = "${L2}|${prod.DB}|${app::prod.KEY}"
-    assert LOCAL_REF_PATTERN.findall(combo) == ["L2"]
-    assert CROSS_ENV_PATTERN.findall(combo) == [("prod", "DB")]
-    assert CROSS_APP_ENV_PATTERN.findall(combo) == [("app", "prod", "KEY")]
+    assert _references("local", combo) == ["L2"]
+    assert _references("env", combo) == [("prod", "DB")]
+    assert _references("app", combo) == [("app", "prod", "KEY")]
+    assert split_references(combo) == ([("app", "prod")], ["prod"], True)
     # folder-qualified keys (containing "/") still resolve
-    assert CROSS_ENV_PATTERN.findall("${prod./db/KEY}") == [("prod", "/db/KEY")]
+    assert _references("env", "${prod./db/KEY}") == [("prod", "/db/KEY")]
     # double-brace (Railway) syntax is still ignored
-    assert LOCAL_REF_PATTERN.findall("${{RAILWAY}}") == []
+    for kind in ("local", "env", "app"):
+        assert _references(kind, "${{RAILWAY}}") == []
+    assert split_references("${{RAILWAY}}") == ([], [], False)
 
 
 @pytest.fixture

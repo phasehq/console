@@ -140,6 +140,9 @@ class SecretEventLogSource(LogSource):
             "service_token",
             "service_account",
             "service_account_token",
+            "agent",
+            "agent_token",
+            "agent_workflow",
         )
 
     def serialize(self, event, organisation):

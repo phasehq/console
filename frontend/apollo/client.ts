@@ -223,6 +223,12 @@ export const graphQlClient = new ApolloClient({
       KeyMap: {
         keyFields: ['id', 'keyName'], // composite key
       },
+      // The Agent on a secret event carries the Workflow and token of that event. Its ID is
+      // the Agent's, the same on every event, so it is kept with its event and not as one
+      // shared entry, where every row would show one row's Workflow and token.
+      SecretEventAgentType: {
+        keyFields: false,
+      },
       // A list from the server is complete, so replace the cached one. That is
       // Apollo's default, but without a policy it warns when a row has left.
       AppType: {

@@ -223,6 +223,8 @@ class TestPublicSecretsPutRecordsOverridelessUpdates:
         self.app = _make_app(org=self.org, sse_enabled=True)
         self.env = _make_env(app=self.app)
 
+    # The writes run in a transaction.
+    @pytest.mark.django_db
     @patch("api.views.secrets.SecretSerializer")
     @patch(
         "api.views.secrets.get_environment_crypto_context",
@@ -272,7 +274,7 @@ class TestPublicSecretsPutRejectsBatchBeforeWriting:
     """Regression: a bulk PUT must not commit earlier secrets before it
     discovers a later one it has to reject. E2EESecretsView.put resolves every
     secret first for exactly this reason; PublicSecretsView.put saved as it
-    iterated, and there is no transaction in this view, so an early return
+    iterated, and there was no transaction in this view, so an early return
     committed rather than rolled back."""
 
     @pytest.fixture(autouse=True)
@@ -636,6 +638,8 @@ class TestE2EESecretsDeleteEnvScoping:
 # ════════════════════════════════════════════════════════════════════
 
 
+# The writes run in a transaction.
+@pytest.mark.django_db
 @pytest.mark.parametrize("principal", ["User", "ServiceAccount"])
 class TestPublicSecretsResponseAccount:
     @pytest.fixture(autouse=True)

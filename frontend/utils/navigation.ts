@@ -1,6 +1,7 @@
 import { startCase } from 'lodash'
 import { AppType } from '@/apollo/graphql'
 import { isUUID } from '@/utils/copy'
+import { agentsPath } from '@/utils/agents/routes'
 
 export type NavigationItem = {
   label: string
@@ -39,10 +40,10 @@ export const ACCESS_PAGES: SectionPage[] = [
 ]
 
 export const getIntegrationPages = (canReadLogStreams: boolean): SectionPage[] => [
+  { name: 'Integrations', link: '' },
   { name: 'Syncs', link: 'syncs' },
   { name: 'Dynamic Secrets', link: 'dynamic-secrets' },
   ...(canReadLogStreams ? [{ name: 'Log Streams', link: 'log-streams' }] : []),
-  { name: 'Third-party credentials', link: 'credentials' },
 ]
 
 export const generateBreadcrumbs = (ctx: NavigationContext): NavigationItem[] => {
@@ -85,6 +86,26 @@ export const generateBreadcrumbs = (ctx: NavigationContext): NavigationItem[] =>
   const breadcrumbs: NavigationItem[] = [
     { label: team ?? '', href: `/${team}`, isLink: Boolean(team) },
   ]
+
+  if (context === 'agents') {
+    breadcrumbs.push({
+      label: 'Agents',
+      href: page && team ? agentsPath(team) : undefined,
+      isLink: Boolean(page && team),
+    })
+    if (page) {
+      breadcrumbs.push({
+        label: isUUID(page) ? 'Agent' : page,
+        isLink: false,
+      })
+    }
+    return breadcrumbs
+  }
+
+  if (context === 'requests') {
+    breadcrumbs.push({ label: 'Change Requests', isLink: false })
+    return breadcrumbs
+  }
 
   if (activeApp) {
     // App name should only be clickable if we're not at the app home
