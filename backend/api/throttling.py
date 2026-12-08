@@ -72,3 +72,15 @@ class PlanBasedRateThrottle(SimpleRateThrottle):
         if not CLOUD_HOSTED:
             return settings.PLAN_RATE_LIMITS["DEFAULT"]
         return settings.PLAN_RATE_LIMITS.get(plan, settings.PLAN_RATE_LIMITS["DEFAULT"])
+
+
+class ClientIPRateThrottle(SimpleRateThrottle):
+    """Limits requests per client IP, as `get_client_ip` determines it, rather
+    than DRF's default, which keys on the whole X-Forwarded-For header.
+    Subclasses set `scope` and `rate`."""
+
+    def get_cache_key(self, request, view):
+        from api.utils.access.ip import get_client_ip
+
+        ident = get_client_ip(request) or "unknown"
+        return self.cache_format % {"scope": self.scope, "ident": ident}

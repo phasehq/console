@@ -183,6 +183,9 @@ const errorLink = onError(({ graphQLErrors, networkError, operation }) => {
         return
       }
 
+      // The form that sent it shows the human check and its message
+      if (code === 'HUMAN_CHECK_REQUIRED' || code === 'HUMAN_CHECK_FAILED') return
+
       if (code === 'REAUTH_REQUIRED' || isReauthError(err.message)) {
         // Fresh-session gate: own the handling here so every reauth-gated
         // mutation behaves the same (avoid a loop if already on /login).
