@@ -79,7 +79,7 @@ jobs:
         with:
           context: ./backend
           platforms: ${{ matrix.platform }}
-          outputs: type=image,"name=phasehq/backend-staging,ghcr.io/${{ github.repository }}/backend-staging",push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,"name=phasehq/backend-staging,ghcr.io/phasehq/console/backend-staging",push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=backend-${{ matrix.arch }}
           cache-to: type=gha,scope=backend-${{ matrix.arch }},mode=max
 
@@ -138,8 +138,8 @@ jobs:
         working-directory: ${{ runner.temp }}/digests
         run: |
           docker buildx imagetools create \
-            -t ghcr.io/${{ github.repository }}/backend-staging:${{ inputs.version }} \
-            $(printf 'ghcr.io/${{ github.repository }}/backend-staging@sha256:%s ' *)
+            -t ghcr.io/phasehq/console/backend-staging:${{ inputs.version }} \
+            $(printf 'ghcr.io/phasehq/console/backend-staging@sha256:%s ' *)
 
   # --- Release path: existing buildx flow (unchanged) ---
 
@@ -174,7 +174,7 @@ jobs:
         id: meta
         run: |
           echo "DOCKER_TAGS=phasehq/backend:${{ inputs.version }},phasehq/backend:latest" >> $GITHUB_ENV
-          echo "GHCR_TAGS=ghcr.io/${{ github.repository }}/backend:${{ inputs.version }},ghcr.io/${{ github.repository }}/backend:latest" >> $GITHUB_ENV
+          echo "GHCR_TAGS=ghcr.io/phasehq/console/backend:${{ inputs.version }},ghcr.io/phasehq/console/backend:latest" >> $GITHUB_ENV
 
       - name: Build and push
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
