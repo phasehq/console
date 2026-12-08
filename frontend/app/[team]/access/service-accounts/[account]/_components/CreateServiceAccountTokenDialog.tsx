@@ -311,10 +311,12 @@ const CreateServiceAccountTokenDialog = forwardRef(
                             <Button variant="secondary">View Docs</Button>
                           </Link>
                         </div>
-                        <CliCommand
-                          prefix="curl"
-                          command={`--request GET --url '${getApiHost()}/v1/secrets/?app_id=\${appId}&env=development' --header 'Authorization: Bearer ${apiSAToken}'`}
-                        />
+                        <div className="ph-no-capture">
+                          <CliCommand
+                            prefix="curl"
+                            command={`--request GET --url '${getApiHost()}/v1/secrets/?app_id=\${appId}&env=development' --header 'Authorization: Bearer ${apiSAToken}'`}
+                          />
+                        </div>
                       </div>
                     </div>
                   </Tab.Panel>

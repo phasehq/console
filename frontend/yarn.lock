@@ -1849,25 +1849,28 @@
   resolved "https://registry.npmjs.org/@pkgr/core/-/core-0.1.1.tgz"
   integrity sha512-cq8o4cWH0ibXh9VGi5P20Tu9XF/0fFXl9EUinr9QfTM7a7p0oTA4iJRCQWppXR1Pg8dSM0UCItCkPwsk9qWWYA==
 
-"@posthog/browser-common@^0.9.0":
-  version "0.9.0"
-  resolved "https://registry.yarnpkg.com/@posthog/browser-common/-/browser-common-0.9.0.tgz#329c5de42123aaafa4953f2ebde6bbd4e44aabe1"
-  integrity sha512-EWoVzs1vVY7ihpn8yOjj3jyjriHUEEMVSBNL/TW3hk09fTriWRe76vJXrRg0G0yjTYxHmtlSkNn4mOV24ZEzzA==
+"@posthog/browser-common@^0.15.8":
+  version "0.15.8"
+  resolved "https://registry.yarnpkg.com/@posthog/browser-common/-/browser-common-0.15.8.tgz#250d029a16725ca7b22be9396a30eb2d727f4ec7"
+  integrity sha512-tG0obJQcMmyIRloqylxM9BuE5FAkhjKYveG/HIiv8zvnvBLgBDaKQ+Hl9qlTwPYxduOAdORRI7YxUaVpHUECVQ==
   dependencies:
-    "@posthog/core" "^1.54.2"
-    "@posthog/types" "^1.412.1"
+    "@posthog/core" "^1.71.5"
+    "@posthog/types" "^1.428.1"
+    dompurify "^3.5.0"
+    fflate "^0.4.8"
+    preact "^10.29.3"
 
-"@posthog/core@^1.54.2", "@posthog/core@^1.55.2":
-  version "1.55.2"
-  resolved "https://registry.yarnpkg.com/@posthog/core/-/core-1.55.2.tgz#4599e7d5901b69c0967e5f613bd3d185a29c11a8"
-  integrity sha512-2mYxGbDmTLUs096VbcZqSWo0lrI48/BrX65r54NynxxFq409BOx9w73HxOAtOKZ1vblkdV6/GxQTe7KDcIQidg==
+"@posthog/core@^1.71.5":
+  version "1.71.5"
+  resolved "https://registry.yarnpkg.com/@posthog/core/-/core-1.71.5.tgz#e4150d5d90c9e1d413eb400722766441755f2b00"
+  integrity sha512-Pb4naVWUO6EwdlB1PkBp0sQxQVCTFPCYD1uHIktlIOWbsiwxz85KyHjrGMaj80evf6H4dC7IJXXMQMXi0jInSQ==
   dependencies:
-    "@posthog/types" "^1.412.4"
+    "@posthog/types" "^1.428.1"
 
-"@posthog/types@^1.412.1", "@posthog/types@^1.412.4":
-  version "1.412.4"
-  resolved "https://registry.yarnpkg.com/@posthog/types/-/types-1.412.4.tgz#169da1c1a55275a27dd318b038c2e627179858e0"
-  integrity sha512-Q7lV9O9TbLngjOYw1ucm3bS3tn48xb1B4ZQdDy8gv7yfKe99hCTeWYG4xZ36nJM80VxpTF9TriiJt5hngDOkBg==
+"@posthog/types@^1.428.1":
+  version "1.428.1"
+  resolved "https://registry.yarnpkg.com/@posthog/types/-/types-1.428.1.tgz#c25f7361b32c0ec8498e3624e4d7a015a2f99da7"
+  integrity sha512-Aq35UVDX/fUIlsfIYtau18Rn10ZCcNy9fEwkED6GfsvCjYn+VGE1EtXj/qZN+3RmBkltBxRAzNw2XTXgxuXD7Q==
 
 "@react-aria/focus@^3.20.2":
   version "3.22.1"
@@ -3821,10 +3824,17 @@ domexception@^4.0.0:
   dependencies:
     webidl-conversions "^7.0.0"
 
-dompurify@^3.3.1, dompurify@^3.4.13:
+dompurify@^3.3.1:
   version "3.4.17"
   resolved "https://registry.yarnpkg.com/dompurify/-/dompurify-3.4.17.tgz#074bbb24eaa419535ac19ffe7f663104b0e1543d"
   integrity sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==
+  optionalDependencies:
+    "@types/trusted-types" "^2.0.7"
+
+dompurify@^3.5.0:
+  version "3.5.1"
+  resolved "https://registry.yarnpkg.com/dompurify/-/dompurify-3.5.1.tgz#554f0ec067e61a0952c4d922e4a89b0809331558"
+  integrity sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==
   optionalDependencies:
     "@types/trusted-types" "^2.0.7"
 
@@ -7373,16 +7383,16 @@ postcss@8.5.23, postcss@^8.4.23, postcss@^8.4.33:
     picocolors "^1.1.1"
     source-map-js "^1.2.1"
 
-posthog-js@^1.434.13:
-  version "1.434.13"
-  resolved "https://registry.yarnpkg.com/posthog-js/-/posthog-js-1.434.13.tgz#55f9b25e9daafe0fa6786d22ff9898824a98f725"
-  integrity sha512-xqY2Pk7+aLBgS2z5bQXfEBh3kacrK/VwHhCSuAzr2mJ2RCoqGU+WuP7U5weH0pFzhhAsZ6HGHUVlq+JiaTcpqQ==
+posthog-js@^1.457.14:
+  version "1.457.14"
+  resolved "https://registry.yarnpkg.com/posthog-js/-/posthog-js-1.457.14.tgz#b021ab2e40ac8801221feecb7462e06409904bf3"
+  integrity sha512-O7KS5dcFgqUcu9aUrgppW1DfwCXHcHvRi64O4xVJ/BaM14iAIZLtVEf7eM6aZyP0uKfn4RRMI8pZv4azToXhjw==
   dependencies:
-    "@posthog/browser-common" "^0.9.0"
-    "@posthog/core" "^1.55.2"
-    "@posthog/types" "^1.412.4"
+    "@posthog/browser-common" "^0.15.8"
+    "@posthog/core" "^1.71.5"
+    "@posthog/types" "^1.428.1"
     core-js "^3.49.0"
-    dompurify "^3.4.13"
+    dompurify "^3.5.0"
     fflate "^0.4.8"
     preact "^10.29.3"
     query-selector-shadow-dom "^1.0.1"
