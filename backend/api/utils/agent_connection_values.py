@@ -43,6 +43,8 @@ MAX_SEALED_VALUE_LENGTH = 1_048_576
 MAX_WRAPPED_KEY_LENGTH = 512
 
 _KEY = re.compile(r"^[0-9a-f]{64}$")
+# Control characters other than tab, which no header or query value can carry.
+_UNSENDABLE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 
 
 class SealedValueError(ValueError):
@@ -267,12 +269,17 @@ def _set_value(connection, sealed_value, definition, member, *, private_key=None
     if private_key is None and server_readable(connection):
         private_key = _connection_private_key(connection)
     if private_key is not None:
-        _refuse_agent_visible_secrets(
-            _read_sealed_value(
-                ciphertext, private_key, connection.encryption_public_key, definition
-            ),
-            definition,
+        fields = _read_sealed_value(
+            ciphertext, private_key, connection.encryption_public_key, definition
         )
+        # Checked on write only, so a value stored before still releases.
+        for name, value in fields.items():
+            if _UNSENDABLE.search(value):
+                raise SealedValueError(
+                    f"Secret field {name} must not contain line breaks or control "
+                    "characters"
+                )
+        _refuse_agent_visible_secrets(fields, definition)
     connection.sealed_value = ciphertext
     connection.value_revision += 1
     connection.value_updated_at = timezone.now()

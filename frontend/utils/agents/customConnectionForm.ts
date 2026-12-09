@@ -146,6 +146,11 @@ const REFUSED_HEADERS = new Set([
   'upgrade',
   'te',
   'trailer',
+  // The proxy strips, refuses or rewrites these, so a secret there never arrives.
+  'keep-alive',
+  'proxy-authenticate',
+  'expect',
+  'accept-encoding',
 ])
 
 const RESERVED_ENVIRONMENT_NAMES = new Set([
@@ -497,6 +502,9 @@ export const buildCustomConnectionDefinition = (form: CustomConnectionForm): Bui
           `${key}:username`,
           'To export the username, use only letters, digits, dots, underscores, @, + or hyphens.'
         )
+        usernameOk = false
+      } else if (usernameOk && username.includes(':')) {
+        invalid(`${key}:username`, "A Basic authentication username cannot contain ':'.")
         usernameOk = false
       }
       if (usernameOk) {

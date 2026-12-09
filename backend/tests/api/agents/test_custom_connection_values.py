@@ -15,7 +15,12 @@ from api.models import (
     AuditEvent,
 )
 from api.utils.agent_access import end_connection_access
-from api.utils.agent_connection_values import SealedValueError, ensure_agent_key_copy
+from api.utils.agent_connection_values import (
+    SealedValueError,
+    ensure_agent_key_copy,
+    open_value_with_server_copy,
+    server_key_copy_for_release,
+)
 from api.utils.agents import create_agent_with_default_workflow, create_agent_workflow
 from api.utils.crypto import decrypt_asymmetric, encrypt_asymmetric
 from backend.graphene.agents.mutations import (
@@ -286,6 +291,57 @@ def test_sealed_values_at_the_size_limits_are_accepted(space):
     )
 
     assert _stored_value(connection)["fields"] == fields
+
+
+_UNSENDABLE_SECRETS = ["abcdefgh\r\nX-Extra: 1", "abcdefgh\n", "abcd\x01efgh", "abcdefgh\x7f"]
+
+
+@pytest.mark.parametrize("secret", _UNSENDABLE_SECRETS)
+def test_a_secret_a_request_cannot_carry_is_refused_when_written(space, secret):
+    message = "Secret field token must not contain line breaks or control characters"
+    keys = new_keys()
+    fields = {**SECRETS, "token": secret}
+
+    with pytest.raises(GraphQLError, match=message) as failure:
+        _create(
+            space, keys=keys, sealed_value=seal(definition(), keys.public_key, fields=fields)
+        )
+    assert secret not in str(failure.value)
+
+    connection = _create(space)
+    with pytest.raises(GraphQLError, match=message):
+        UpdateCustomAgentConnectionMutation.mutate(
+            None,
+            space.info,
+            connection_id=connection.id,
+            sealed_value=seal(definition(), connection.encryption_public_key, fields=fields),
+        )
+    assert _stored_value(connection)["fields"] == SECRETS
+
+
+def test_a_secret_with_a_tab_is_accepted(space):
+    keys = new_keys()
+    fields = {**SECRETS, "token": "abcd\tefgh"}
+
+    connection = _create(
+        space, keys=keys, sealed_value=seal(definition(), keys.public_key, fields=fields)
+    )
+
+    assert _stored_value(connection)["fields"] == fields
+
+
+def test_a_stored_secret_with_a_control_character_is_still_released(space):
+    connection = _create(space)
+    fields = {**SECRETS, "token": "abcd\x01efgh"}
+    AgentConnection.objects.filter(pk=connection.pk).update(
+        sealed_value=seal(definition(), connection.encryption_public_key, fields=fields)
+    )
+
+    released = open_value_with_server_copy(
+        server_key_copy_for_release(connection.id), definition()
+    )
+
+    assert released == fields
 
 
 def _leaky(place, secret):

@@ -65,6 +65,11 @@ _REFUSED_HEADERS = frozenset(
         "upgrade",
         "te",
         "trailer",
+        # The proxy strips, refuses or rewrites these, so a secret there never arrives.
+        "keep-alive",
+        "proxy-authenticate",
+        "expect",
+        "accept-encoding",
     }
 )
 _RESERVED_ENVIRONMENT_NAMES = frozenset(
@@ -460,6 +465,16 @@ def _validate_injections(value, fields, location):
                 "identifier",
                 f"{injection_location}.usernameField",
             )
+            username = next(
+                field["value"]
+                for field in fields
+                if field["name"] == injection["usernameField"]
+            )
+            if ":" in username:
+                raise DefinitionError(
+                    f"{injection_location}.usernameField: an HTTP Basic username "
+                    "cannot contain ':'"
+                )
         else:
             header = None
             name = _text(raw["name"], f"{injection_location}.name")

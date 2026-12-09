@@ -340,6 +340,20 @@ describe('the form mirrors the server validation', () => {
     expect(issuesOf(basic('alice smith', ''))).toEqual([])
   })
 
+  test('refuses a Basic authentication username with a colon', () => {
+    const basic = (username: string) => {
+      const form = withPreset(formWith({}), 'basic')
+      form.credentials[0] = { ...form.credentials[0], username }
+      return form
+    }
+    for (const username of ['ali:ce', ':', 'a:'])
+      expect(issuesOf(basic(username))).toEqual([
+        "A Basic authentication username cannot contain ':'.",
+      ])
+    for (const username of ['alice@example.com', 'ali-ce', 'domain\\user'])
+      expect(issuesOf(basic(username))).toEqual([])
+  })
+
   test('accepts an ordinary environment name and refuses a duplicate', () => {
     expect(environmentNameProblem('EXAMPLE_API_KEY')).toBe('')
     expect(environmentNameProblem('API2_KEY')).toBe('')
@@ -366,6 +380,9 @@ describe('the form mirrors the server validation', () => {
     expect(issuesOf(headers(['Proxy-Authorization']))).toEqual([
       'The Proxy-Authorization header cannot be set.',
     ])
+    for (const name of ['Keep-Alive', 'proxy-authenticate', 'Expect', 'ACCEPT-ENCODING'])
+      expect(issuesOf(headers([name]))).toEqual([`The ${name} header cannot be set.`])
+    expect(issuesOf(headers(['Accept', 'X-Expect', 'X-Keep-Alive']))).toEqual([])
     expect(issuesOf(headers(['X Api Key']))).toEqual(['Enter a valid HTTP header name.'])
     expect(issuesOf(headers(['X-Key', 'x-key']))).toEqual([
       'The x-key header is already set by another row.',

@@ -232,6 +232,8 @@ export const utf8ByteLength = (value: string) => {
 }
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/
+// Control characters other than tab, which no header or query value can carry.
+const UNSENDABLE = /[\u0000-\u0008\u000a-\u001f\u007f]/
 
 /**
  * Why a secret value would be refused, or '' when it is acceptable. The
@@ -243,6 +245,8 @@ export const secretValueProblem = (
 ): string => {
   if (value.includes('\u0000') || LONE_SURROGATE.test(value))
     return 'The secret contains characters that cannot be stored.'
+  if (UNSENDABLE.test(value))
+    return 'The secret contains line breaks or control characters, which a request cannot carry.'
   const bytes = utf8ByteLength(value)
   if (bytes < HTTP_LIMITS.secretMinBytes)
     return `The secret must be at least ${HTTP_LIMITS.secretMinBytes} bytes long.`

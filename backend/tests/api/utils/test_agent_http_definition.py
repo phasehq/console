@@ -334,6 +334,10 @@ def test_injection_type_is_known():
         "Upgrade",
         "TE",
         "Trailer",
+        "Keep-Alive",
+        "proxy-authenticate",
+        "Expect",
+        "ACCEPT-ENCODING",
         "X Api Key",
         "X-Api-Key:",
         "X-Api\r\nKey",
@@ -343,6 +347,26 @@ def test_injection_type_is_known():
 )
 def test_header_names_are_tokens_and_never_hop_by_hop(name):
     _refused(_edit(("injections", _HEADER, "name"), name), "name")
+
+
+@pytest.mark.parametrize("name", ["Accept", "X-Expect", "X-Keep-Alive"])
+def test_a_header_named_like_one_the_proxy_strips_can_be_set(name):
+    checked = validate_definition(_edit(("injections", _HEADER, "name"), name))
+    assert checked["injections"][_HEADER]["name"] == name
+
+
+@pytest.mark.parametrize("username", ["ali:ce", ":", "a:"])
+def test_a_basic_username_cannot_contain_a_colon(username):
+    _refused(
+        _edit(("fields", _USERNAME, "value"), username),
+        r"injections\[2\]\.usernameField: an HTTP Basic username cannot contain ':'",
+    )
+
+
+def test_an_identifier_outside_basic_authentication_may_contain_a_colon():
+    edited = _definition()
+    edited["fields"].append({"name": "org", "kind": "identifier", "value": "org:42"})
+    assert validate_definition(edited)["fields"][-1]["value"] == "org:42"
 
 
 @pytest.mark.parametrize(
