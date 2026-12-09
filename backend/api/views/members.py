@@ -337,11 +337,12 @@ class PublicMemberDetailView(APIView):
                 )
 
         old_role_name = member.role.name
-        member.role = new_role
-        member.save()
-        # Tokens the member minted under the old role and cannot use under the
-        # new one are retired now, so no later change brings them back.
-        retire_unusable_agent_tokens(member=member)
+        with transaction.atomic():
+            member.role = new_role
+            member.save()
+            # Tokens the member minted under the old role and cannot use under
+            # the new one are retired now, so no later change brings them back.
+            retire_unusable_agent_tokens(member=member)
 
         actor_type, actor_id, actor_meta = get_actor_info(request)
         ip_address, user_agent = get_resolver_request_meta(request)

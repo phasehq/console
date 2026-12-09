@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from nacl.encoding import RawEncoder
 from nacl.hash import blake2b
@@ -200,6 +201,8 @@ def retire_unusable_agent_tokens(*, member=None, role=None, agent_id=None):
     a second time: the member mints a new one. Returns how many were retired.
     """
 
+    from api.utils.agent_runtime import move_config_generation
+
     tokens = AgentToken.objects.filter(
         deleted_at__isnull=True, created_by__isnull=False
     ).select_related("created_by__role", "workflow__agent")
@@ -210,8 +213,8 @@ def retire_unusable_agent_tokens(*, member=None, role=None, agent_id=None):
     if agent_id is not None:
         tokens = tokens.filter(workflow__agent_id=agent_id)
 
-    retired = 0
     decided = set()
+    unusable = set()
     for token in tokens:
         key = (token.created_by_id, token.workflow_id)
         if key in decided:
@@ -220,10 +223,21 @@ def retire_unusable_agent_tokens(*, member=None, role=None, agent_id=None):
         if not account_can_access_workflow(
             token.created_by, token.workflow, "create", resource="AgentSessions"
         ):
-            retired += retire_member_agent_authentication(
-                member_id=token.created_by_id, workflow_id=token.workflow_id
-            )
-    return retired
+            unusable.add(key)
+    if not unusable:
+        return 0
+
+    # Every Workflow at once, in key order, as a member removal locks them.
+    move_config_generation({workflow_id for _, workflow_id in unusable})
+    pairs = Q()
+    for member_id, workflow_id in unusable:
+        pairs |= Q(created_by_id=member_id, workflow_id=workflow_id)
+    now = timezone.now()
+    return AgentToken.objects.filter(pairs, deleted_at__isnull=True).update(
+        deleted_at=now,
+        updated_at=now,
+        wrapped_key_share="",
+    )
 
 
 @transaction.atomic

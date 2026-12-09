@@ -800,11 +800,12 @@ class UpdateOrganisationMemberRole(graphene.Mutation):
 
         old_role_name = org_member.role.name
 
-        org_member.role = new_role
-        org_member.save()
-        # Tokens the member minted under the old role and cannot use under the
-        # new one are retired now, so no later change brings them back.
-        retire_unusable_agent_tokens(member=org_member)
+        with transaction.atomic():
+            org_member.role = new_role
+            org_member.save()
+            # Tokens the member minted under the old role and cannot use under
+            # the new one are retired now, so no later change brings them back.
+            retire_unusable_agent_tokens(member=org_member)
 
         actor_type, actor_id, actor_metadata = get_actor_info_from_graphql(info, organisation=org_member.organisation)
         ip_address, user_agent = get_resolver_request_meta(info.context)

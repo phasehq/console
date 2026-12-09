@@ -1,6 +1,7 @@
 """An Agent token whose creator lost the access it needs is retired then, so
 nothing that gives the access back makes it work again."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +18,7 @@ from api.models import (
 )
 from api.utils.agents import retire_unusable_agent_tokens
 from api.utils.rest import get_agent_token
+from api.views.members import PublicMemberDetailView
 from api.views.roles import PublicRoleDetailView
 from backend.graphene.agents.mutations import (
     AssignAgentMemberMutation,
@@ -108,6 +110,42 @@ ROLE_UPDATES = pytest.mark.parametrize(
 )
 
 
+def _change_member_role_over_rest(actor, member, role, *, fails=False):
+    request = APIRequestFactory().put(
+        f"/public/v1/members/{member.id}/", {"role_id": str(role.id)}, format="json"
+    )
+    force_authenticate(
+        request,
+        user=actor.user,
+        token={
+            "auth_type": "User",
+            "org_member": actor,
+            "service_account": None,
+            "organisation": actor.organisation,
+            "org_only": True,
+        },
+    )
+    response = PublicMemberDetailView.as_view()(request, member_id=member.id)
+    assert response.status_code == (500 if fails else 200)
+
+
+def _change_member_role_over_graphql(actor, member, role, *, fails=False):
+    with pytest.raises(RuntimeError) if fails else nullcontext():
+        UpdateOrganisationMemberRole.mutate(
+            None, _info(actor), member_id=member.id, role_id=role.id
+        )
+
+
+MEMBER_ROLE_CHANGES = pytest.mark.parametrize(
+    "change_role, retire_path",
+    [
+        (_change_member_role_over_rest, "api.views.members"),
+        (_change_member_role_over_graphql, "backend.graphene.mutations.organisation"),
+    ],
+    ids=["rest", "graphql"],
+)
+
+
 @pytest.fixture
 def setup(db):
     organisation = Organisation.objects.create(
@@ -171,6 +209,40 @@ def test_a_demoted_admins_token_is_retired_and_assignment_does_not_revive_it(set
     assert not _works(minted)
     # A token minted after the assignment is the one that works.
     assert _works(_mint(setup.admin, setup.agent, setup.workflow, name="new laptop"))
+
+
+@pytest.mark.django_db
+@MEMBER_ROLE_CHANGES
+def test_a_role_change_whose_token_retirement_fails_keeps_the_old_role(
+    setup, monkeypatch, change_role, retire_path
+):
+    minted = _mint(setup.admin, setup.agent, setup.workflow)
+
+    def retirement_fails(**kwargs):
+        raise RuntimeError("retirement failed")
+
+    monkeypatch.setattr(
+        f"{retire_path}.retire_unusable_agent_tokens", retirement_fails
+    )
+    change_role(setup.owner, setup.admin, setup.developer_role, fails=True)
+
+    assert OrganisationMember.objects.get(id=setup.admin.id).role.managed_key == "admin"
+    assert _live(minted)
+
+
+@pytest.mark.django_db
+@MEMBER_ROLE_CHANGES
+def test_a_role_change_retires_the_tokens_the_new_role_cannot_use(
+    setup, change_role, retire_path
+):
+    minted = _mint(setup.admin, setup.agent, setup.workflow)
+
+    change_role(setup.owner, setup.admin, setup.developer_role)
+
+    member = OrganisationMember.objects.get(id=setup.admin.id)
+    assert member.role.name == setup.developer_role.name
+    assert not _live(minted)
+    assert not _works(minted)
 
 
 @pytest.mark.django_db
