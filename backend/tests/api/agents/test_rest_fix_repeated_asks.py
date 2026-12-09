@@ -24,7 +24,9 @@ from .custom_connections import (
     ask,
     filed,
     for_workflow,
+    grant,
     info,
+    packaged_connection,
     refused,
     use_test_server_keypair,
     workspace,
@@ -142,3 +144,26 @@ def test_an_approval_stops_answering_when_its_grant_runs_out(space):
     )
 
     assert _packaged_setup(space).status_code == 201
+
+
+def _credential_update(space, connection, **extra):
+    return ask(
+        space.client,
+        kind="credential_update",
+        connectionId=str(connection.id),
+        markdown="The AWS credential stopped working.",
+        **extra,
+    )
+
+
+def test_an_approved_credential_update_does_not_answer_the_same_ask_again(space):
+    aws = packaged_connection(space, "aws")
+    grant(space, aws)
+    agent_request = filed(_credential_update(space, aws))
+    _fulfil(space, agent_request, "aws")
+
+    again = _credential_update(space, aws)
+
+    assert again.status_code == 201, again.content
+    assert again.json()["id"] != str(agent_request.id)
+    assert again.json()["status"] == "pending"

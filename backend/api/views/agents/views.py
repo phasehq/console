@@ -248,6 +248,9 @@ def _answers_repeated_ask(agent_request, now):
             # An action changes something a member can undo, so once carried
             # out it answers nothing: the same ask reaches a member again.
             return False
+        if agent_request.kind == AgentRequest.CREDENTIAL_UPDATE:
+            # A credential can stop working again after it was replaced.
+            return False
         # An approval answers only while the access it gave is in force. Once
         # that expires or a member takes it away, the same ask has to reach a
         # member again.
