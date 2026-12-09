@@ -133,6 +133,7 @@ const HEADER_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 const FIELD_NAME = /^[a-z][a-z0-9]{0,31}$/
 const ENVIRONMENT_NAME = /^[A-Z][A-Z0-9_]{0,63}$/
 const DECOY_PREFIX = /^[A-Za-z0-9_-]{0,16}$/
+const EXPORTED_IDENTIFIER = /^[A-Za-z0-9._@+-]{1,256}$/
 
 const REFUSED_HEADERS = new Set([
   'host',
@@ -164,6 +165,23 @@ const RESERVED_ENVIRONMENT_NAMES = new Set([
   'NODE_EXTRA_CA_CERTS',
   'REQUESTS_CA_BUNDLE',
   'CURL_CA_BUNDLE',
+  'JAVA_TOOL_OPTIONS',
+  'SHELLOPTS',
+  'BASHOPTS',
+  'PS1',
+  'PS2',
+  'PS3',
+  'PS4',
+  // The proxy sets these itself and refuses a plan that also sets them.
+  'AWS_CA_BUNDLE',
+  'GRPC_DEFAULT_SSL_ROOTS_FILE_PATH',
+  'NIX_SSL_CERT_FILE',
+  'PIP_CERT',
+  'DENO_CERT',
+  'PGSSLROOTCERT',
+  'PGHOST',
+  'PGPORT',
+  'PGSSLMODE',
   // Names the packaged AWS and PostgreSQL services manage. The server reads
   // these from its service registry and stays the authority on the list.
   'AWS_ACCESS_KEY_ID',
@@ -431,6 +449,13 @@ export const buildCustomConnectionDefinition = (form: CustomConnectionForm): Bui
         usernameOk = false
       }
       const usernameEnvironment = checkEnvironment(`${key}:usernameEnv`, row.usernameEnv)
+      if (usernameOk && usernameEnvironment && !EXPORTED_IDENTIFIER.test(username)) {
+        invalid(
+          `${key}:username`,
+          'To export the username, use only letters, digits, dots, underscores, @, + or hyphens.'
+        )
+        usernameOk = false
+      }
       if (usernameOk) {
         const usernameField = FIELD_NAME.test(row.usernameField)
           ? row.usernameField

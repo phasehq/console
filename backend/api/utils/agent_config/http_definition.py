@@ -51,6 +51,7 @@ _ENVIRONMENT_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _DECOY_PREFIX = re.compile(r"^[A-Za-z0-9_-]{0,16}$")
 _HEADER_TOKEN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_EXPORTED_IDENTIFIER = re.compile(r"^[A-Za-z0-9._@+-]{1,256}$")
 
 _REFUSED_HEADERS = frozenset(
     {
@@ -117,6 +118,21 @@ _RESERVED_ENVIRONMENT_NAMES = frozenset(
         "GOPRIVATE",
         "GOINSECURE",
         "GONOSUMDB",
+        "SHELLOPTS",
+        "BASHOPTS",
+        "PS1",
+        "PS2",
+        "PS3",
+        "PS4",
+        # The proxy sets these itself and refuses a plan that also sets them.
+        "AWS_CA_BUNDLE",
+        "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH",
+        "NIX_SSL_CERT_FILE",
+        "DENO_CERT",
+        "PGSSLROOTCERT",
+        "PGHOST",
+        "PGPORT",
+        "PGSSLMODE",
     }
 )
 _RESERVED_ENVIRONMENT_PREFIXES = (
@@ -329,6 +345,14 @@ def _validate_fields(value, location):
             environment_name = _environment_name(
                 raw["env"], f"{field_location}.env", kind
             )
+            # Every process of the Agent inherits it, so it must not read as code or a URL.
+            if kind == "identifier" and not _EXPORTED_IDENTIFIER.fullmatch(
+                field["value"]
+            ):
+                raise DefinitionError(
+                    f"{field_location}.value: a value exported as {environment_name} "
+                    "can only contain letters, digits, '.', '_', '@', '+' and '-'"
+                )
             if environment_name in environment_names:
                 raise DefinitionError(
                     f"{field_location}.env: duplicate environment name "
