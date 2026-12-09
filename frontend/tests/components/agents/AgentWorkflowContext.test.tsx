@@ -85,6 +85,19 @@ describe('Workflow context', () => {
     expect(container.textContent).toContain('Rohan Verma')
   })
 
+  test('who updated them is shown with an avatar, and no block element sits in a paragraph', async () => {
+    await render(
+      workflow('# Repo', {
+        contextUpdatedAt: '2026-11-14T09:00:00Z',
+        contextUpdatedBy: { id: 'member-1', fullName: 'Ada Lovelace', email: 'ada@example.com' },
+      })
+    )
+
+    // The avatar is a <div>, which a browser moves out of a <p> and React then fails to hydrate.
+    expect(container.querySelector('div.rounded-full')).not.toBeNull()
+    expect(container.querySelectorAll('p div')).toHaveLength(0)
+  })
+
   test('long notes start collapsed and open on request', async () => {
     await render(workflow('line\n'.repeat(40)))
     const toggle = buttonNamed(container, 'Show all')!

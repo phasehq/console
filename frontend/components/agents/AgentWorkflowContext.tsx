@@ -144,14 +144,15 @@ export function WorkflowContext({
             Context
           </h4>
           {workflow.contextUpdatedAt && (
-            <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-2xs text-neutral-500">
+            // Not a paragraph: the member's avatar is a block element.
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-2xs text-neutral-500">
               Updated <AgentTime value={workflow.contextUpdatedAt} />
               {workflow.contextUpdatedBy && (
                 <>
                   by <AgentRequestResolver member={workflow.contextUpdatedBy} />
                 </>
               )}
-            </p>
+            </div>
           )}
         </div>
         {canEdit && <EditContextDialog workflow={workflow} />}
