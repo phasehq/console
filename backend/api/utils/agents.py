@@ -18,6 +18,7 @@ from api.models import (
     AgentWorkflowMembership,
     Organisation,
     OrganisationMember,
+    Role,
 )
 from api.utils.access.permissions import (
     account_can_access_workflow,
@@ -149,11 +150,14 @@ def retire_member_agent_authentication(
     member_id,
     agent_id=None,
     workflow_id=None,
+    workflow_ids=None,
     retired_at=None,
 ):
     """Permanently retire a member's Agent tokens in scope, and move the
     config generation of every Workflow in it on.
 
+    Without an Agent or a Workflow the scope is the whole organisation, whose
+    Workflows ``workflow_ids`` narrows to those the member reaches.
     Membership rows may be reactivated, but tokens must never be: a reassigned
     member needs a new token. Returns how many tokens were retired.
     """
@@ -173,6 +177,8 @@ def retire_member_agent_authentication(
     elif agent_id is not None:
         token_filter["workflow__agent_id"] = agent_id
         workflows = AgentWorkflow.objects.filter(agent_id=agent_id)
+    elif workflow_ids is not None:
+        workflows = AgentWorkflow.objects.filter(id__in=workflow_ids)
     else:
         workflows = AgentWorkflow.objects.filter(
             organisation__in=OrganisationMember.objects.filter(
@@ -245,6 +251,22 @@ def retire_organisation_member_agent_access(member, *, retired_at=None):
     """Retire all Agent access owned by one OrganisationMember."""
 
     now = retired_at or timezone.now()
+    reached = None
+    # The role as it is now, not as the caller read it.
+    role = Role.objects.filter(organisation_members=member.id).first()
+    if not role_has_global_access(role):
+        # Read before the memberships below are ended.
+        reached = list(
+            AgentWorkflowMembership.objects.filter(
+                agent_membership__member_id=member.id, deleted_at__isnull=True
+            )
+            .values_list("workflow_id", flat=True)
+            .union(
+                AgentToken.objects.filter(
+                    created_by_id=member.id, deleted_at__isnull=True
+                ).values_list("workflow_id", flat=True)
+            )
+        )
     AgentWorkflowMembership.objects.filter(
         agent_membership__member_id=member.id,
         deleted_at__isnull=True,
@@ -255,6 +277,7 @@ def retire_organisation_member_agent_access(member, *, retired_at=None):
     ).update(deleted_at=now, updated_at=now)
     return retire_member_agent_authentication(
         member_id=member.id,
+        workflow_ids=reached,
         retired_at=now,
     )
 
