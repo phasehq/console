@@ -8,6 +8,7 @@ query GetAgentMesh($organisationId: ID!) {
     }
     grants {
       id
+      expiresAt
       connection {
         id
         name

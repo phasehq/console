@@ -25,6 +25,7 @@ import {
   FaKey,
   FaLayerGroup,
   FaLock,
+  FaRegClock,
   FaRobot,
   FaSearch,
   FaTimesCircle,
@@ -32,6 +33,7 @@ import {
 import { FaArrowRotateLeft } from 'react-icons/fa6'
 import { Popover } from '@headlessui/react'
 import { agentsPath, requestsPath } from '@/utils/agents/routes'
+import { relativeTimeFromDates } from '@/utils/time'
 import { isCustomConnection } from '@/utils/agents/httpDefinition'
 import { isAppConnection } from '@/utils/agents/appAccess'
 import { AppEnvironments, WithheldApp } from '@/components/agents/WithheldAsset'
@@ -59,6 +61,7 @@ import {
   byRequestDeadline,
   chipMeshModel,
   filterMeshModel,
+  meshEdgeMiddle,
   meshEdgePath,
   meshFilterOptions,
   meshFocusKeys,
@@ -89,6 +92,42 @@ const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ?
 const edgeTitle = (edge: MeshEdge) => plural(edge.grantCount, 'grant')
 
 type MeasuredEdge = { edge: MeshEdge; path: string; from: MeshPoint; to: MeshPoint }
+
+/** A clock on a connector whose access ends, saying when on hover. */
+function EdgeExpiry({
+  at,
+  expiresAt,
+  now,
+  dimmed,
+}: {
+  at: MeshPoint
+  expiresAt: string
+  now: number
+  dimmed: boolean
+}) {
+  // The board redraws only when its data changes, so the hover reads the clock again.
+  const [hoveredAt, setHoveredAt] = useState<number | null>(null)
+  const end = new Date(expiresAt)
+  const moment = hoveredAt ?? now
+  return (
+    <span
+      data-mesh-expiry
+      style={{ left: at.x, top: at.y }}
+      onMouseEnter={() => setHoveredAt(Date.now())}
+      onMouseLeave={() => setHoveredAt(null)}
+      className={clsx(
+        'group pointer-events-auto absolute flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-neutral-200 text-emerald-600 ring-1 ring-emerald-500/70 transition-opacity duration-150 hover:z-10 dark:bg-neutral-900 dark:text-emerald-400',
+        dimmed ? 'opacity-10' : 'opacity-100'
+      )}
+    >
+      <FaRegClock className="h-2.5 w-2.5" />
+      <span className="pointer-events-none absolute bottom-full left-1/2 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded bg-neutral-900 px-1.5 py-0.5 text-2xs font-medium text-neutral-100 opacity-0 shadow transition-opacity duration-150 group-hover:opacity-100 dark:bg-neutral-100 dark:text-neutral-900">
+        {end.valueOf() <= moment ? 'Expired' : 'Expires'}{' '}
+        {relativeTimeFromDates(end, new Date(moment))}
+      </span>
+    </span>
+  )
+}
 
 type MeasuredRequestEdge = {
   requestKey: string
@@ -876,6 +915,11 @@ export function AgentMesh({
         : undefined,
     [focusKey, visibleModel]
   )
+  // Read from the model: a measured edge is kept for as long as its path is.
+  const edgeExpiry = useMemo(
+    () => new Map(visibleModel.edges.map((edge) => [edge.key, edge.expiresAt])),
+    [visibleModel]
+  )
   const shownRequestEdges = measuredRequestEdges.filter(
     ({ requestKey }) => showPendingOnly || focus?.has(requestKey)
   )
@@ -1113,6 +1157,26 @@ export function AgentMesh({
                   </MeshPlaceholder>
                 ))}
             </MeshColumn>
+          </div>
+          {/* After the cards, so a clock in the gap between columns takes the hover. */}
+          <div
+            aria-hidden="true"
+            data-mesh-expiries
+            className="pointer-events-none absolute inset-0"
+          >
+            {measuredEdges.map(({ edge, from, to }) => {
+              const expiresAt = edgeExpiry.get(edge.key)
+              if (!expiresAt) return null
+              return (
+                <EdgeExpiry
+                  key={edge.key}
+                  at={meshEdgeMiddle(from, to)}
+                  expiresAt={expiresAt}
+                  now={now}
+                  dimmed={!!focus && !(focus.has(edge.fromKey) && focus.has(edge.toKey))}
+                />
+              )
+            })}
           </div>
           {nothingMatches && (
             <div className="relative" data-mesh-empty>

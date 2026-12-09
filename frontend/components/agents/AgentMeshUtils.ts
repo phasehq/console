@@ -37,6 +37,7 @@ export type MeshConnectionReference = {
 
 export type MeshGrantInput = {
   id?: string
+  expiresAt?: string | null
   connection: MeshConnectionReference
 }
 
@@ -97,6 +98,8 @@ export type MeshEdge = {
   toKey: string
   kind: 'grant'
   grantCount: number
+  /** When the Workflow's access to the Connection ends; null when it does not. */
+  expiresAt: string | null
   dashed: false
 }
 
@@ -121,6 +124,17 @@ const byName = <T extends { id: string; name: string }>(left: T, right: T) =>
 const requestDeadline = (request: MeshRequestChip) => {
   const deadline = Date.parse(request.expiresAt || '')
   return Number.isNaN(deadline) ? Number.POSITIVE_INFINITY : deadline
+}
+
+/** When access through these grants ends: the last end, or null if one has no end. */
+const meshAccessEnd = (grants: MeshGrantInput[]) => {
+  let last: string | null = null
+  for (const { expiresAt } of grants) {
+    const end = Date.parse(expiresAt || '')
+    if (Number.isNaN(end)) return null
+    if (last === null || end > Date.parse(last)) last = expiresAt as string
+  }
+  return last
 }
 
 export const meshHumanize = (value: string) =>
@@ -236,17 +250,21 @@ export function buildMeshModel({
 
   const edges: MeshEdge[] = []
   for (const workflow of workflows) {
-    const counts = new Map<string, number>()
+    const byConnection = new Map<string, MeshGrantInput[]>()
     for (const grant of workflow.grants) {
-      counts.set(grant.connection.id, (counts.get(grant.connection.id) || 0) + 1)
+      byConnection.set(grant.connection.id, [
+        ...(byConnection.get(grant.connection.id) || []),
+        grant,
+      ])
     }
-    for (const [connectionId, grantCount] of counts) {
+    for (const [connectionId, grants] of byConnection) {
       edges.push({
         key: `grant:${workflow.id}:${connectionId}`,
         fromKey: meshNodeKey.workflow(workflow.id),
         toKey: meshNodeKey.connection(connectionId),
         kind: 'grant',
-        grantCount,
+        grantCount: grants.length,
+        expiresAt: meshAccessEnd(grants),
         dashed: false,
       })
     }
@@ -466,3 +484,9 @@ export const meshEdgePath = (from: MeshPoint, to: MeshPoint) => {
   const bend = Math.min(96, Math.max(32, distance * 0.48))
   return `M ${from.x} ${from.y} C ${from.x + bend} ${from.y}, ${to.x - bend} ${to.y}, ${to.x} ${to.y}`
 }
+
+/** The middle of the curve meshEdgePath draws: its two bends mirror each other. */
+export const meshEdgeMiddle = (from: MeshPoint, to: MeshPoint): MeshPoint => ({
+  x: (from.x + to.x) / 2,
+  y: (from.y + to.y) / 2,
+})
