@@ -784,6 +784,17 @@ export function AgentActionApproveDialog({
         {review && !isCreate && !isUpdate && !isAllow && !isRenew && !isContext && !isAppAccess && (
           <p className="text-sm">{actionSentence(review, request.workflow?.name)}</p>
         )}
+        {review && isSecretUpdate && current && (
+          <section
+            aria-label="Where the secret goes"
+            className="space-y-3 rounded-lg border border-neutral-500/20 bg-neutral-500/5 p-3"
+          >
+            <CustomConnectionSummary definition={current} />
+            <p className="text-xs text-neutral-500">
+              The value you enter is added to the Agent&apos;s requests to these hosts.
+            </p>
+          </section>
+        )}
         {withheldLine && (
           <Alert variant="info" icon size="sm">
             <span className="text-xs">{withheldLine}</span>

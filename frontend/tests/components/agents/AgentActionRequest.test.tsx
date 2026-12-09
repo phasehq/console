@@ -437,6 +437,10 @@ describe('reviewing a request that carries an action', () => {
     await open(targetRequest('agent_connection.secret_update', true))
 
     expect(container.textContent).toContain('enter a new secret for Example API')
+    // Where the secret will be sent, as the Connection stands.
+    const destination = container.querySelector('section[aria-label="Where the secret goes"]')
+    expect(destination?.textContent).toContain('api.example.com/v1/*')
+    expect(destination?.textContent).toContain('Authorization: Bearer <token>')
     expect(buttonNamed(container, 'Edit request')).toBeUndefined()
     await type(secretInputs()[0], 'next-secret-value')
 
@@ -448,6 +452,27 @@ describe('reviewing a request that carries an action', () => {
       hosts: [{ match: 'exact', value: 'api.example.com' }],
       fields: { token: 'next-secret-value' },
     })
+  })
+
+  test('a secret update shows the port and plain HTTP before the secret is entered', async () => {
+    const internal: HttpDefinition = {
+      ...current,
+      hosts: [{ match: 'exact', value: 'internal.example.org', port: 8080, path: '/hook/*' }],
+      allowPlainHttp: true,
+    }
+    const request = targetRequest('agent_connection.secret_update', true)
+    await open({
+      ...request,
+      actionReview: {
+        ...(request.actionReview as object),
+        current: { name: 'Example API', definition: internal },
+      },
+    })
+
+    const destination = container.querySelector('section[aria-label="Where the secret goes"]')
+    expect(destination?.textContent).toContain('internal.example.org:8080/hook/*')
+    expect(destination?.textContent).toContain('Plain HTTP allowed')
+    expect(buttonNamed(container, 'Update secret')!.disabled).toBe(true)
   })
 
   test('a removal needs no inputs at all', async () => {
