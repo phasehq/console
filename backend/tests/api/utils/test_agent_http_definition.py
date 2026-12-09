@@ -185,6 +185,17 @@ def test_host_rules_follow_the_existing_host_validation(rule, message):
     _refused(_edit(("hosts",), [rule]), message)
 
 
+def test_an_ipv6_host_has_one_spelling():
+    spellings = ["::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1", "::ffff:7f00:1"]
+
+    _refused(
+        _edit(("hosts",), [{"match": "exact", "value": value} for value in spellings]),
+        r"hosts\[1\]\.value: enter this address as ::1",
+    )
+    canonical = [{"match": "exact", "value": "::1"}]
+    assert validate_definition(_edit(("hosts",), canonical))["hosts"] == canonical
+
+
 def test_several_paths_on_one_host_are_several_rules_but_not_duplicates():
     rule = {"match": "exact", "value": "api.example.com", "port": 443}
     paths = [{**rule, "path": "/v1/*"}, {**rule, "path": "/v2/*"}]
@@ -421,7 +432,6 @@ _THIS_MACHINE = [
         "localhost4.localdomain4", "localhost6.localdomain6", "ip6-localhost",
         "ip6-loopback", "foo.localhost", "a.b.localhost.localdomain", "127.0.0.1",
         "127.0.0.2", "127.255.255.254", "0.0.0.0", "0.1.2.3", "::1", "::",
-        "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:0.0.0.0",
     ]
 ] + [
     {"match": "suffix", "value": value, "port": 8080}

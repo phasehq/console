@@ -227,6 +227,24 @@ export const environmentNameProblem = (name: string): string => {
 
 export type ParsedHost = { match: 'exact' | 'suffix'; value: string }
 
+// RFC 5952 as the backend writes it; ipaddr.js shortens a later zero run that ties a leading one.
+const canonicalIPv6 = (parts: number[]) => {
+  let start = -1
+  let length = 0
+  for (let index = 0; index < parts.length; index += 1) {
+    let end = index
+    while (end < parts.length && parts[end] === 0) end += 1
+    if (end - index > length) {
+      start = index
+      length = end - index
+    }
+    index = Math.max(index, end - 1)
+  }
+  const groups = parts.map((part) => part.toString(16))
+  if (length < 2) return groups.join(':')
+  return `${groups.slice(0, start).join(':')}::${groups.slice(start + length).join(':')}`
+}
+
 /**
  * Read a host as typed: `api.example.com`, or `*.example.com` for a domain
  * and its subdomains. Returns the rule, or a message saying what is wrong.
@@ -250,7 +268,18 @@ export const parseHostInput = (input: string): ParsedHost | { error: string } =>
     (bare.includes(':') && !bare.includes('%') && ipaddr.IPv6.isValid(bare))
   if (isAddress) {
     if (suffix) return { error: 'An IP address cannot match subdomains.' }
-    return { match: 'exact', value: bare }
+    if (!bare.includes(':')) return { match: 'exact', value: bare }
+    // ipaddr.js reads ::a.b.c.d as IPv4-mapped, so a dotted part is refused before parsing.
+    if (bare.includes('.'))
+      return {
+        error: 'Enter the IPv4 address on its own, or the IPv6 address without a dotted part.',
+      }
+    const { parts } = ipaddr.IPv6.parse(bare)
+    const zeros = (count: number) => parts.slice(0, count).every((part) => part === 0)
+    const mapped = zeros(5) && parts[5] === 0xffff
+    const compatible = zeros(6) && (parts[6] !== 0 || parts[7] > 1)
+    if (mapped || compatible) return { error: 'Enter the IPv4 address on its own.' }
+    return { match: 'exact', value: canonicalIPv6(parts) }
   }
   if (hostname.includes(':'))
     return { error: 'Enter the port in its own field, not after the host name.' }

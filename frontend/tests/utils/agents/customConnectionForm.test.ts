@@ -189,6 +189,41 @@ describe('the form mirrors the server validation', () => {
     expect(parseHostInput('localhost')).toEqual({ match: 'exact', value: 'localhost' })
   })
 
+  test.each([
+    ['0:0:0:0:0:0:0:1', '::1'],
+    ['[FD12:3456:789A:0001::10]', 'fd12:3456:789a:1::10'],
+    ['2001:0db8::1', '2001:db8::1'],
+    ['0:0:1:1:1:0:0:1', '::1:1:1:0:0:1'],
+    ['1:0:0:1:1:1:0:0', '1::1:1:1:0:0'],
+    ['1:0:1:1:1:1:1:1', '1:0:1:1:1:1:1:1'],
+    ['::', '::'],
+    ['64:ff9b::a00:5', '64:ff9b::a00:5'],
+  ])('writes the IPv6 address %s the one way clients send it', (typed, stored) => {
+    expect(parseHostInput(typed)).toEqual({ match: 'exact', value: stored })
+  })
+
+  test.each([
+    [
+      '::ffff:127.0.0.1',
+      'Enter the IPv4 address on its own, or the IPv6 address without a dotted part.',
+    ],
+    [
+      '::127.0.0.1',
+      'Enter the IPv4 address on its own, or the IPv6 address without a dotted part.',
+    ],
+    [
+      '64:ff9b::10.0.0.5',
+      'Enter the IPv4 address on its own, or the IPv6 address without a dotted part.',
+    ],
+    ['::ffff:7f00:1', 'Enter the IPv4 address on its own.'],
+    ['::ffff:a9fe:a9fe', 'Enter the IPv4 address on its own.'],
+    ['::ffff:0:0', 'Enter the IPv4 address on its own.'],
+    ['::7f00:1', 'Enter the IPv4 address on its own.'],
+    ['::2', 'Enter the IPv4 address on its own.'],
+  ])('refuses %s, which holds an IPv4 address', (typed, error) => {
+    expect(parseHostInput(typed)).toEqual({ error })
+  })
+
   test('with plain HTTP, refuses a host on the machine that runs the Agent', () => {
     const plain = (host: string) =>
       formWith({ allowPlainHttp: true }, { host, port: '8080', path: '' })
@@ -209,8 +244,6 @@ describe('the form mirrors the server validation', () => {
       '0.1.2.3',
       '[::1]',
       '::',
-      '::ffff:127.0.0.1',
-      '::ffff:7f00:1',
     ])
       expect(issuesOf(plain(host))).toEqual([
         'Plain HTTP cannot be allowed for the machine that runs the Agent: the Agent could listen there and receive the secret. Use HTTPS.',
