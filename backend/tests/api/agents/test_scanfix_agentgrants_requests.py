@@ -43,12 +43,16 @@ from .custom_connections import (
     agent_client,
     approve,
     ask,
+    bearer_definition,
     custom_connection,
+    definition,
     filed,
     for_workflow,
     grant,
     graphql,
     info,
+    new_keys,
+    seal,
     use_test_server_keypair,
     workspace,
 )
@@ -395,6 +399,153 @@ def test_a_request_reader_who_cannot_read_connections_is_not_shown_the_definitio
         assert item["actionReview"]["current"]["definition"]["hosts"][0]["value"] == (
             "api.example.com"
         )
+
+
+_STORED = """
+query($o: ID!) {
+  agentRequests(organisationId: $o) {
+    id action appliedAction progress actionReview
+  }
+}
+"""
+
+
+def _connection_request_reader(space):
+    reader = add_member(
+        space.organisation,
+        "stored-reader",
+        permissions={"Agents": ["read"], "AgentRequests": ["read"]},
+        agent_permissions={"AgentWorkflows": ["read"]},
+    )
+    _assign(space, reader)
+    return reader
+
+
+def _stored(space, agent_request, member=None):
+    result = graphql(space, _STORED, member=member, o=str(space.organisation.id))
+    assert result.errors is None, result.errors
+    [item] = [
+        item
+        for item in result.data["agentRequests"]
+        if item["id"] == str(agent_request.id)
+    ]
+    return item
+
+
+def test_a_request_reader_who_cannot_read_connections_is_not_shown_the_stored_action(
+    space,
+):
+    connection = custom_connection(space)
+    grant(space, connection)
+    # A new name, with the stored definition repeated unchanged.
+    agent_request = filed(
+        ask(
+            space.client,
+            action={
+                "type": "agent_connection.update",
+                "version": 1,
+                "connectionId": str(connection.id),
+                "name": "Renamed API",
+                "definition": definition(),
+            },
+        )
+    )
+    reader = _connection_request_reader(space)
+
+    hidden = _stored(space, agent_request, reader)
+    shown = _stored(space, agent_request)
+
+    assert hidden["action"] == {
+        "type": "agent_connection.update",
+        "version": 1,
+        "connectionId": str(connection.id),
+        "name": "Renamed API",
+    }
+    assert not any(key.startswith("baseline_") for key in hidden["progress"])
+    for text in ("alice", "api.example.com"):
+        assert text not in str(hidden)
+    assert shown["action"]["definition"] == definition()
+    assert "baseline_definition" in shown["progress"]
+
+    approve(space, agent_request)
+    hidden = _stored(space, agent_request, reader)
+    shown = _stored(space, agent_request)
+
+    assert hidden["appliedAction"] == {
+        "type": "agent_connection.update",
+        "version": 1,
+        "connectionId": str(connection.id),
+    }
+    assert hidden["actionReview"]["requested"]["definition"] is None
+    for text in ("alice", "api.example.com"):
+        assert text not in str(hidden)
+    assert shown["appliedAction"]["definition"] == definition()
+    assert shown["appliedAction"]["name"] == "Renamed API"
+
+
+def test_a_request_reader_is_still_shown_a_definition_an_agent_proposes(space):
+    connection = custom_connection(space)
+    grant(space, connection)
+    moved = definition(
+        hosts=[{"match": "exact", "value": "api.moved.example", "port": 443}]
+    )
+    agent_request = filed(
+        ask(
+            space.client,
+            action={
+                "type": "agent_connection.update",
+                "version": 1,
+                "connectionId": str(connection.id),
+                "definition": moved,
+            },
+        )
+    )
+
+    hidden = _stored(space, agent_request, _connection_request_reader(space))
+
+    assert hidden["action"]["definition"] == moved
+    assert hidden["actionReview"]["requested"]["definition"] == moved
+
+
+def test_a_created_connection_is_not_shown_to_a_request_reader_once_live(space):
+    reader = _connection_request_reader(space)
+    proposed = bearer_definition(host="api.second.example")
+    agent_request = filed(
+        ask(
+            space.client,
+            action={
+                "type": "agent_connection.create",
+                "version": 1,
+                "serviceType": "http",
+                "name": "Second API",
+                "definition": proposed,
+            },
+        )
+    )
+
+    pending = _stored(space, agent_request, reader)
+    assert pending["action"]["definition"] == proposed
+    assert pending["actionReview"]["requested"]["definition"] == proposed
+
+    keys = new_keys()
+    approve(
+        space,
+        agent_request,
+        inputs={
+            "encryptionPublicKey": keys.public_key,
+            "sealedValue": seal(proposed, keys.public_key),
+            "serverWrappedKey": keys.server_wrapped_key,
+        },
+    )
+    hidden = _stored(space, agent_request, reader)
+    shown = _stored(space, agent_request)
+
+    assert "definition" not in hidden["appliedAction"]
+    assert "access" in hidden["appliedAction"]
+    assert hidden["actionReview"]["requested"]["definition"] is None
+    assert "api.second.example" not in str(hidden)
+    assert shown["appliedAction"]["definition"] == proposed
+    assert shown["actionReview"]["requested"]["definition"] == proposed
 
 
 # --- The approver as they are when the request is carried out ----------------

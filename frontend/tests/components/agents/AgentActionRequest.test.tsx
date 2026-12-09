@@ -550,6 +550,23 @@ describe('reviewing a request that carries an action', () => {
       expect(container.textContent).toContain('Approved with a signed-in Console session.')
     })
 
+    test('an applied action without its definition does not show the requested one instead', async () => {
+      const request = updateRequest(withPath('/v2/*'), false)
+      await show({
+        ...request,
+        status: 'approved',
+        // As a viewer who cannot read the Connection gets it: the live definition left out.
+        appliedAction: {
+          type: 'agent_connection.update',
+          version: 1,
+          connectionId: 'connection-1',
+        },
+      })
+
+      expect(container.textContent).toContain('Applied action')
+      expect(container.textContent).not.toContain('api.example.com/v2/*')
+    })
+
     test('a denied one keeps the request, with no approval line', async () => {
       await show({ ...updateRequest(withPath('/v2/*'), false), status: 'denied' })
 

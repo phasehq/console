@@ -311,7 +311,7 @@ export function AgentActionReview({ request }: { request: AgentActionRequest }) 
       !!request.appliedAction &&
       !!request.action &&
       !isEqual(withoutGrantRecord(request.appliedAction), withoutGrantRecord(request.action))
-    const shown = applied ?? filed
+    const shown = request.appliedAction ? applied : filed
     return (
       <section className="space-y-3 rounded-lg border border-neutral-500/20 bg-neutral-500/5 p-3">
         <div className="flex flex-wrap items-center gap-2">

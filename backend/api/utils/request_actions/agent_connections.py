@@ -430,6 +430,10 @@ class CreateConnection(ActionHandler):
             },
         }
 
+    def current(self, request):
+        # Set once the request is approved and the Connection exists.
+        return _current(request.connection)
+
     def check_approver(self, request, member):
         _require(member, "create")
 
@@ -544,6 +548,9 @@ class UpdateConnection(ActionHandler):
             "requested": requested,
         }
 
+    def current(self, request):
+        return _current(request.connection)
+
     def check_approver(self, request, member):
         _require(member, "update")
 
@@ -596,6 +603,9 @@ class UpdateConnectionSecret(ActionHandler):
             "requested": None,
         }
 
+    def current(self, request):
+        return _current(request.connection)
+
     def check_approver(self, request, member):
         _require(member, "update")
 
@@ -640,6 +650,9 @@ class RemoveConnection(ActionHandler):
             "current": current,
             "requested": None,
         }
+
+    def current(self, request):
+        return _current(request.connection)
 
     def check_approver(self, request, member):
         # What revoking the grant directly needs.

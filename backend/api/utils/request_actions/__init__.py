@@ -88,6 +88,13 @@ class ActionHandler:
 
         return None
 
+    def current(self, request):
+        """The target as it is now, for leaving out of a stored action what a
+        viewer who may not read the target would see repeated from it. None
+        when the action keeps nothing of it."""
+
+        return None
+
     def apply(self, request, action, member, inputs):
         """Carry out an approved action and return an ``AppliedAction``.
 
