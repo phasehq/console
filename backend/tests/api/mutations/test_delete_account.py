@@ -302,6 +302,7 @@ class TestDeleteAccountMutation:
             self._mutate(_make_info(user))
         user.delete.assert_not_called()
 
+    @patch("backend.graphene.mutations.account.AgentToken")
     @patch("api.emails.send_account_deleted_email")
     @patch("ee.billing.stripe.update_stripe_subscription_seats")
     @patch("backend.graphene.mutations.account.settings")
@@ -310,6 +311,7 @@ class TestDeleteAccountMutation:
         mock_settings,
         mock_seats,
         mock_email,
+        mock_agent_token,
         mock_blockers,
         mock_fresh,
         mock_transaction,
@@ -353,6 +355,12 @@ class TestDeleteAccountMutation:
         )
         assert mock_nap.objects.filter.return_value.update.call_count == 2
         membership.retire_agent_access.assert_called_once_with()
+        mock_agent_token.objects.filter.assert_called_once_with(
+            created_by_id__in=["member-1"]
+        )
+        mock_agent_token.objects.filter.return_value.update.assert_called_once_with(
+            created_by=None
+        )
         # Audit tombstone per org
         mock_audit.assert_called_once_with(
             organisation=membership.organisation,
@@ -372,6 +380,7 @@ class TestDeleteAccountMutation:
         mock_email.assert_called_once_with("alice@example.com", "Alice Test")
         mock_logout.assert_called_once()
 
+    @patch("backend.graphene.mutations.account.AgentToken")
     @patch("api.emails.send_account_deleted_email")
     @patch("ee.billing.stripe.update_stripe_subscription_seats")
     @patch("backend.graphene.mutations.account.settings")
@@ -380,6 +389,7 @@ class TestDeleteAccountMutation:
         mock_settings,
         mock_seats,
         mock_email,
+        mock_agent_token,
         mock_blockers,
         mock_fresh,
         mock_transaction,
