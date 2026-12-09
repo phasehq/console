@@ -705,6 +705,49 @@ def test_turning_off_plain_http_or_leaving_it_on_needs_no_secret(space):
     assert result.connection.value_revision == 1
 
 
+def test_a_stored_definition_the_validator_now_refuses_can_be_edited_into_a_valid_one(
+    space,
+):
+    connection = _create(space)
+    grant(space, connection)
+    # Stored before a rule that now refuses it.
+    refused = definition()
+    refused["fields"][0]["env"] = "PHASE_API_KEY"
+    AgentConnection.objects.filter(pk=connection.pk).update(config=refused)
+
+    # A rename or a new secret leaves the stored definition as it is.
+    UpdateCustomAgentConnectionMutation.mutate(
+        None, space.info, connection_id=connection.id, name="Renamed API"
+    )
+    UpdateCustomAgentConnectionMutation.mutate(
+        None,
+        space.info,
+        connection_id=connection.id,
+        sealed_value=seal(
+            definition(),
+            connection.encryption_public_key,
+            fields={"token": "second-token", "password": "second-password"},
+        ),
+    )
+    connection.refresh_from_db()
+    assert connection.config == refused
+    # A definition is always checked before it is stored.
+    with pytest.raises(GraphQLError, match="PHASE_API_KEY is reserved"):
+        UpdateCustomAgentConnectionMutation.mutate(
+            None, space.info, connection_id=connection.id, definition=refused
+        )
+
+    UpdateCustomAgentConnectionMutation.mutate(
+        None, space.info, connection_id=connection.id, definition=definition()
+    )
+
+    connection.refresh_from_db()
+    assert connection.name == "Renamed API"
+    assert connection.config == definition()
+    assert connection.value_revision == 2
+    assert _stored_value(connection)["fields"]["token"] == "second-token"
+
+
 def test_an_update_with_nothing_to_change_is_refused(space):
     connection = _create(space)
 

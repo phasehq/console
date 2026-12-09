@@ -22,8 +22,8 @@ from api.utils.agent_config.http_definition import (
     bound_hosts,
     compile_service,
     is_custom_service,
-    load_definition,
     secret_field_names,
+    upgrade_definition,
     validate_definition,
 )
 from api.utils.agent_runtime import connection_workflow_ids, move_config_generation
@@ -371,7 +371,8 @@ def update_custom_connection(
     what changed.
     """
 
-    current = load_definition(connection.config)
+    # Read for its shape only, so a definition a newer rule refuses can still be replaced.
+    current = upgrade_definition(connection.config)
     requested = current if definition is None else validate_definition(definition)
     hosts_rebound = bound_hosts(requested) != bound_hosts(current)
     fields_changed = set(secret_field_names(requested)) != set(
@@ -454,7 +455,7 @@ def _agent_view(definition):
 def write_custom_connection_value(connection, sealed_value, member):
     """Store a new sealed value. Call with the Connection row locked."""
 
-    _set_value(connection, sealed_value, load_definition(connection.config), member)
+    _set_value(connection, sealed_value, upgrade_definition(connection.config), member)
     _save(connection, member)
     move_config_generation(connection_workflow_ids([connection.id]))
 

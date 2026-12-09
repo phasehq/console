@@ -1065,6 +1065,47 @@ def test_an_update_that_sends_the_secret_somewhere_new_needs_it_entered_again(sp
     assert connection.value_revision == 2
 
 
+def test_a_connection_whose_stored_definition_is_now_refused_can_be_updated_by_request(
+    space,
+):
+    connection = _granted_connection(space)
+    # Stored before a rule that now refuses it.
+    refused = bearer_definition(path="/v1/*")
+    refused["fields"][0]["env"] = "PHASE_API_KEY"
+    AgentConnection.objects.filter(pk=connection.pk).update(config=refused)
+    requested = bearer_definition(path="/v1/*")
+    requested["fields"][0]["env"] = "EXAMPLE_API_KEY"
+    update = _filed(
+        _ask(space, action=_action("update", connection, definition=requested))
+    )
+    secret_update = _filed(_ask(space, action=_action("secret_update", connection)))
+
+    reviewed = {
+        item["id"]: item["actionReview"]
+        for item in _queue(space, space.member)["agentRequestQueue"]["requests"]
+    }
+    assert reviewed[str(update.id)]["current"]["definition"] == refused
+    assert reviewed[str(update.id)]["requested"]["definition"] == requested
+    assert reviewed[str(update.id)]["requiresSecret"] is False
+
+    _approve(
+        space,
+        secret_update,
+        inputs={
+            "sealedValue": seal(
+                refused,
+                connection.encryption_public_key,
+                fields={"token": "second-token"},
+            )
+        },
+    )
+    _approve(space, update)
+
+    connection.refresh_from_db()
+    assert connection.config == requested
+    assert connection.value_revision == 2
+
+
 def test_an_update_that_keeps_every_secret_where_it_was_needs_no_secret(space):
     connection = _granted_connection(space)
     same = bearer_definition(path="/v1/*")
