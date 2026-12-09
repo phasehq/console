@@ -273,6 +273,46 @@
         "method": "POST",
         "pattern": "/*/api/v4/projects/*/cluster_agents/*/tokens",
         "operation": "GitLab cluster agent token"
+      },
+      {
+        "method": "GET",
+        "pattern": "/jwt/auth",
+        "operation": "GitLab container registry token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/jwt/auth",
+        "operation": "GitLab container registry token"
+      },
+      {
+        "method": "GET",
+        "pattern": "/jwt/auth.*",
+        "operation": "GitLab container registry token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/jwt/auth.*",
+        "operation": "GitLab container registry token"
+      },
+      {
+        "method": "GET",
+        "pattern": "/*/jwt/auth",
+        "operation": "GitLab container registry token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/jwt/auth",
+        "operation": "GitLab container registry token"
+      },
+      {
+        "method": "GET",
+        "pattern": "/*/jwt/auth.*",
+        "operation": "GitLab container registry token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/*/jwt/auth.*",
+        "operation": "GitLab container registry token"
       }
     ],
     "graphql": [

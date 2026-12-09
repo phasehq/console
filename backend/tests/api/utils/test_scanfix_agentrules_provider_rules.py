@@ -56,7 +56,10 @@ def _github_hosts(api_url):
 # Every rule written from the API root has its twin one segment down
 
 
-@pytest.mark.parametrize("service_type,root", [("gitlab", "/api/v4/"), ("github", "/api/v3/")])
+@pytest.mark.parametrize(
+    "service_type,root",
+    [("gitlab", "/api/v4/"), ("gitlab", "/jwt/"), ("github", "/api/v3/")],
+)
 def test_every_guard_rule_on_the_api_root_has_a_twin_below_one_path_segment(
     service_type, root
 ):
@@ -69,8 +72,10 @@ def test_every_guard_rule_on_the_api_root_has_a_twin_below_one_path_segment(
 
 
 def test_every_gitlab_guard_rule_is_written_from_the_api_root_or_one_segment_below():
+    # /jwt/auth, which hands out registry tokens, sits beside the API root.
+    roots = ("/api/v4/", "/*/api/v4/", "/jwt/", "/*/jwt/")
     for rule in REGISTRY.get_service("gitlab")["secret_guard"]["paths"]:
-        assert rule["pattern"].startswith(("/api/v4/", "/*/api/v4/")), rule
+        assert rule["pattern"].startswith(roots), rule
 
 
 # GitLab below a path prefix

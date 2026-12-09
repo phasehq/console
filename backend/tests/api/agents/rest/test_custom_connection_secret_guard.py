@@ -212,6 +212,18 @@ def test_a_custom_connection_that_reaches_two_services_carries_both_guards(space
     }
 
 
+def test_a_custom_connection_on_gitlab_com_is_sent_the_registry_token_rule(space):
+    _custom(space, "gitlab", [_exact("gitlab.com")])
+
+    connection = _by_name(fetch_config(member_client(space), space.workflow))["gitlab"]
+
+    assert {
+        "method": "GET",
+        "pattern": "/jwt/auth",
+        "operation": "GitLab container registry token",
+    } in connection["secretGuard"]["paths"]
+
+
 def test_a_packaged_connections_rules_are_unchanged_beside_a_custom_one(space):
     role = space.member.role
     role.permissions["permissions"]["IntegrationCredentials"] = [

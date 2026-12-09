@@ -17,22 +17,48 @@ SECRET_GUARD = {
 }
 
 
-def _guard_stops(service_type, method, path):
-    """Whether a service's guard stops a call, compared as the proxy compares
-    a guard path: one segment for each ``*``, without letter case or one
-    trailing slash."""
+def _path_matches(pattern, path, under=False):
+    """Whether a guard pattern takes a path, compared as the proxy compares
+    it: one segment for each ``*``, without letter case or one trailing
+    slash. With ``under`` it also takes every path below one it matches."""
 
     path = path.lower()
     if len(path) > 1:
         path = path.removesuffix("/")
-    for rule in REGISTRY.get_service(service_type)["secret_guard"]["paths"]:
-        pattern = "".join(
-            "[^/]*" if character == "*" else re.escape(character)
-            for character in rule["pattern"].lower()
-        )
-        if rule.get("method", method) == method and re.fullmatch(pattern, path):
-            return True
-    return False
+    pattern = "".join(
+        "[^/]*" if character == "*" else re.escape(character)
+        for character in pattern.lower()
+    )
+    if under:
+        pattern += "(/.*)?"
+    return re.fullmatch(pattern, path) is not None
+
+
+def _paths_stop(rules, method, path):
+    return any(
+        rule.get("method", method) == method and _path_matches(rule["pattern"], path)
+        for rule in rules
+    )
+
+
+def _guard_stops(service_type, method, path):
+    """Whether a service's guard stops a call."""
+
+    return _paths_stop(
+        REGISTRY.get_service(service_type)["secret_guard"]["paths"], method, path
+    )
+
+
+def _graphql_stops(rules, path, document):
+    """Whether GraphQL guard rules stop a document sent to a path: the path
+    is a rule's or lies under it, and the document names one of its fields."""
+
+    names = set(re.findall(r"[_A-Za-z][_0-9A-Za-z]*", document))
+    return any(
+        _path_matches(rule["pattern"], path, under=True)
+        and names & {field["name"] for field in rule["fields"]}
+        for rule in rules
+    )
 
 
 # Calls that hand back a new credential. A path rule cannot see a call named in
@@ -82,6 +108,14 @@ _MINTING_CALLS = {
         ("POST", "/gitlab/api/v4/projects/42/cluster_agents/5/tokens"),
         # A respelled path reaches the same route.
         ("POST", "/API/v4/Projects/42/access_tokens/"),
+        # The token GitLab's container registry takes, handed out for Basic
+        # credentials outside the API.
+        ("GET", "/jwt/auth"),
+        ("GET", "/gitlab/jwt/auth"),
+        # Rails also routes a format ending, and a POST that names GET.
+        ("GET", "/jwt/auth.xml"),
+        ("GET", "/gitlab/jwt/auth.txt"),
+        ("POST", "/jwt/auth"),
     ],
     "cloudflare": [
         ("POST", "/client/v4/user/tokens"),
@@ -298,6 +332,48 @@ def test_railways_guard_names_the_graphql_fields_that_hand_back_a_token():
             }
         ]
     }
+
+
+_RAILWAY_TOKEN_MUTATION = 'mutation { apiTokenCreate(input: {name: "ci"}) }'
+
+
+@pytest.mark.parametrize("path", ["/graphql/v2", "/GraphQL/v2/", "/graphql"])
+def test_railways_guard_stops_a_token_mutation_sent_to_its_api(path):
+    # The API is served at /graphql/v2, under the one path the rule names.
+    rules = REGISTRY.get_service("railway")["secret_guard"]["graphql"]
+
+    assert _graphql_stops(rules, path, _RAILWAY_TOKEN_MUTATION)
+    assert _graphql_stops(
+        rules, path, "mutation M { projectTokenCreate(input: {}) }"
+    )
+    assert not _graphql_stops(rules, path, "query { me { projects { id } } }")
+
+
+@pytest.mark.parametrize(
+    "hosts",
+    [
+        [{"match": "exact", "value": "gitlab.com"}],
+        [{"match": "exact", "value": "gitlab.com", "port": 443}],
+        [{"match": "suffix", "value": ".gitlab.com"}],
+    ],
+)
+def test_a_custom_connection_on_gitlab_com_cannot_get_a_registry_token(hosts):
+    # A custom Connection need not keep to /api/*, as GitLab's own does.
+    paths = REGISTRY.secret_guard_for_hosts(hosts)["paths"]
+
+    assert _paths_stop(paths, "GET", "/jwt/auth")
+    assert _paths_stop(paths, "GET", "/JWT/Auth/")
+    assert _paths_stop(paths, "GET", "/jwt/auth.xml")
+    assert _paths_stop(paths, "POST", "/jwt/auth")
+    assert not _paths_stop(paths, "GET", "/api/v4/projects/42/registry/repositories")
+
+
+def test_a_custom_connection_on_railways_api_host_cannot_mint_a_token():
+    hosts = [{"match": "exact", "value": "backboard.railway.com"}]
+
+    rules = REGISTRY.secret_guard_for_hosts(hosts)["graphql"]
+
+    assert _graphql_stops(rules, "/graphql/v2", _RAILWAY_TOKEN_MUTATION)
 
 
 def test_the_services_with_graphql_guard_rules():
