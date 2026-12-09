@@ -702,13 +702,13 @@ class UpdateProviderCredentials(graphene.Mutation):
 
             # Every Workflow that uses the credential fetches it again,
             # whether or not its Connection moved.
-            move_config_generation(
-                connection_workflow_ids(
-                    item.id
-                    for item in bound_connections
-                    if item.state == AgentConnection.ACTIVE
-                )
+            workflow_ids = connection_workflow_ids(
+                item.id
+                for item in bound_connections
+                if item.state == AgentConnection.ACTIVE
             )
+            # Event ingest locks a Workflow before its Connection.
+            transaction.on_commit(lambda: move_config_generation(workflow_ids))
 
         if moved:
             actor_type, actor_id, actor_metadata = get_actor_info_from_graphql(

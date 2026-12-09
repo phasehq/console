@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.db import DatabaseError, connection as db_connection, transaction
-from django.test import RequestFactory, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from graphql import GraphQLError
@@ -1312,14 +1312,16 @@ def _postgres_connection(contract, credential):
 
 def _update_credential(contract, credential, values):
     encrypted, _ = _encrypted_postgres_values(**values)
-    return UpdateProviderCredentials.mutate(
-        None,
-        contract["info"],
-        credential_id=credential.id,
-        expected_revision=credential.revision,
-        name=credential.name,
-        credentials=encrypted,
-    ).credential
+    # The generation moves on commit, which the test transaction never reaches.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        return UpdateProviderCredentials.mutate(
+            None,
+            contract["info"],
+            credential_id=credential.id,
+            expected_revision=credential.revision,
+            name=credential.name,
+            credentials=encrypted,
+        ).credential
 
 
 @pytest.mark.django_db
@@ -1377,6 +1379,40 @@ def test_editing_a_bound_postgres_credential_moves_its_connection(contract):
         "database.internal.example"
     )
     assert event.new_values["config"] == connection.config
+
+
+@pytest.mark.django_db
+def test_saving_a_bound_credential_moves_the_generation_only_after_it_commits(
+    contract,
+):
+    # Event ingest locks a Workflow before its Connection, the reverse of a save.
+    credential, live = _encrypted_postgres_credential(contract)
+    connection = _postgres_connection(contract, credential)
+    AgentWorkflowGrant.objects.create(
+        organisation=contract["organisation"],
+        workflow=contract["workflow"],
+        connection=connection,
+        created_by=contract["member"],
+    )
+    before = _generation(contract["workflow"])
+    encrypted, _ = _encrypted_postgres_values(
+        **{**live, "password": "rotated-password-sentinel"}
+    )
+
+    with TestCase.captureOnCommitCallbacks(execute=False) as callbacks:
+        UpdateProviderCredentials.mutate(
+            None,
+            contract["info"],
+            credential_id=credential.id,
+            expected_revision=credential.revision,
+            name=credential.name,
+            credentials=encrypted,
+        )
+
+    assert _generation(contract["workflow"]) == before
+    for callback in callbacks:
+        callback()
+    assert _generation(contract["workflow"]) == before + 1
 
 
 @pytest.mark.django_db
