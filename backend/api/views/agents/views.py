@@ -29,10 +29,13 @@ from api.models import (
     AgentRequest,
     AgentWorkflow,
     AgentWorkflowGrant,
+    AuditEvent,
     ProviderCredentials,
 )
 from api.throttling import PlanBasedRateThrottle
 from api.utils.access.middleware import IsIPAllowed
+from api.utils.audit_logging import get_actor_info, log_audit_event
+from api.utils.rest import get_resolver_request_meta
 from api.utils.agent_access import (
     DurationError,
     applied_access,
@@ -465,6 +468,46 @@ def _request_reply(caller, agent_request, *, cooldown=False):
             payload["cooldown"] = True
         return payload
     return _request_response(agent_request, cooldown=cooldown)
+
+
+def _audit_request(request, caller, agent_request, event_type, verb):
+    """Record a change to a request in the organisation's audit log.
+
+    The audit log names people and service accounts, so an Agent token is
+    recorded as the member who made it, with the token and its Agent beside them.
+    """
+
+    actor_type, actor_id, actor_metadata = get_actor_info(request)
+    if actor_type == "agent":
+        member = caller.human_account
+        actor_metadata = {
+            "email": getattr(member.user, "email", ""),
+            "username": getattr(member.user, "username", ""),
+            "token": actor_metadata.get("token"),
+            "agent": {"id": actor_id, "name": actor_metadata.get("name", "")},
+            "workflow": actor_metadata.get("workflow"),
+        }
+        actor_type, actor_id = "user", str(member.id)
+    requested = (agent_request.progress or {}).get("requested_title")
+    ip_address, user_agent = get_resolver_request_meta(request)
+    log_audit_event(
+        organisation=caller.organisation,
+        event_type=event_type,
+        resource_type=AuditEvent.AGENT_REQUEST,
+        resource_id=str(agent_request.id),
+        actor_type=actor_type,
+        actor_id=actor_id,
+        actor_metadata=actor_metadata,
+        resource_metadata={
+            "workflow_id": str(agent_request.workflow_id),
+            "kind": agent_request.kind,
+            "status": agent_request.status,
+            **({"requested_title": requested} if requested else {}),
+        },
+        description=f"{verb} Agent request '{agent_request.title}'",
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
 
 
 class AgentRuntimeConfigView(AgentRuntimeAPIView):
@@ -1179,6 +1222,11 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                 agent_request.full_clean()
                 agent_request.save()
 
+        # A request does not record who filed it; a member's filing is logged here.
+        if caller.member is not None:
+            _audit_request(
+                request, caller, agent_request, AuditEvent.CREATE, "Created"
+            )
         return Response(
             _request_response(agent_request), status=status.HTTP_201_CREATED
         )
@@ -1253,13 +1301,20 @@ class AgentRequestCancelView(AgentRuntimeAPIView):
                     "The Agent request was not found in this Workflow.",
                     status.HTTP_404_NOT_FOUND,
                 ) from exc
+            cancelled = False
             if agent_request.status == AgentRequest.PENDING:
                 now = timezone.now()
                 expired = agent_request.expires_at and agent_request.expires_at <= now
+                cancelled = not expired
                 close_agent_request(
                     agent_request,
                     AgentRequest.EXPIRED if expired else AgentRequest.CANCELLED,
                     now,
+                    resolved_by=caller.member if cancelled else None,
                 )
             payload = _request_reply(caller, agent_request)
+        if cancelled:
+            _audit_request(
+                request, caller, agent_request, AuditEvent.UPDATE, "Cancelled"
+            )
         return Response(payload)

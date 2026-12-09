@@ -104,12 +104,17 @@ def file_action_request(
     return draft
 
 
-def close_agent_request(agent_request, status, now):
-    """Close a locked pending request as expired or cancelled."""
+def close_agent_request(agent_request, status, now, resolved_by=None):
+    """Close a locked pending request as expired or cancelled, recording the
+    member who cancelled it when one did."""
 
     agent_request.status = status
     agent_request.resolved_at = now
-    agent_request.save(update_fields=["status", "resolved_at", "updated_at"])
+    fields = ["status", "resolved_at", "updated_at"]
+    if resolved_by is not None:
+        agent_request.resolved_by = resolved_by
+        fields.append("resolved_by")
+    agent_request.save(update_fields=fields)
     retire_unused_setup_connection(agent_request, now)
 
 

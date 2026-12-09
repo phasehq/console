@@ -560,7 +560,11 @@ export default function AgentRequestsPage(props: { params: Promise<{ team: strin
                         {!pending && request.resolvedBy && (
                           <div className="min-w-0">
                             <dt className="text-neutral-500">
-                              {requestStatus === 'DENIED' ? 'Denied by' : 'Approved by'}
+                              {requestStatus === 'DENIED'
+                                ? 'Denied by'
+                                : requestStatus === 'CANCELLED'
+                                  ? 'Cancelled by'
+                                  : 'Approved by'}
                             </dt>
                             <dd className="mt-1">
                               <AgentRequestResolver member={request.resolvedBy} detailed />
