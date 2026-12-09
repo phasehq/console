@@ -254,7 +254,7 @@ const CommandPalette: React.FC = () => {
       name: 'View Phase on GitHub',
       description: 'View the Phase repository on GitHub',
       icon: <FaGithub />,
-      action: () => window.open('https://github.com/phasehq/console', '_blank'),
+      action: () => window.open('https://github.com/phasehq/phase', '_blank'),
     },
     {
       id: 'open-changelog',

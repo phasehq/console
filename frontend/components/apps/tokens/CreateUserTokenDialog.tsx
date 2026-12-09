@@ -215,10 +215,12 @@ export const CreateUserTokenDialog = (props: { organisationId: string }) => {
                         <Button variant="secondary">View Docs</Button>
                       </Link>
                     </div>
-                    <CliCommand
-                      prefix="curl"
-                      command={`--request GET --url '${getApiHost()}/v1/secrets/?app_id=\${appId}&env=development' --header 'Authorization: Bearer ${apiUserToken}'`}
-                    />
+                    <div className="ph-no-capture">
+                      <CliCommand
+                        prefix="curl"
+                        command={`--request GET --url '${getApiHost()}/v1/secrets/?app_id=\${appId}&env=development' --header 'Authorization: Bearer ${apiUserToken}'`}
+                      />
+                    </div>
                   </div>
                 </div>
               </Tab.Panel>
