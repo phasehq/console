@@ -235,7 +235,28 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
     )
   }
 
-  if (!hasPermissionsForGuide) return <></>
+  if (!hasPermissionsForGuide) {
+    if (!userCanReadApps && !userCanReadMembers && !userCanReadSyncs) return <></>
+    return (
+      <div className="flex flex-wrap gap-3">
+        {userCanReadApps && (
+          <Link href={`/${organisation.name}/apps`}>
+            <Button variant="secondary">Go to Apps</Button>
+          </Link>
+        )}
+        {userCanReadMembers && (
+          <Link href={`/${organisation.name}/access/members`}>
+            <Button variant="secondary">Go to Members</Button>
+          </Link>
+        )}
+        {userCanReadSyncs && (
+          <Link href={`/${organisation.name}/integrations/syncs`}>
+            <Button variant="secondary">Go to Integrations</Button>
+          </Link>
+        )}
+      </div>
+    )
+  }
 
   // A hidden guide folds into one line, like a closed step, with the progress of them all.
   if (!showGuide)
