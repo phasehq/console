@@ -76,7 +76,7 @@ const Failure = ({ message }: { message: string }) =>
 const SecretNote = () => (
   <p className="text-xs text-neutral-500">
     The secret is encrypted in your browser with a key made for this Connection.{' '}
-    {SECRET_RECIPIENT_NOTE} Agents only ever receive a placeholder.
+    {SECRET_RECIPIENT_NOTE} The Agent is given a placeholder.
   </p>
 )
 

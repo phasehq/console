@@ -627,8 +627,8 @@ export function CustomConnectionFields({
               </div>
             ))}
             <p className="-mt-2 text-xs text-neutral-500">
-              The Agent only ever holds a placeholder. A prefix makes the placeholder look like the
-              real thing to tools that check its shape.
+              The Agent is given a placeholder, and the proxy puts the real secret on the request. A
+              prefix makes the placeholder look like the real thing to tools that check its shape.
             </p>
             {form.preset === 'basic' && first && (
               <div>

@@ -188,7 +188,7 @@ function TryPrompts() {
               <CliCommand prefix="" command={PHASE_AI_TRY_PROMPT} wrap />
               <p className="text-neutral-500">
                 Phase asks you to approve the Connection, then adds the live credentials to the
-                tool&apos;s requests. The tool only ever holds decoys.
+                tool&apos;s requests. The tool is given decoys.
               </p>
             </>
           ),
