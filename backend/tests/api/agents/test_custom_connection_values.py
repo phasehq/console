@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from django.test import RequestFactory
+from django.test import RequestFactory, TestCase
 from graphql import GraphQLError
 
 from api.models import (
@@ -498,13 +498,15 @@ def test_a_change_that_narrows_the_host_rules_needs_no_new_secret(space):
 
     # Dropping one of two rules keeps the bound hosts and adds no text the Agent reads.
     narrowed = _with_hosts({"value": "api.example.com", "path": "/v1/*"})
-    result = UpdateCustomAgentConnectionMutation.mutate(
-        None,
-        space.info,
-        connection_id=connection.id,
-        name="Renamed API",
-        definition=narrowed,
-    )
+    # The generation moves on commit, which the test transaction never reaches.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        result = UpdateCustomAgentConnectionMutation.mutate(
+            None,
+            space.info,
+            connection_id=connection.id,
+            name="Renamed API",
+            definition=narrowed,
+        )
 
     connection = result.connection
     assert connection.name == "Renamed API"
@@ -826,12 +828,16 @@ def test_an_update_with_only_a_new_secret_replaces_the_stored_value(space):
     version = connection.host_rules_version
     fields = {"token": "second-token", "password": "second-password"}
 
-    result = UpdateCustomAgentConnectionMutation.mutate(
-        None,
-        space.info,
-        connection_id=connection.id,
-        sealed_value=seal(definition(), connection.encryption_public_key, fields=fields),
-    )
+    # The generation moves on commit, which the test transaction never reaches.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        result = UpdateCustomAgentConnectionMutation.mutate(
+            None,
+            space.info,
+            connection_id=connection.id,
+            sealed_value=seal(
+                definition(), connection.encryption_public_key, fields=fields
+            ),
+        )
 
     connection = result.connection
     assert (connection.key_version, connection.value_revision) == (1, 2)
@@ -863,9 +869,10 @@ def test_an_update_that_changes_nothing_writes_nothing(space):
         {"definition": definition()},
         {"name": connection.name, "definition": definition()},
     ):
-        result = UpdateCustomAgentConnectionMutation.mutate(
-            None, info(other), connection_id=connection.id, **arguments
-        )
+        with TestCase.captureOnCommitCallbacks(execute=True):
+            result = UpdateCustomAgentConnectionMutation.mutate(
+                None, info(other), connection_id=connection.id, **arguments
+            )
         assert str(result.connection.id) == str(connection.id)
         assert result.connection.name == connection.name
 
@@ -942,16 +949,18 @@ def test_a_secret_write_moves_the_generation_of_every_granted_workflow(space):
     untouched = [_generation(other_workflow), _generation(ended)]
     writer = add_member(space.organisation, "writer")
 
-    result = UpdateCustomAgentConnectionMutation.mutate(
-        None,
-        info(writer),
-        connection_id=connection.id,
-        sealed_value=seal(
-            definition(),
-            connection.encryption_public_key,
-            fields={"token": "rotated-token", "password": "rotated-password"},
-        ),
-    )
+    # The generation moves on commit, which the test transaction never reaches.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        result = UpdateCustomAgentConnectionMutation.mutate(
+            None,
+            info(writer),
+            connection_id=connection.id,
+            sealed_value=seal(
+                definition(),
+                connection.encryption_public_key,
+                fields={"token": "rotated-token", "password": "rotated-password"},
+            ),
+        )
 
     assert [_generation(workflow) for workflow in granted] == [
         generation + 1 for generation in before
@@ -964,6 +973,23 @@ def test_a_secret_write_moves_the_generation_of_every_granted_workflow(space):
     assert "rotated-token" not in json.dumps(
         [audit.resource_metadata for audit in audits]
     )
+
+
+def test_an_edit_moves_the_generation_only_after_it_commits(space):
+    # Event ingest locks a Workflow before its Connection, the reverse of an edit.
+    connection = _create(space)
+    grant(space, connection)
+    before = _generation(space.workflow)
+
+    with TestCase.captureOnCommitCallbacks(execute=False) as callbacks:
+        UpdateCustomAgentConnectionMutation.mutate(
+            None, space.info, connection_id=connection.id, name="Renamed API"
+        )
+
+    assert _generation(space.workflow) == before
+    for callback in callbacks:
+        callback()
+    assert _generation(space.workflow) == before + 1
 
 
 def test_a_secret_write_is_checked_against_the_stored_definition(space):

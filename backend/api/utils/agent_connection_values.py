@@ -8,6 +8,7 @@ import json
 import re
 from uuid import uuid4
 
+from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 from nacl.bindings import crypto_scalarmult_base
@@ -443,7 +444,9 @@ def update_custom_connection(
 
         refuse_contested_names_on_grants(connection)
     _save(connection, member)
-    move_config_generation(connection_workflow_ids([connection.id]))
+    workflow_ids = connection_workflow_ids([connection.id])
+    # Event ingest locks a Workflow before its Connection.
+    transaction.on_commit(lambda: move_config_generation(workflow_ids))
     return changes
 
 
@@ -468,7 +471,9 @@ def write_custom_connection_value(connection, sealed_value, member):
 
     _set_value(connection, sealed_value, upgrade_definition(connection.config), member)
     _save(connection, member)
-    move_config_generation(connection_workflow_ids([connection.id]))
+    workflow_ids = connection_workflow_ids([connection.id])
+    # Event ingest locks a Workflow before its Connection.
+    transaction.on_commit(lambda: move_config_generation(workflow_ids))
 
 
 def ensure_agent_key_copy(connection, agent):

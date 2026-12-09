@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 import pytest
-from django.test import RequestFactory
+from django.test import RequestFactory, TestCase
 from django.utils import timezone
 from graphql import GraphQLError
 
@@ -949,7 +949,9 @@ def test_an_update_that_narrows_the_hosts_is_applied_without_a_secret(space):
     assert review["requiresSecret"] is False
     before = _generation(space)
 
-    result = _approve(space, agent_request)
+    # The generation moves on commit, which the test transaction never reaches.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        result = _approve(space, agent_request)
 
     connection.refresh_from_db()
     assert result.runtime_action == "retry"
@@ -1287,17 +1289,19 @@ def test_approving_a_secret_update_takes_the_new_secret(space):
         _approve(space, agent_request)
     assert _pending(agent_request)
 
-    result = _approve(
-        space,
-        agent_request,
-        inputs={
-            "sealedValue": seal(
-                bearer_definition(),
-                connection.encryption_public_key,
-                fields={"token": "second-token"},
-            )
-        },
-    )
+    # The generation moves on commit, which the test transaction never reaches.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        result = _approve(
+            space,
+            agent_request,
+            inputs={
+                "sealedValue": seal(
+                    bearer_definition(),
+                    connection.encryption_public_key,
+                    fields={"token": "second-token"},
+                )
+            },
+        )
 
     connection.refresh_from_db()
     assert result.runtime_action == "retry"
@@ -1311,6 +1315,33 @@ def test_approving_a_secret_update_takes_the_new_secret(space):
         "token": "second-token"
     }
     assert "second-token" not in str(result.request.applied_action)
+
+
+def test_approving_a_secret_update_moves_the_generation_only_after_it_commits(
+    space,
+):
+    # Event ingest locks a Workflow before its Connection, the reverse of a save.
+    connection = _granted_connection(space)
+    agent_request = _filed(_ask(space, action=_action("secret_update", connection)))
+    before = _generation(space)
+
+    with TestCase.captureOnCommitCallbacks(execute=False) as callbacks:
+        _approve(
+            space,
+            agent_request,
+            inputs={
+                "sealedValue": seal(
+                    bearer_definition(),
+                    connection.encryption_public_key,
+                    fields={"token": "second-token"},
+                )
+            },
+        )
+
+    assert _generation(space) == before
+    for callback in callbacks:
+        callback()
+    assert _generation(space) == before + 1
 
 
 def test_a_secret_update_is_approved_when_the_host_author_is_gone(space):
