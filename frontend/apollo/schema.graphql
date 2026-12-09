@@ -2419,8 +2419,9 @@ type Mutation {
   Set the access policy of an HTTP Connection.
   
   ``policy`` is ``{version: 1, default, rules}``; null or an empty object clears it.
+  Given ``expectedPolicy``, a save is refused once the stored policy differs from it.
   """
-  setAgentConnectionPolicy(connectionId: ID!, policy: GenericScalar): SetAgentConnectionPolicyMutation
+  setAgentConnectionPolicy(connectionId: ID!, expectedPolicy: GenericScalar, policy: GenericScalar): SetAgentConnectionPolicyMutation
 
   """
   End one temporary allow of a grant early.
@@ -3435,6 +3436,7 @@ type RevokeAgentWorkflowGrantMutation {
 Set the access policy of an HTTP Connection.
 
 ``policy`` is ``{version: 1, default, rules}``; null or an empty object clears it.
+Given ``expectedPolicy``, a save is refused once the stored policy differs from it.
 """
 type SetAgentConnectionPolicyMutation {
   connection: AgentConnectionType!

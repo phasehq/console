@@ -59,6 +59,7 @@ from api.utils.agent_app_access import (
     validate_app_policy,
 )
 from api.utils.agent_config.access_policy import (
+    full_policy,
     live_temporary_allows,
     validate_policy,
 )
@@ -1674,16 +1675,18 @@ class SetAgentConnectionPolicyMutation(graphene.Mutation):
     """Set the access policy of an HTTP Connection.
 
     ``policy`` is ``{version: 1, default, rules}``; null or an empty object clears it.
+    Given ``expectedPolicy``, a save is refused once the stored policy differs from it.
     """
 
     class Arguments:
         connection_id = graphene.ID(required=True)
         policy = GenericScalar()
+        expected_policy = GenericScalar()
 
     connection = graphene.Field(AgentConnectionType, required=True)
 
     @classmethod
-    def mutate(cls, root, info, connection_id, policy=None):
+    def mutate(cls, root, info, connection_id, policy=None, **options):
         try:
             initial = AgentConnection.objects.only("organisation_id").get(
                 id=connection_id, deleted_at__isnull=True
@@ -1702,6 +1705,15 @@ class SetAgentConnectionPolicyMutation(graphene.Mutation):
                 )
             except AgentConnection.DoesNotExist as exc:
                 raise GraphQLError("Agent Connection not found") from exc
+            if "expected_policy" in options:
+                expected = options["expected_policy"]
+                if not (
+                    expected is None or isinstance(expected, Mapping)
+                ) or full_policy(expected) != full_policy(connection.policy):
+                    raise GraphQLError(
+                        "The access rules changed after you opened them. Review "
+                        "the current rules and make your change again."
+                    )
             checked = _connection_policy(connection, policy)
             previous = connection.policy
             changed = previous != checked

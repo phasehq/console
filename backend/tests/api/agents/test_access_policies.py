@@ -377,12 +377,109 @@ def test_a_deleted_connection_takes_no_policy(space):
         _set_policy(space, BLOCK_DELETES, AgentConnection(id="no-such-connection"))
 
 
+_READ_POLICIES = """
+query Policies($organisationId: ID!) {
+  agentConnections(organisationId: $organisationId) { id policy }
+}
+"""
+_SAVE_POLICY = """
+mutation Save($connectionId: ID!, $policy: GenericScalar, $expectedPolicy: GenericScalar) {
+  setAgentConnectionPolicy(
+    connectionId: $connectionId, policy: $policy, expectedPolicy: $expectedPolicy
+  ) { connection { policy } }
+}
+"""
+
+
+def _policy_as_read(space):
+    result = graphql(space, _READ_POLICIES, organisationId=str(space.organisation.id))
+    assert result.errors is None, result.errors
+    listed = {item["id"]: item for item in result.data["agentConnections"]}
+    return listed[str(space.connection.id)]["policy"]
+
+
+def _save_policy(space, policy, **expected):
+    return graphql(
+        space,
+        _SAVE_POLICY,
+        connectionId=str(space.connection.id),
+        policy=policy,
+        **expected,
+    )
+
+
+def test_a_save_from_rules_changed_since_they_were_read_is_refused(space):
+    opened = _policy_as_read(space)
+    other = add_member(space.organisation, "other-editor")
+    _set_policy(space, BLOCK_DELETES, member_info=info(other))
+    before = generation(space.workflow)
+    audits = AuditEvent.objects.count()
+
+    stale = _save_policy(space, ASK_DELETES, expectedPolicy=opened)
+    # Saving the rules the other member set is refused all the same.
+    same = _save_policy(space, BLOCK_DELETES, expectedPolicy=opened)
+
+    for result in (stale, same):
+        assert result.errors is not None
+        assert "The access rules changed after you opened them" in str(result.errors)
+    space.connection.refresh_from_db()
+    assert space.connection.policy == BLOCK_DELETES
+    assert generation(space.workflow) == before
+    assert AuditEvent.objects.count() == audits
+
+    # Without the rules it was read from, a save replaces the stored rules.
+    unchecked = _save_policy(space, ASK_DELETES)
+    assert unchecked.errors is None, unchecked.errors
+    space.connection.refresh_from_db()
+    assert space.connection.policy == ASK_DELETES
+
+
+def test_a_save_from_the_rules_in_force_is_kept(space):
+    _set_policy(space, BLOCK_DELETES)
+
+    saved = _save_policy(space, ASK_DELETES, expectedPolicy=_policy_as_read(space))
+
+    assert saved.errors is None, saved.errors
+    assert saved.data["setAgentConnectionPolicy"]["connection"]["policy"] == ASK_DELETES
+    # The rules as stored name the same rules as the rules as read.
+    stored = _save_policy(space, None, expectedPolicy=ASK_DELETES)
+    assert stored.errors is None, stored.errors
+    space.connection.refresh_from_db()
+    assert space.connection.policy == {}
+
+
+@pytest.mark.parametrize("stored,refused", [({}, False), (BLOCK_DELETES, True)])
+def test_a_save_from_null_was_read_from_no_rules(space, stored, refused):
+    _set_policy(space, stored)
+
+    result = _save_policy(space, ASK_DELETES, expectedPolicy=None)
+
+    assert (
+        "The access rules changed after you opened them" in str(result.errors)
+    ) is refused
+    space.connection.refresh_from_db()
+    assert space.connection.policy == (stored if refused else ASK_DELETES)
+
+
+@pytest.mark.parametrize("expected", ["{}", ["version", 1], 1])
+def test_a_save_from_something_other_than_rules_is_refused(space, expected):
+    result = _save_policy(space, ASK_DELETES, expectedPolicy=expected)
+
+    assert "The access rules changed after you opened them" in str(result.errors)
+    space.connection.refresh_from_db()
+    assert space.connection.policy == {}
+
+
 def test_the_policy_left_the_grant_api():
     graphql_schema = schema.graphql_schema
     mutations = graphql_schema.mutation_type.fields
 
     assert "setAgentWorkflowGrantPolicy" not in mutations
-    assert set(mutations["setAgentConnectionPolicy"].args) == {"connectionId", "policy"}
+    assert set(mutations["setAgentConnectionPolicy"].args) == {
+        "connectionId",
+        "policy",
+        "expectedPolicy",
+    }
     assert set(mutations["grantAgentWorkflow"].args) == {
         "workflowId",
         "connectionId",
