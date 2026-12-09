@@ -14,6 +14,7 @@ from api.utils.access.permissions import (
     _check_identity_change,
 )
 from api.utils.access.roles import (
+    keep_stored_agent_permissions,
     normalize_custom_role_permissions,
     validate_custom_role_permissions,
 )
@@ -162,6 +163,7 @@ class UpdateCustomRoleMutation(graphene.Mutation):
             role = Role.objects.select_for_update().get(
                 id=id, organisation=organisation
             )
+            permissions = keep_stored_agent_permissions(permissions, role)
 
             ceiling_error = _role_ceiling_error(
                 user, organisation, permissions, current_role=role

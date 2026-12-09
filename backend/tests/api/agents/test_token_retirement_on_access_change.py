@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.test import RequestFactory
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from api.models import (
     Agent,
@@ -16,6 +17,7 @@ from api.models import (
 )
 from api.utils.agents import retire_unusable_agent_tokens
 from api.utils.rest import get_agent_token
+from api.views.roles import PublicRoleDetailView
 from backend.graphene.agents.mutations import (
     AssignAgentMemberMutation,
     CreateAgentMutation,
@@ -23,6 +25,7 @@ from backend.graphene.agents.mutations import (
     MintAgentTokenMutation,
     UpdateAgentMemberWorkflowsMutation,
 )
+from backend.graphene.mutations.access import UpdateCustomRoleMutation
 from backend.graphene.mutations.organisation import UpdateOrganisationMemberRole
 
 
@@ -65,6 +68,44 @@ def _live(minted):
     return AgentToken.objects.filter(
         id=minted.token.id, deleted_at__isnull=True
     ).exists()
+
+
+def _update_role_over_rest(actor, role, permissions):
+    request = APIRequestFactory().put(
+        f"/public/v1/roles/{role.id}/", {"permissions": permissions}, format="json"
+    )
+    force_authenticate(
+        request,
+        user=actor.user,
+        token={
+            "auth_type": "User",
+            "org_member": actor,
+            "service_account": None,
+            "organisation": actor.organisation,
+            "org_only": True,
+        },
+    )
+    response = PublicRoleDetailView.as_view()(request, role_id=role.id)
+    assert response.status_code == 200, response.data
+
+
+def _update_role_over_graphql(actor, role, permissions):
+    UpdateCustomRoleMutation.mutate(
+        None,
+        _info(actor),
+        id=role.id,
+        name=role.name,
+        description=role.description,
+        color=role.color,
+        permissions=permissions,
+    )
+
+
+ROLE_UPDATES = pytest.mark.parametrize(
+    "update_role",
+    [_update_role_over_rest, _update_role_over_graphql],
+    ids=["rest", "graphql"],
+)
 
 
 @pytest.fixture
@@ -189,6 +230,69 @@ def test_a_role_that_loses_the_permission_retires_its_holders_tokens(setup):
     role.permissions = AGENT_PERMISSIONS
     role.save()
     assert retire_unusable_agent_tokens(role=role) == 0
+    assert not _works(minted)
+
+
+@pytest.mark.django_db
+@ROLE_UPDATES
+def test_a_role_update_that_leaves_out_agent_permissions_keeps_them_and_the_token(
+    setup, update_role
+):
+    AssignAgentMemberMutation.mutate(
+        None,
+        _info(setup.owner),
+        agent_id=setup.agent.id,
+        member_id=setup.developer.id,
+        workflow_ids=[setup.workflow.id],
+    )
+    minted = _mint(setup.developer, setup.agent, setup.workflow)
+
+    update_role(
+        setup.owner,
+        setup.developer_role,
+        {
+            "permissions": AGENT_PERMISSIONS["permissions"],
+            "app_permissions": {"Secrets": ["read"]},
+        },
+    )
+
+    setup.developer_role.refresh_from_db()
+    assert setup.developer_role.permissions == {
+        **AGENT_PERMISSIONS,
+        "app_permissions": {"Secrets": ["read"]},
+    }
+    assert _live(minted)
+    assert _works(minted)
+
+
+@pytest.mark.django_db
+@ROLE_UPDATES
+@pytest.mark.parametrize("key", ["agent_permissions", "agentPermissions"])
+def test_a_role_update_with_empty_agent_permissions_removes_them_and_retires_the_token(
+    setup, update_role, key
+):
+    AssignAgentMemberMutation.mutate(
+        None,
+        _info(setup.owner),
+        agent_id=setup.agent.id,
+        member_id=setup.developer.id,
+        workflow_ids=[setup.workflow.id],
+    )
+    minted = _mint(setup.developer, setup.agent, setup.workflow)
+
+    update_role(
+        setup.owner,
+        setup.developer_role,
+        {
+            "permissions": AGENT_PERMISSIONS["permissions"],
+            "app_permissions": {},
+            key: {},
+        },
+    )
+
+    setup.developer_role.refresh_from_db()
+    assert setup.developer_role.permissions["agent_permissions"] == {}
+    assert not _live(minted)
     assert not _works(minted)
 
 
