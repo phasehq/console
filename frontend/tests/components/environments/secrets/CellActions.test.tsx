@@ -9,6 +9,7 @@ import {
   useCellMenu,
   useContextMenuOpener,
 } from '@/app/[team]/apps/[app]/_components/CellActions'
+import GenericDialog from '@/components/common/GenericDialog'
 ;(
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
@@ -30,6 +31,11 @@ const Cell = () => {
       <CellMenu menu={menu} label="Cell" anchorRef={moreRef}>
         <CellMenuItem icon={FaCopy} label="Copy" onClick={copy} />
         <CellMenuItem icon={FaEye} label="Reveal" onClick={() => {}} />
+        <GenericDialog title="Tags" buttonVariant="menu" buttonContent="Tags">
+          <GenericDialog title="New tag" buttonContent="New tag">
+            Name and colour
+          </GenericDialog>
+        </GenericDialog>
         <CellMenuItem icon={FaTrashAlt} label="Delete" onClick={() => {}} danger />
       </CellMenu>
     </div>
@@ -95,6 +101,28 @@ describe('a cell menu', () => {
       await fire(field(), event)
       expect(event.defaultPrevented).toBe(false)
       expect(isOpen()).toBe(false)
+    })
+  })
+
+  describe('with an item that opens a dialog', () => {
+    const open = async () => {
+      await fire(field(), pointer('pointerdown', 'mouse'))
+      await fire(field(), contextMenu())
+    }
+
+    it('lists it as a menu item, like the rest', async () => {
+      await open()
+      expect(item('Tags')).toBeTruthy()
+    })
+
+    it('leaves the buttons in that dialog as they are', async () => {
+      await open()
+      await act(async () => item('Tags').click())
+      const newTag = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="dialog"] button')
+      ).find((button) => button.textContent === 'New tag')
+      expect(newTag).toBeTruthy()
+      expect(newTag!.getAttribute('role')).toBeNull()
     })
   })
 

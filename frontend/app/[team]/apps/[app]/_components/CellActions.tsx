@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import { IconType } from 'react-icons'
 import { MENU_SURFACE } from '@/components/common/menuStyles'
+import { DialogTriggerRole } from '@/components/common/GenericDialog'
 
 /** A press this long on a touchscreen opens a cell's menu, as a right-click does */
 export const LONG_PRESS_MS = 500
@@ -224,7 +225,8 @@ export const CellMenu = ({
         }
       }}
     >
-      {children}
+      {/* Items such as Tags open a dialog: its trigger is a menu item like the rest */}
+      <DialogTriggerRole.Provider value="menuitem">{children}</DialogTriggerRole.Provider>
     </div>,
     document.body
   )
