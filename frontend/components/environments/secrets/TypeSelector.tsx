@@ -19,7 +19,7 @@ export const TypeSelector = ({
   currentType: ApiSecretTypeChoices
   onChange: (type: ApiSecretTypeChoices) => void
   disabled?: boolean
-  /** Icon-only segments for tight containers (e.g. the cross-env key menu) */
+  /** Segments as tall as a menu item, icon-only unless labelled (e.g. in a value's menu) */
   condensed?: boolean
   /** Labels at every width, the segments sharing the width (e.g. in a menu) */
   labelled?: boolean
@@ -119,7 +119,7 @@ export const TypeSelector = ({
             className={clsx(
               'relative z-[1] flex items-center gap-1 rounded-full text-2xs font-medium transition-colors duration-200',
               labelled && 'flex-1 justify-center',
-              condensed ? 'px-1.5 py-1' : 'px-2 py-1 2xl:py-1.5',
+              condensed ? 'px-1.5' : 'px-2 py-1 2xl:py-1.5',
               isActive
                 ? value === ApiSecretTypeChoices.Sealed
                   ? 'text-red-600 dark:text-red-400'
