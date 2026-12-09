@@ -51,6 +51,8 @@ _MAX_POSITIVE_INTEGER = (1 << 31) - 1
 
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+# Postgres refuses NUL, and a lone surrogate has no UTF-8 encoding.
+_UNSTORABLE_CHARACTERS = re.compile(r"[\x00\ud800-\udfff]")
 
 # Event types only the Console writes, which a proxy may not report.
 _CONSOLE_EVENT_TYPES = frozenset({"app_secrets", "credential_resolution_error"})
@@ -178,10 +180,12 @@ def _strict_fields(value, allowed, *, index=None):
         )
     unknown = sorted(set(value) - allowed)
     if unknown:
+        # A name with a lone surrogate cannot be sent back in the reply.
+        named = not _UNSTORABLE_CHARACTERS.search(unknown[0])
         _invalid(
             "Unknown fields are not accepted.",
             index=index,
-            field=unknown[0],
+            field=unknown[0] if named else None,
             code="unknown_agent_event_field",
         )
 
@@ -196,6 +200,7 @@ def _string(
     default="",
     identifier=False,
     control_safe=False,
+    without_query=False,
 ):
     value = event.get(field, default)
     if value is None and not required:
@@ -218,6 +223,12 @@ def _string(
         )
     if (identifier or control_safe) and _CONTROL_CHARACTERS.search(value):
         _invalid(f"{field} contains control characters.", index=index, field=field)
+    if without_query:
+        value = _path(value)
+    if _UNSTORABLE_CHARACTERS.search(value):
+        _invalid(
+            f"{field} contains unsupported characters.", index=index, field=field
+        )
     return value
 
 
@@ -232,7 +243,7 @@ def _integer(
 ):
     value = event.get(field, default)
     if value is None:
-        return None
+        return default
     if isinstance(value, bool) or not isinstance(value, int):
         _invalid(f"{field} must be an integer.", index=index, field=field)
     if value < minimum or value > maximum:
@@ -290,6 +301,16 @@ def _known_detail(key, item):
     return key in _DETAIL_FLAGS and item is True
 
 
+def _unstorable(item):
+    """Whether a detail value holds text the database cannot store."""
+
+    if isinstance(item, str):
+        return bool(_UNSTORABLE_CHARACTERS.search(item))
+    if isinstance(item, dict):
+        item = list(item.values())
+    return isinstance(item, list) and any(_unstorable(part) for part in item)
+
+
 def _detail(event, *, index):
     """A flat object of short scalar values for an event's metadata.
 
@@ -339,11 +360,19 @@ def _detail(event, *, index):
                 index=index,
                 field="detail",
             )
-    return {
+    kept = {
         key: _path(item) if key == "path" else item
         for key, item in value.items()
         if _known_detail(key, item)
     }
+    for key, item in kept.items():
+        if _unstorable(item):
+            _invalid(
+                f"detail.{key} contains unsupported characters.",
+                index=index,
+                field="detail",
+            )
+    return kept
 
 
 def _timestamp(event, *, index):
@@ -445,8 +474,12 @@ def _validate_event(event, index):
         "port": _integer(
             event, "port", index=index, minimum=1, maximum=65535
         ),
-        "path": _path(
-            _string(event, "path", index=index, maximum=_MAX_PATH_LENGTH)
+        "path": _string(
+            event,
+            "path",
+            index=index,
+            maximum=_MAX_PATH_LENGTH,
+            without_query=True,
         ),
         "provider": _string(
             event,
