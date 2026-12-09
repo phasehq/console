@@ -54,6 +54,7 @@ from api.utils.access.permissions import (
 from api.utils.agent_runtime import connection_workflow_ids, move_config_generation
 from api.utils.audit_logging import log_audit_event, get_actor_info_from_graphql
 from api.utils.rest import get_resolver_request_meta
+from backend.graphene.queries.syncing import require_credential_network_access
 from backend.graphene.types import AppType, EnvironmentSyncType, ProviderCredentialsType
 from .environment import EnvironmentKeyInput
 from api.models import (
@@ -557,6 +558,7 @@ class UpdateProviderCredentials(graphene.Mutation):
                 raise GraphQLError(
                     "You don't have permission to update Integration Credentials"
                 )
+            require_credential_network_access(info, credential)
             if not hmac.compare_digest(
                 str(credential.revision), str(expected_revision or "")
             ):
@@ -774,6 +776,7 @@ class DeleteProviderCredentials(graphene.Mutation):
                 raise GraphQLError(
                     "You don't have permission to delete Integration Credentials"
                 )
+            require_credential_network_access(info, credential)
 
             if credential.agent_connections.filter(deleted_at=None).exists():
                 raise GraphQLError(

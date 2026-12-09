@@ -373,6 +373,7 @@ def test_create_requires_integrations_permission(monkeypatch):
 
 def _patch_credentials(monkeypatch, stored=None):
     monkeypatch.setattr(mutations, "user_has_permission", MagicMock(return_value=True))
+    monkeypatch.setattr(mutations, "require_credential_network_access", MagicMock())
     # Updates lock the row inside a transaction; there is no database here.
     monkeypatch.setattr(mutations, "transaction", MagicMock())
     credential = MagicMock(

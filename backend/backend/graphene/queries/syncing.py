@@ -47,6 +47,7 @@ from api.utils.syncing.supabase.main import list_supabase_projects
 from api.utils.syncing.coolify.main import list_coolify_applications
 from api.utils.syncing.gcp.auth import GCPAuthError, get_gcp_credentials
 from api.utils.syncing.gcp.secret_manager import SecretManagerError, list_gcp_secrets
+from backend.graphene.agents.common import require_network_access
 from backend.graphene.types import ProviderType, ServiceType
 from graphql import GraphQLError
 
@@ -93,6 +94,22 @@ def resolve_saved_credentials(root, info, org_id):
     return ProviderCredentials.objects.filter(organisation_id=org_id, deleted_at=None)
 
 
+def require_credential_network_access(info, credential):
+    # The network policy middleware sees only fields that name an organisation.
+    member = (
+        OrganisationMember.objects.select_related("organisation")
+        .filter(
+            organisation_id=credential.organisation_id,
+            user=info.context.user,
+            deleted_at__isnull=True,
+        )
+        .first()
+    )
+    if member is None:
+        raise GraphQLError("You don't have access to this organisation")
+    require_network_access(info, member)
+
+
 def resolve_provider_credential(root, info, credential_id):
     credential = ProviderCredentials.objects.filter(
         id=credential_id, deleted_at=None
@@ -105,6 +122,7 @@ def resolve_provider_credential(root, info, credential_id):
         credential.organisation,
     ):
         raise GraphQLError("You don't have permission to access these credentials")
+    require_credential_network_access(info, credential)
     return credential
 
 
