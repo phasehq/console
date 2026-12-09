@@ -31,6 +31,7 @@ from api.utils.agent_config.access_policy import (
     validate_match,
 )
 from api.views.agents.base import (
+    UNSTORABLE_CHARACTERS as _UNSTORABLE_CHARACTERS,
     AgentJSONParser,
     AgentRuntimeError,
     SCHEMA_VERSION,
@@ -51,8 +52,6 @@ _MAX_POSITIVE_INTEGER = (1 << 31) - 1
 
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
-# Postgres refuses NUL, and a lone surrogate has no UTF-8 encoding.
-_UNSTORABLE_CHARACTERS = re.compile(r"[\x00\ud800-\udfff]")
 
 # Event types only the Console writes, which a proxy may not report.
 _CONSOLE_EVENT_TYPES = frozenset({"app_secrets", "credential_resolution_error"})
@@ -130,6 +129,9 @@ _EVENT_FIELDS = {
 
 class BoundedAgentEventJSONParser(AgentJSONParser):
     """Camel-case parser that caps the decoded request before JSON parsing."""
+
+    # Each event is checked field by field, and what it does not keep is dropped.
+    refuse_unstorable_text = False
 
     def parse(self, stream, media_type=None, parser_context=None):
         body = stream.read(_MAX_BODY_BYTES + 1)

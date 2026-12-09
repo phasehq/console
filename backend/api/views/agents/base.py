@@ -33,6 +33,8 @@ SCHEMA_VERSION = 1
 # The label a CLI gives one start of its proxy.
 _RUN = re.compile(r"^[A-Za-z0-9._:/-]{8,128}$")
 _MAX_CLIENT_BYTES = 8192
+# Postgres refuses NUL, and a lone surrogate has no UTF-8 encoding.
+UNSTORABLE_CHARACTERS = re.compile(r"[\x00\ud800-\udfff]")
 
 
 @dataclass
@@ -44,17 +46,42 @@ class AgentRuntimeError(Exception):
     details: dict | None = None
 
 
+def _holds_unstorable_text(data):
+    pending = [data]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if UNSTORABLE_CHARACTERS.search(item):
+                return True
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return False
+
+
 class AgentJSONParser(CamelCaseJSONParser):
     """The Agent API's JSON parser: a body nested too deeply to read is a
-    malformed body, as any other JSON that cannot be parsed is."""
+    malformed body, as any other JSON that cannot be parsed is. A body with
+    text the database cannot store is refused whole."""
+
+    refuse_unstorable_text = True
 
     def parse(self, stream, media_type=None, parser_context=None):
         try:
-            return super().parse(
+            data = super().parse(
                 stream, media_type=media_type, parser_context=parser_context
             )
         except RecursionError as exc:
             raise ParseError("JSON parse error - nested too deeply") from exc
+        if self.refuse_unstorable_text and _holds_unstorable_text(data):
+            raise AgentRuntimeError(
+                "invalid_request_body",
+                "The request body contains a NUL character or an unpaired "
+                "surrogate, which cannot be stored.",
+            )
+        return data
 
 
 def error_response(exc):
