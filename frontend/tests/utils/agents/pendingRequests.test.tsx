@@ -70,7 +70,7 @@ describe('pending Agent request cues', () => {
     )
   })
 
-  test('the polling caller keeps checking in background tabs', async () => {
+  test('the polling caller checks each minute, and pauses in a hidden tab as every query does', async () => {
     setRequestPermissions(['read'])
 
     await act(async () => root.render(<Count poll />))
@@ -78,7 +78,78 @@ describe('pending Agent request cues', () => {
     expect(container.textContent).toBe('2')
     const options = (useQuery as jest.Mock).mock.calls[0][1]
     expect(options).toMatchObject({ skip: false, pollInterval: 60_000 })
+    // Left unset, so the client's own pause for hidden tabs applies.
     expect(options.skipPollAttempt).toBeUndefined()
+  })
+
+  describe('when its tab is shown again', () => {
+    const refetch = jest.fn()
+    const show = async (hidden: boolean) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    }
+
+    beforeEach(() => {
+      refetch.mockResolvedValue({})
+      ;(useQuery as jest.Mock).mockReturnValue({
+        data: { agentRequestQueue: { pendingCount: 2 } },
+        refetch,
+      })
+    })
+    afterEach(() => {
+      delete (document as { hidden?: boolean }).hidden
+    })
+
+    test('the polling caller fetches the count once, and not when the tab is hidden', async () => {
+      setRequestPermissions(['read'])
+      await act(async () => root.render(<Count poll />))
+
+      await show(true)
+      expect(refetch).not.toHaveBeenCalled()
+      await show(false)
+      expect(refetch).toHaveBeenCalledTimes(1)
+    })
+
+    test('a failed fetch is left to the next poll', async () => {
+      setRequestPermissions(['read'])
+      refetch.mockRejectedValue(new Error('offline'))
+      await act(async () => root.render(<Count poll />))
+
+      await show(false)
+
+      expect(refetch).toHaveBeenCalledTimes(1)
+      expect(container.textContent).toBe('2')
+    })
+
+    test('callers that read the cache fetch nothing', async () => {
+      setRequestPermissions(['read'])
+      await act(async () => root.render(<Count />))
+
+      await show(false)
+
+      expect(refetch).not.toHaveBeenCalled()
+    })
+
+    test('a member who cannot read requests fetches nothing', async () => {
+      setRequestPermissions([])
+      await act(async () => root.render(<Count poll />))
+
+      await show(false)
+
+      expect(refetch).not.toHaveBeenCalled()
+    })
+
+    test('nothing is fetched once the caller is gone', async () => {
+      setRequestPermissions(['read'])
+      await act(async () => root.render(<Count poll />))
+      await act(async () => root.render(<></>))
+
+      await show(false)
+
+      expect(refetch).not.toHaveBeenCalled()
+    })
   })
 
   test('other callers read the cache without polling', async () => {
