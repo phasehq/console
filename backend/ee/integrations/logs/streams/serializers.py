@@ -61,6 +61,9 @@ RESOURCE_TYPE_NAMES = {
     "team": "team",
     "rs": "rotating_secret",
     "stream": "log_stream",
+    "agent": "agent",
+    "agent_conn": "agent_connection",
+    "agent_request": "agent_request",
     "org": "organisation",
 }
 
@@ -78,6 +81,9 @@ RESOURCE_LABELS = {
     "team": "team",
     "rs": "rotating secret",
     "stream": "log stream",
+    "agent": "Agent",
+    "agent_conn": "Agent Connection",
+    "agent_request": "Agent request",
     "org": "organisation",
 }
 
