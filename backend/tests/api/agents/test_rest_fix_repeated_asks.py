@@ -10,24 +10,36 @@ from django.utils import timezone
 
 from api.models import (
     AgentMembership,
+    AgentRequest,
+    AgentWorkflow,
     AgentWorkflowGrant,
     AgentWorkflowMembership,
     ProviderCredentials,
 )
 from api.utils.agent_access import end_connection_access
-from backend.graphene.agents.mutations import FulfillAgentRequestMutation
+from api.utils.agent_app_access import set_connection_environments
+from backend.graphene.agents.mutations import (
+    FulfillAgentRequestMutation,
+    SetAgentWorkflowContextMutation,
+    UpdateCustomAgentConnectionMutation,
+)
 
+from .app_secrets import app_connection, grant_app, lab  # noqa: F401
 from .custom_connections import (
     ACTIONS,
     add_member,
     agent_client,
+    approve,
     ask,
+    bearer_definition,
+    custom_connection,
     filed,
     for_workflow,
     grant,
     info,
     packaged_connection,
     refused,
+    seal,
     use_test_server_keypair,
     workspace,
 )
@@ -167,3 +179,238 @@ def test_an_approved_credential_update_does_not_answer_the_same_ask_again(space)
     assert again.status_code == 201, again.content
     assert again.json()["id"] != str(agent_request.id)
     assert again.json()["status"] == "pending"
+
+
+# A pending request that can no longer be approved as it was made gives way to
+# the same ask, which is filed again for a member to approve.
+
+
+def _gave_way(stale, again):
+    assert again.status_code == 201, again.content
+    assert again.json()["id"] != str(stale.id)
+    stale.refresh_from_db()
+    assert stale.status == AgentRequest.CANCELLED
+    return AgentRequest.objects.get(id=again.json()["id"])
+
+
+def _answered_by(pending, again):
+    assert again.status_code == 200, again.content
+    assert (again.json()["id"], again.json()["cooldown"]) == (str(pending.id), True)
+    pending.refresh_from_db()
+    assert pending.status == AgentRequest.PENDING
+
+
+def _renew(connection):
+    return {"type": "agent_grant.renew", "version": 1, "connectionId": str(connection.id)}
+
+
+def _lab_client(lab):
+    client, _ = agent_client(lab)
+    return for_workflow(client, lab.workflow)
+
+
+def _app_renewal(client, connection):
+    return ask(client, durationSeconds=900, action=_renew(connection))
+
+
+def test_a_renewal_for_an_app_connection_that_gained_an_environment_gives_way(lab):
+    client = _lab_client(lab)
+    connection = app_connection(lab, [lab.dev])
+    grant_app(lab, connection, expires_at=timezone.now() - timedelta(minutes=1))
+    stale = filed(_app_renewal(client, connection))
+    set_connection_environments(connection, [lab.dev, lab.prod])
+
+    fresh = _gave_way(stale, _app_renewal(client, connection))
+
+    approve(lab, fresh, lab.approver_info)
+    assert AgentWorkflowGrant.objects.active().filter(
+        workflow=lab.workflow, connection=connection
+    ).exists()
+
+
+def test_a_renewal_that_can_still_be_approved_answers_the_same_ask(lab):
+    client = _lab_client(lab)
+    connection = app_connection(lab, [lab.dev, lab.staging])
+    grant_app(lab, connection, expires_at=timezone.now() - timedelta(minutes=1))
+    pending = filed(_app_renewal(client, connection))
+    set_connection_environments(connection, [lab.dev])
+
+    _answered_by(pending, _app_renewal(client, connection))
+
+
+def test_app_access_asked_before_a_revocation_gives_way_to_the_same_ask(lab):
+    client = _lab_client(lab)
+    connection = app_connection(lab, [lab.dev])
+    granted = grant_app(lab, connection)
+    app_access = {
+        "type": "agent_connection.app_access",
+        "version": 1,
+        "appId": str(lab.app.id),
+        "environmentIds": [str(lab.dev.id)],
+        "access": "read",
+    }
+    stale = filed(ask(client, durationSeconds=900, action=app_access))
+    _revoke(granted)
+
+    fresh = _gave_way(stale, ask(client, durationSeconds=900, action=app_access))
+
+    approve(lab, fresh, lab.approver_info)
+    assert AgentWorkflowGrant.objects.active().filter(
+        workflow=lab.workflow, connection=connection
+    ).exists()
+
+
+def test_a_renewal_asked_before_a_revocation_gives_way_to_the_same_ask(space):
+    connection = custom_connection(space)
+    granted = grant(space, connection)
+    stale = filed(ask(space.client, durationSeconds=3600, action=_renew(connection)))
+    _revoke(granted)
+
+    fresh = _gave_way(
+        stale, ask(space.client, durationSeconds=3600, action=_renew(connection))
+    )
+
+    approve(space, fresh)
+    assert AgentWorkflowGrant.objects.active().filter(
+        workflow=space.workflow, connection=connection
+    ).exists()
+
+
+def _allow(connection):
+    return {
+        "type": "agent_grant.allow",
+        "version": 1,
+        "connectionId": str(connection.id),
+        "allow": {"class": "delete"},
+    }
+
+
+def test_an_allow_asked_under_a_grant_that_ended_gives_way_to_the_same_ask(space):
+    connection = custom_connection(space)
+    granted = grant(space, connection)
+    stale = filed(ask(space.client, durationSeconds=600, action=_allow(connection)))
+    _revoke(granted)
+    regranted = grant(space, connection)
+
+    fresh = _gave_way(
+        stale, ask(space.client, durationSeconds=600, action=_allow(connection))
+    )
+
+    approve(space, fresh)
+    regranted.refresh_from_db()
+    assert [entry["class"] for entry in regranted.temporary_allows] == ["delete"]
+
+
+def test_an_allow_under_the_same_grant_answers_the_same_ask(space):
+    connection = custom_connection(space)
+    grant(space, connection)
+    pending = filed(ask(space.client, durationSeconds=600, action=_allow(connection)))
+
+    _answered_by(
+        pending, ask(space.client, durationSeconds=600, action=_allow(connection))
+    )
+
+
+def test_a_removal_asked_under_a_grant_that_ended_gives_way_to_the_same_ask(space):
+    connection = custom_connection(space)
+    granted = grant(space, connection)
+    removal = {
+        "type": "agent_connection.remove",
+        "version": 1,
+        "connectionId": str(connection.id),
+    }
+    stale = filed(ask(space.client, action=removal))
+    _revoke(granted)
+    grant(space, connection)
+
+    fresh = _gave_way(stale, ask(space.client, action=removal))
+
+    approve(space, fresh)
+    assert not AgentWorkflowGrant.objects.active().filter(
+        workflow=space.workflow, connection=connection
+    ).exists()
+
+
+def test_a_secret_update_for_a_changed_definition_gives_way_to_the_same_ask(space):
+    reviewed = bearer_definition(path="/v1/*")
+    connection = custom_connection(space, reviewed)
+    grant(space, connection)
+    secret_update = {
+        "type": "agent_connection.secret_update",
+        "version": 1,
+        "connectionId": str(connection.id),
+    }
+    stale = filed(ask(space.client, action=secret_update))
+    changed = bearer_definition(path="/v2/*")
+    UpdateCustomAgentConnectionMutation.mutate(
+        None,
+        space.info,
+        connection_id=connection.id,
+        definition=changed,
+        sealed_value=seal(
+            changed, connection.test_keys.public_key, fields={"token": "editor-token"}
+        ),
+    )
+
+    fresh = _gave_way(stale, ask(space.client, action=secret_update))
+
+    approve(
+        space,
+        fresh,
+        inputs={
+            "sealedValue": seal(
+                changed,
+                connection.test_keys.public_key,
+                fields={"token": "reviewer-token"},
+            )
+        },
+    )
+    fresh.refresh_from_db()
+    assert fresh.status == AgentRequest.APPROVED
+
+
+def _context_update(markdown="Deploys go out on Tuesdays."):
+    return {"type": "agent_workflow.context_update", "version": 1, "markdown": markdown}
+
+
+def _member_edits_the_context(space):
+    SetAgentWorkflowContextMutation.mutate(
+        None,
+        space.info,
+        workflow_id=space.workflow.id,
+        markdown="A member wrote this in the meantime.",
+    )
+
+
+def test_a_context_update_written_from_older_text_gives_way_to_the_same_ask(space):
+    stale = filed(ask(space.client, action=_context_update()))
+    _member_edits_the_context(space)
+
+    fresh = _gave_way(stale, ask(space.client, action=_context_update()))
+
+    approve(space, fresh)
+    assert (
+        AgentWorkflow.objects.get(id=space.workflow.id).context_markdown
+        == "Deploys go out on Tuesdays."
+    )
+
+
+def test_a_request_that_can_no_longer_be_approved_keeps_its_key_from_another_ask(
+    space,
+):
+    stale = filed(
+        ask(space.client, dedupKey="context-key-0001", action=_context_update())
+    )
+    _member_edits_the_context(space)
+
+    refused(
+        ask(
+            space.client,
+            dedupKey="context-key-0001",
+            action=_context_update("Deploys go out on Thursdays."),
+        ),
+        "dedup_key_conflict",
+        409,
+    )
+    stale.refresh_from_db()
+    assert stale.status == AgentRequest.PENDING

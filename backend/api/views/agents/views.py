@@ -267,6 +267,24 @@ def _answers_repeated_ask(agent_request, now):
     )
 
 
+def _close_if_out_of_date(requests, now, target):
+    """Cancel the pending request that would answer this ask when its action can no
+    longer be approved as it was made, so that the ask is filed again."""
+
+    with transaction.atomic():
+        agent_request = (
+            requests.select_for_update(of=("self",)).order_by("-created_at").first()
+        )
+        if (
+            agent_request is not None
+            and agent_request.status == AgentRequest.PENDING
+            and agent_request.action
+            and _same_request_target(agent_request, **target)
+            and action_handler(agent_request.action).out_of_date(agent_request)
+        ):
+            close_agent_request(agent_request, AgentRequest.CANCELLED, now)
+
+
 _PROGRESS_FIELDS = frozenset({
     "revision", "stage", "credential_id", "credential_name",
     "credential_provider", "credential_revision", "connection_id", "grant_id",
@@ -1090,10 +1108,23 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                 digest_size=32,
             ).hex()
 
+        target = {
+            "kind": kind,
+            "connection": connection,
+            "service_type": service_type,
+            "credential_provider": credential_provider,
+            "credential_name": credential_name,
+            "credential_id": credential_id,
+            "related_request_id": related_request_id,
+            "action": action,
+            "duration_seconds": duration_seconds,
+        }
         now = timezone.now()
         scoped_requests = _request_queryset(caller)
         # Commit expiry on its own so a later error in this request can't undo it.
         expire_overdue_requests(scoped_requests, now)
+        # Before the Workflow is locked: an approval locks its request first.
+        _close_if_out_of_date(scoped_requests.filter(dedup_key=dedup_key), now, target)
 
         with transaction.atomic():
             try:
@@ -1126,18 +1157,7 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                 "-created_at"
             ).first()
             if existing is not None and _answers_repeated_ask(existing, now):
-                if not _same_request_target(
-                    existing,
-                    kind=kind,
-                    connection=connection,
-                    service_type=service_type,
-                    credential_provider=credential_provider,
-                    credential_name=credential_name,
-                    credential_id=credential_id,
-                    related_request_id=related_request_id,
-                    action=action,
-                    duration_seconds=duration_seconds,
-                ):
+                if not _same_request_target(existing, **target):
                     raise AgentRuntimeError(
                         "dedup_key_conflict",
                         "dedupKey is already in use for a different request target.",

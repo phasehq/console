@@ -113,6 +113,12 @@ class ActionHandler:
 
         raise NotImplementedError
 
+    def out_of_date(self, request):
+        """Whether ``apply`` would refuse a pending request because its target changed since it
+        was made, so that only a new request can ask again. Reads only; takes no lock."""
+
+        return False
+
 
 _HANDLERS = {}
 

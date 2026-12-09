@@ -53,6 +53,8 @@ from .agent_connections import (
     _app_asset,
     _connection_name,
     _connection_errors,
+    _environments_added,
+    _grant_changed,
     _granted,
     _granted_access,
     _inputs,
@@ -63,6 +65,7 @@ from .agent_connections import (
     _refuse_added_environments,
     _refuse_credential_text,
     _refuse_removed_since,
+    _removed_since,
     _require,
 )
 
@@ -336,6 +339,9 @@ class AllowCall(ActionHandler):
                 member, connection, _allow_classes(request.action["allow"])
             )
 
+    def out_of_date(self, request):
+        return _grant_changed(request) or _environments_added(request)
+
     def apply(self, request, action, member, inputs):
         _require(member, "read")
         # A temporary allow always expires, within what an Agent may ask for.
@@ -497,6 +503,11 @@ class RenewAccess(ActionHandler):
             _require_app_release(
                 member, connection, released_classes(connection.policy, temporary)
             )
+
+    def out_of_date(self, request):
+        return _removed_since(
+            request, connection_id=request.connection_id
+        ) or _environments_added(request)
 
     def apply(self, request, action, member, inputs):
         _require(member, "read")

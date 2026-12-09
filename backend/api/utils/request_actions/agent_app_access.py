@@ -50,6 +50,7 @@ from .agent_connections import (
     _references,
     _refuse_credential_text,
     _refuse_removed_since,
+    _removed_since,
     _require,
 )
 from .agent_grants import _refresh_after_commit
@@ -335,6 +336,10 @@ class AppAccess(ActionHandler):
             raise _app_error(exc) from exc
         if reusable_connection(request.organisation_id, app, environments) is None:
             _require(member, "create")
+
+    def out_of_date(self, request):
+        app, _ = self._target(request, request.action)
+        return app is not None and _removed_since(request, connection__app_id=app.id)
 
     def apply(self, request, action, member, inputs):
         _require(member, "read")

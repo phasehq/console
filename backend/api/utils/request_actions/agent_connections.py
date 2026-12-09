@@ -202,6 +202,17 @@ def _refuse_added_environments(request, connection):
         )
 
 
+def _environments_added(request):
+    connection = request.connection
+    if connection is None or not is_app_service(connection.service_type):
+        return False
+    try:
+        _refuse_added_environments(request, connection)
+    except ActionError:
+        return True
+    return False
+
+
 def _app_asset(request):
     connection = request.connection
     if connection is None or not is_app_service(connection.service_type):
@@ -307,6 +318,23 @@ def _connection_errors():
         raise ActionError("; ".join(exc.messages)) from exc
 
 
+def _grant_changed(request):
+    """Whether the grant a filed request was made under has ended or been replaced."""
+
+    baseline_grant_id = (request.progress or {}).get("baseline_grant_id")
+    return bool(
+        not baseline_grant_id
+        or str(request.grant_id) != str(baseline_grant_id)
+        or not AgentWorkflowGrant.objects.active()
+        .filter(
+            id=request.grant_id,
+            workflow_id=request.workflow_id,
+            connection_id=request.connection_id,
+        )
+        .exists()
+    )
+
+
 def _locked_target(request):
     """Lock the Connection a filed request targets and recheck its grant."""
 
@@ -320,18 +348,7 @@ def _locked_target(request):
         raise ActionError(
             "The Agent Connection was deleted; start a new request"
         ) from exc
-    baseline_grant_id = (request.progress or {}).get("baseline_grant_id")
-    if (
-        not baseline_grant_id
-        or str(request.grant_id) != str(baseline_grant_id)
-        or not AgentWorkflowGrant.objects.active()
-        .filter(
-            id=request.grant_id,
-            workflow_id=request.workflow_id,
-            connection_id=connection.id,
-        )
-        .exists()
-    ):
+    if _grant_changed(request):
         raise ActionError("The Agent Workflow Grant changed; start a new request")
     return connection
 
@@ -363,6 +380,21 @@ def _refuse_removed_since(request, connection=None, **scope):
             "A member removed this access after this request was made; "
             "start a new request"
         )
+
+
+def _removed_since(request, **scope):
+    try:
+        _refuse_removed_since(request, **scope)
+    except ActionError:
+        return True
+    return False
+
+
+def _definition_changed(request):
+    connection = request.connection
+    return connection is None or _digest(connection.config) != (
+        request.progress or {}
+    ).get("baseline_definition")
 
 
 def _custom_target(request):
@@ -581,6 +613,9 @@ class UpdateConnection(ActionHandler):
     def check_approver(self, request, member):
         _require(member, "update")
 
+    def out_of_date(self, request):
+        return _grant_changed(request) or _definition_changed(request)
+
     def apply(self, request, action, member, inputs):
         self.check_approver(request, member)
         values = _inputs(inputs, optional=("sealedValue",))
@@ -636,6 +671,9 @@ class UpdateConnectionSecret(ActionHandler):
     def check_approver(self, request, member):
         _require(member, "update")
 
+    def out_of_date(self, request):
+        return _grant_changed(request) or _definition_changed(request)
+
     def apply(self, request, action, member, inputs):
         self.check_approver(request, member)
         values = _inputs(inputs, required=("sealedValue",))
@@ -684,6 +722,16 @@ class RemoveConnection(ActionHandler):
     def check_approver(self, request, member):
         # What revoking the grant directly needs.
         _require(member, "read")
+
+    def out_of_date(self, request):
+        # ``apply`` ends the grant even past its expiry, so only an ended one counts.
+        return str(request.grant_id) != str(
+            (request.progress or {}).get("baseline_grant_id")
+        ) or not AgentWorkflowGrant.objects.not_ended().filter(
+            id=request.grant_id,
+            workflow_id=request.workflow_id,
+            connection_id=request.connection_id,
+        ).exists()
 
     def apply(self, request, action, member, inputs):
         self.check_approver(request, member)
