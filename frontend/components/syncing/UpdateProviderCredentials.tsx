@@ -3,9 +3,11 @@ import { Button } from '@/components/common/Button'
 import { useContext, useEffect, useState } from 'react'
 import { FaCheck } from 'react-icons/fa'
 import GetServerKey from '@/graphql/queries/syncing/getServerKey.gql'
+import GetSavedCredentials from '@/graphql/queries/syncing/getSavedCredentials.gql'
 
 import UpdateProviderCreds from '@/graphql/mutations/syncing/updateProviderCreds.gql'
 import ValidateRotationCredentials from '@/graphql/mutations/syncing/validateRotationCredentials.gql'
+import GenerateAwsExternalId from '@/graphql/mutations/syncing/aws/generateAwsExternalId.gql'
 import { useMutation, useQuery } from '@apollo/client'
 import { toast } from 'react-toastify'
 import { Input } from '@/components/common/Input'
@@ -14,6 +16,7 @@ import { organisationContext } from '@/contexts/organisationContext'
 import { userHasPermission } from '@/utils/access/permissions'
 import { ProviderIcon } from './ProviderIcon'
 import { AWSRegionPicker } from './AWS/AWSRegionPicker'
+import { AWSExternalIdField } from './AWS/AWSExternalIdField'
 import { DatadogSitePicker } from './Datadog/DatadogSitePicker'
 import { DeleteProviderCredentialDialog } from './DeleteProviderCredentialDialog'
 import { GCPWorkloadIdentityDetails } from './GCP/GCPWorkloadIdentityDetails'
@@ -31,6 +34,8 @@ export const UpdateProviderCredentials = (props: { credential: ProviderCredentia
   const { data } = useQuery(GetServerKey)
   const [updateCredentials] = useMutation(UpdateProviderCreds)
   const [validateRotationCreds] = useMutation(ValidateRotationCredentials)
+  const [generateExternalId, { loading: generatingExternalId }] =
+    useMutation(GenerateAwsExternalId)
   const [name, setName] = useState<string>(credential.name)
   // credentials is withheld (null) without IntegrationCredentials read
   const [credentials, setCredentials] = useState<CredentialState>(
@@ -57,6 +62,24 @@ export const UpdateProviderCredentials = (props: { credential: ProviderCredentia
 
   const handleNameChange = (newName: string) => {
     setName(newName)
+  }
+
+  const savedExternalId = (JSON.parse(credential.credentials || '{}') ?? {})['external_id'] || ''
+
+  // Only Phase makes External IDs. The new one replaces the saved one when
+  // the credential is saved, so the role has to trust it by then.
+  const handleGenerateExternalId = async () => {
+    try {
+      const { data } = await generateExternalId({
+        variables: { organisationId: organisation!.id },
+      })
+      const externalId = data?.generateAwsExternalId?.externalId
+      if (externalId) handleCredentialChange('external_id', externalId)
+    } catch (err) {
+      setValidationError(
+        err instanceof Error ? err.message : 'Could not generate an External ID.'
+      )
+    }
   }
 
   const handleSaveUpdatedCredentials = async () => {
@@ -92,13 +115,22 @@ export const UpdateProviderCredentials = (props: { credential: ProviderCredentia
       }
     }
 
-    await updateCredentials({
-      variables: {
-        credentialId: credential.id,
-        name,
-        credentials: encryptedCredentials,
-      },
-    })
+    setValidating(true)
+    try {
+      await updateCredentials({
+        variables: {
+          credentialId: credential.id,
+          name,
+          credentials: encryptedCredentials,
+        },
+        refetchQueries: [{ query: GetSavedCredentials, variables: { orgId: organisation!.id } }],
+      })
+    } catch (err) {
+      setValidationError(err instanceof Error ? err.message : 'Failed to save credentials.')
+      return
+    } finally {
+      setValidating(false)
+    }
     setCredentialsUpdated(false)
     toast.success('Saved credentials')
   }
@@ -136,7 +168,7 @@ export const UpdateProviderCredentials = (props: { credential: ProviderCredentia
 
       {/* Render all expected and optional credential fields (except region and
           the Datadog site, which get dedicated pickers) */}
-      {credential.provider?.expectedCredentials.concat(credential.provider?.optionalCredentials || []).filter(field => field !== 'region' && !(credential.provider?.id === 'datadog' && field === 'site') && credential.provider?.id !== 'gcp').map((credentialKey: string) => {
+      {credential.provider?.expectedCredentials.concat(credential.provider?.optionalCredentials || []).filter(field => field !== 'region' && !(credential.provider?.id === 'datadog' && field === 'site') && credential.provider?.id !== 'gcp' && !(credential.provider?.id === 'aws_assume_role' && field === 'external_id')).map((credentialKey: string) => {
         const isRequired = credential.provider?.expectedCredentials.includes(credentialKey) ?? false
         const isOptional = credential.provider?.optionalCredentials?.includes(credentialKey) ?? false
         
@@ -154,6 +186,41 @@ export const UpdateProviderCredentials = (props: { credential: ProviderCredentia
         )
       })}
 
+      {credential.provider?.id === 'aws_assume_role' && credential.credentials && (
+        <AWSExternalIdField
+          externalId={credentials['external_id'] || ''}
+          placeholder="None"
+          action={
+            allowEdit && (
+              <Button
+                variant="ghost"
+                type="button"
+                onClick={handleGenerateExternalId}
+                isLoading={generatingExternalId}
+              >
+                {savedExternalId ? 'Regenerate' : 'Generate'}
+              </Button>
+            )
+          }
+        >
+          {(credentials['external_id'] || '') !== savedExternalId ? (
+            <>
+              Add this new ID to your role&apos;s trust policy as the <code>sts:ExternalId</code>{' '}
+              condition, then save. Phase stops sending the old one once you save.
+            </>
+          ) : savedExternalId ? (
+            <>
+              Phase sends this ID when it assumes the role. The role&apos;s trust policy should
+              require it as the <code>sts:ExternalId</code> condition.
+            </>
+          ) : (
+            <>
+              This credential has no External ID. Generate one and add it to your role&apos;s
+              trust policy as the <code>sts:ExternalId</code> condition.
+            </>
+          )}
+        </AWSExternalIdField>
+      )}
       {(credential.provider?.id === 'aws' || credential.provider?.id === 'aws_assume_role') && (
         <AWSRegionPicker
           value={credentials['region']}

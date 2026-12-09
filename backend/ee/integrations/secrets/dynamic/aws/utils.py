@@ -3,12 +3,15 @@ from django.core.exceptions import ValidationError
 
 from api.models import DynamicSecret, DynamicSecretLeaseEvent
 from api.utils.crypto import decrypt_asymmetric, encrypt_asymmetric, get_server_keypair
-from api.utils.syncing.aws.auth import get_aws_sts_session
+from api.utils.syncing.aws.auth import (
+    assume_role,
+    get_aws_assume_role_credentials,
+    uses_assume_role,
+)
 from api.utils.secrets import get_environment_keys
 
 from api.utils.rest import get_resolver_request_meta
 from ee.integrations.secrets.dynamic.exceptions import LeaseAlreadyRevokedError
-from backend.utils.secrets import get_secret
 from ee.integrations.secrets.dynamic.providers import DynamicSecretProviders
 import logging
 from datetime import datetime, timedelta
@@ -75,41 +78,6 @@ def get_aws_access_key_credentials(provider_credentials):
         "access_key_id": access_key_id,
         "secret_access_key": secret_access_key,
         "region": region,
-    }
-
-
-def get_aws_assume_role_credentials(provider_credentials):
-    """
-    Get AWS integration AssumeRole credentials from a ProviderCredentials object.
-
-    Args:
-        provider_credentials: ProviderCredentials object with assume role credentials
-
-    Returns:
-        dict: Decrypted credentials containing role_arn, region, and external_id
-    """
-    pk, sk = get_server_keypair()
-
-    role_arn = decrypt_asymmetric(
-        provider_credentials.credentials["role_arn"], sk.hex(), pk.hex()
-    )
-
-    region = None
-    if "region" in provider_credentials.credentials:
-        region = decrypt_asymmetric(
-            provider_credentials.credentials["region"], sk.hex(), pk.hex()
-        )
-
-    external_id = None
-    if "external_id" in provider_credentials.credentials:
-        external_id = decrypt_asymmetric(
-            provider_credentials.credentials["external_id"], sk.hex(), pk.hex()
-        )
-
-    return {
-        "role_arn": role_arn,
-        "region": region,
-        "external_id": external_id,
     }
 
 
@@ -355,54 +323,21 @@ def create_access_key(username, iam_client):
         raise
 
 
-def get_sts_client(region="us-east-1"):
-
-    aws_access_key_id = get_secret("AWS_INTEGRATION_ACCESS_KEY_ID")
-    aws_secret_access_key = get_secret("AWS_INTEGRATION_SECRET_ACCESS_KEY")
-
-    # If explicit integration credentials are passed, use them.
-    # Otherwise, rely on the instance/machine role auth provider chain.
-    if aws_access_key_id and aws_secret_access_key:
-        sts_client = boto3.client(
-            "sts",
-            region_name=region,
-            aws_access_key_id=aws_access_key_id,
-            aws_secret_access_key=aws_secret_access_key,
-        )
-    else:
-        sts_client = boto3.client("sts", region_name=region)
-
-    return sts_client
-
-
-import boto3
-
-
 def get_iam_client(secret: DynamicSecret) -> tuple[boto3.client, dict]:
     """
     Construct an IAM client using the given DynamicSecret's authentication config.
     Returns (iam_client, aws_credentials).
     """
-    sts_client = get_sts_client()
-
-    # Determine authentication method
-    has_role_arn = "role_arn" in secret.authentication.credentials
     aws_credentials = {}
 
-    if has_role_arn:
+    if uses_assume_role(secret.authentication):
         integration_credentials = get_aws_assume_role_credentials(secret.authentication)
-        role_arn = integration_credentials.get("role_arn")
-        external_id = integration_credentials.get("external_id")
-
-        assume_params = {
-            "RoleArn": role_arn,
-            "RoleSessionName": "phase-dynamic-secret-session",
-        }
-        if external_id:
-            assume_params["ExternalId"] = external_id
-
-        assumed_role = sts_client.assume_role(**assume_params)
-        aws_credentials = assumed_role["Credentials"]
+        aws_credentials = assume_role(
+            integration_credentials["role_arn"],
+            integration_credentials["external_id"],
+            "phase-dynamic-secret-session",
+            "us-east-1",
+        )["Credentials"]
     else:
         integration_credentials = get_aws_access_key_credentials(secret.authentication)
         aws_credentials["AccessKeyId"] = integration_credentials.get("access_key_id")

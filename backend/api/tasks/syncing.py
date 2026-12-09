@@ -6,6 +6,7 @@ from api.utils.safe_requests import describe_error
 from api.utils.syncing.aws.auth import (
     get_aws_secrets_manager_credentials,
     get_aws_assume_role_credentials,
+    uses_assume_role,
 )
 from api.utils.syncing.aws.secrets_manager import sync_aws_secrets
 from api.utils.syncing.github.actions import (
@@ -358,10 +359,10 @@ def perform_aws_sm_sync(environment_sync):
     credentials = {}
 
     if environment_sync.authentication:
-        has_role_arn = "role_arn" in environment_sync.authentication.credentials
-
-        if has_role_arn:
-            credentials = get_aws_assume_role_credentials(environment_sync)
+        if uses_assume_role(environment_sync.authentication):
+            credentials = get_aws_assume_role_credentials(
+                environment_sync.authentication
+            )
         else:
             credentials = get_aws_secrets_manager_credentials(environment_sync)
 

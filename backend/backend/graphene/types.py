@@ -1595,6 +1595,8 @@ class NetworkAccessPolicyType(DjangoObjectType):
 class AWSValidationResultType(graphene.ObjectType):
     valid = graphene.Boolean(required=True)
     message = graphene.String(required=True)
+    # Set on a valid result that still needs attention.
+    warning = graphene.String()
     method = graphene.String()
     error = graphene.String()
     assumed_role_arn = graphene.String()

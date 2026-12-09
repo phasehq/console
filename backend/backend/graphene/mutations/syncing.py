@@ -4,6 +4,18 @@ import re
 from api.tasks.syncing import trigger_sync_tasks
 from api.utils.crypto import decrypt_asymmetric, encrypt_asymmetric, get_server_keypair
 from api.utils.secrets import normalize_path_string
+from api.utils.syncing.auth import decrypt_credential_values
+from api.utils.syncing.aws.auth import (
+    AWS_REGION_PATTERN,
+    EXTERNAL_ID_NOT_GENERATED_MESSAGE,
+    INVALID_ROLE_ARN_MESSAGE,
+    ROLE_ARN_PATTERN,
+    AssumeRoleError,
+    external_id_is_enforced,
+    generate_external_id,
+    is_phase_external_id,
+    verify_assume_role,
+)
 from api.utils.syncing.azure.key_vault import validate_vault_uri
 from api.utils.syncing.gcp.auth import (
     ISSUER_PATTERN,
@@ -316,6 +328,85 @@ def gcp_credentials_from_identity(credentials, organisation_id):
     }
 
 
+def aws_assume_role_credentials(submitted, organisation_id, stored=None):
+    """The stored form of an AWS assume-role credential.
+
+    No request chooses the external ID: it has to be one Phase generated for
+    this organisation, or the one the credential already has. Where the
+    external ID is enforced, a new role, or a role or external ID that changed,
+    is also checked with AWS before it's saved.
+    """
+    fields = Providers.AWS_ASSUME_ROLE["expected_credentials"]
+    try:
+        current = decrypt_credential_values(stored, fields)
+        values = {**current, **decrypt_credential_values(submitted, fields)}
+    except Exception:
+        raise GraphQLError(
+            "Could not read these AWS credentials. Reload the page and try again."
+        )
+
+    role_arn = (values.get("role_arn") or "").strip()
+    if not ROLE_ARN_PATTERN.fullmatch(role_arn):
+        raise GraphQLError(INVALID_ROLE_ARN_MESSAGE)
+    region = values.get("region") or None
+    if region is not None and not AWS_REGION_PATTERN.fullmatch(region):
+        raise GraphQLError("Choose an AWS region")
+
+    external_id = values.get("external_id") or ""
+    generated = is_phase_external_id(external_id, organisation_id)
+    unchanged = stored is not None and external_id == (current.get("external_id") or "")
+    if not (generated or unchanged):
+        raise GraphQLError(EXTERNAL_ID_NOT_GENERATED_MESSAGE)
+
+    role_changed = role_arn != (current.get("role_arn") or "").strip()
+    if external_id_is_enforced() and (role_changed or not unchanged):
+        if not generated:
+            raise GraphQLError(
+                "Generate a new External ID to change this credential's role."
+            )
+        try:
+            verify_assume_role(role_arn, external_id, region)
+        except AssumeRoleError as e:
+            raise GraphQLError(str(e))
+
+    pk, _ = get_server_keypair()
+    return {
+        field: encrypt_asymmetric(value, pk.hex())
+        for field, value in (
+            ("role_arn", role_arn),
+            ("region", region),
+            ("external_id", external_id),
+        )
+        if value is not None
+    }
+
+
+class GenerateAWSExternalId(graphene.Mutation):
+    """Mint the external ID for a new AWS assume-role credential, or a new one
+    for an existing credential. Nothing is stored here: the ID comes back with
+    createProviderCredentials or updateProviderCredentials, which only accept
+    one made here for the same organisation."""
+
+    class Arguments:
+        organisation_id = graphene.ID(required=True)
+
+    external_id = graphene.String()
+
+    @classmethod
+    def mutate(cls, root, info, organisation_id):
+        org = Organisation.objects.get(id=organisation_id)
+        user = info.context.user
+        if not (
+            user_has_permission(user, "create", "IntegrationCredentials", org)
+            or user_has_permission(user, "update", "IntegrationCredentials", org)
+        ):
+            raise GraphQLError(
+                "You don't have permission to set up Integration Credentials"
+            )
+
+        return GenerateAWSExternalId(external_id=generate_external_id(org.id))
+
+
 class GCPWorkloadIdentityKeyType(graphene.ObjectType):
     issuer = graphene.String()
     subject = graphene.String()
@@ -433,6 +524,8 @@ class CreateProviderCredentials(graphene.Mutation):
 
         if provider == Providers.GCP["id"]:
             credentials = gcp_credentials_from_identity(credentials, org.id)
+        if provider == Providers.AWS_ASSUME_ROLE["id"]:
+            credentials = aws_assume_role_credentials(credentials, org.id)
         validate_credential_values(provider, credentials, org.id)
 
         credential = ProviderCredentials.objects.create(
@@ -474,6 +567,10 @@ class UpdateProviderCredentials(graphene.Mutation):
                     "workload_identity_provider"
                 ),
             }
+        if credential.provider == Providers.AWS_ASSUME_ROLE["id"]:
+            credentials = aws_assume_role_credentials(
+                credentials, credential.organisation_id, stored=credential.credentials
+            )
         validate_credential_values(
             credential.provider, credentials, credential.organisation_id
         )

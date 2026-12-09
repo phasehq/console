@@ -24,6 +24,14 @@ from api.utils.access.permissions import (
 )
 from api.services import Providers, ServiceConfig
 from api.utils.safe_requests import describe_error
+from api.utils.syncing.aws.auth import (
+    EXTERNAL_ID_NOT_GENERATED_MESSAGE,
+    ROLE_CHECK_FAILED_MESSAGE,
+    get_aws_assume_role_credentials,
+    is_phase_external_id,
+    uses_assume_role,
+    validate_aws_assume_role_credentials,
+)
 from api.utils.syncing.aws.secrets_manager import list_aws_secrets
 from api.utils.syncing.github.actions import list_repos, list_environments, list_orgs
 from api.utils.syncing.vault.main import test_vault_creds
@@ -160,22 +168,16 @@ def resolve_aws_secret_manager_secrets(root, info, credential_id):
         info, credential_id, ("aws", "aws_assume_role"), "AWS Secrets Manager"
     )
 
-    pk, sk = get_server_keypair()
-
     try:
-        decrypted_creds = {}
-
-        for key in [
-            "role_arn",
-            "external_id",
-            "region",
-            "access_key_id",
-            "secret_access_key",
-        ]:
-            if key in credential.credentials:
-                decrypted_creds[key] = decrypt_asymmetric(
-                    credential.credentials[key], sk.hex(), pk.hex()
-                )
+        if uses_assume_role(credential):
+            decrypted_creds = get_aws_assume_role_credentials(credential)
+        else:
+            pk, sk = get_server_keypair()
+            decrypted_creds = {
+                key: decrypt_asymmetric(credential.credentials[key], sk.hex(), pk.hex())
+                for key in ("region", "access_key_id", "secret_access_key")
+                if key in credential.credentials
+            }
 
         secrets = list_aws_secrets(
             region=decrypted_creds.get("region"),
@@ -204,20 +206,28 @@ def resolve_validate_aws_assume_role_auth(root, info):
 
 
 def resolve_validate_aws_assume_role_credentials(
-    root, info, role_arn, region=None, external_id=None
+    root, info, organisation_id, role_arn, external_id, region=None
 ):
-    """
-    Validate if specific AWS assume role credentials can be successfully used.
-    """
-    from api.utils.syncing.aws.auth import validate_aws_assume_role_credentials
+    """Check a role before it's saved as a credential of this organisation,
+    with an external ID Phase generated for it."""
+    org = Organisation.objects.get(id=organisation_id)
+    user = info.context.user
+    if not (
+        user_has_permission(user, "create", "IntegrationCredentials", org)
+        or user_has_permission(user, "update", "IntegrationCredentials", org)
+    ):
+        raise GraphQLError(
+            "You don't have permission to validate Integration Credentials"
+        )
+
+    if not is_phase_external_id(external_id, org.id):
+        return {"valid": False, "message": EXTERNAL_ID_NOT_GENERATED_MESSAGE}
 
     try:
-        validation_result = validate_aws_assume_role_credentials(
-            role_arn, region, external_id
-        )
-        return validation_result
-    except Exception as ex:
-        raise GraphQLError(str(ex))
+        return validate_aws_assume_role_credentials(role_arn, region, external_id)
+    except Exception:
+        logger.exception("AWS role validation failed")
+        return {"valid": False, "message": ROLE_CHECK_FAILED_MESSAGE}
 
 
 def resolve_gh_repos(root, info, credential_id):
