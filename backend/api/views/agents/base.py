@@ -138,6 +138,8 @@ class AgentCaller:
     member: object = None
     client: dict = field(default_factory=dict)
     run: str = ""
+    # The token of a person's login, when the call carried one.
+    user_token: object = None
 
     @property
     def agent(self):
@@ -209,7 +211,9 @@ def require_caller_access(caller):
     require_workflow_permission(caller, "create", "AgentSessions")
 
 
-def _read_caller(organisation, workflow_id, *, token_id, member_id, client, run):
+def _read_caller(
+    organisation, workflow_id, *, token_id, member_id, client, run, user_token=None
+):
     """The caller's Workflow, Agent, token and member as the database has them
     now. None when the organisation has no such Workflow."""
 
@@ -242,6 +246,7 @@ def _read_caller(organisation, workflow_id, *, token_id, member_id, client, run)
         member=member,
         client=client,
         run=run,
+        user_token=user_token,
     )
 
 
@@ -255,6 +260,7 @@ def current_caller(caller):
         member_id=getattr(caller.member, "pk", None),
         client=caller.client,
         run=caller.run,
+        user_token=caller.user_token,
     )
     if current is None:
         raise _access_revoked("The Agent or its Workflow is no longer active.")
@@ -300,6 +306,7 @@ def resolve_caller(request, workflow_id, *, client=None, run=""):
             organisation,
             workflow_id,
             **{**rows, "member_id": getattr(member, "pk", None)},
+            user_token=request.auth.get("user_token"),
         )
         if caller is None:
             # Organisation-scoping intentionally avoids a cross-tenant
