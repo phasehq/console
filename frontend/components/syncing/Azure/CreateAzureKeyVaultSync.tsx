@@ -230,7 +230,7 @@ export const CreateAzureKeyVaultSync = (props: { appId: string; closeModal: () =
                           )}
                         >
                           {checked ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                          {env.name}
+                          <span>{env.name}</span>
                         </div>
                       )}
                     </RadioGroup.Option>
@@ -263,7 +263,7 @@ export const CreateAzureKeyVaultSync = (props: { appId: string; closeModal: () =
                   ) : (
                     <FaCircle />
                   )}
-                  Individual Secrets
+                  <span>Individual Secrets</span>
                 </div>
 
                 <div
@@ -279,7 +279,7 @@ export const CreateAzureKeyVaultSync = (props: { appId: string; closeModal: () =
                   ) : (
                     <FaCircle />
                   )}
-                  JSON Blob
+                  <span>JSON Blob</span>
                 </div>
               </div>
 
@@ -311,7 +311,7 @@ export const CreateAzureKeyVaultSync = (props: { appId: string; closeModal: () =
                       ) : (
                         <FaCircle />
                       )}
-                      Create new secret
+                      <span>Create new secret</span>
                     </div>
 
                     <div
@@ -327,7 +327,7 @@ export const CreateAzureKeyVaultSync = (props: { appId: string; closeModal: () =
                       ) : (
                         <FaCircle />
                       )}
-                      Overwrite existing secret
+                      <span>Overwrite existing secret</span>
                     </div>
                   </div>
 
@@ -412,10 +412,16 @@ export const CreateAzureKeyVaultSync = (props: { appId: string; closeModal: () =
                                                 {secret.name}
                                               </div>
                                               <div className="text-neutral-500 text-2xs">
-                                                {secret.updatedOn &&
-                                                  `Updated ${new Date(secret.updatedOn).toLocaleDateString()}`}
-                                                {secret.contentType &&
-                                                  ` · ${secret.contentType}`}
+                                                <span>
+                                                  {secret.updatedOn
+                                                    ? `Updated ${new Date(secret.updatedOn).toLocaleDateString()}`
+                                                    : ''}
+                                                </span>
+                                                <span>
+                                                  {secret.contentType
+                                                    ? ` · ${secret.contentType}`
+                                                    : ''}
+                                                </span>
                                               </div>
                                             </div>
                                           </div>

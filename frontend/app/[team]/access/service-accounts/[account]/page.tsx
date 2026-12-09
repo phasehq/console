@@ -37,6 +37,7 @@ import { UpdateAccountNetworkPolicies } from '@/components/access/UpdateAccountN
 import { ServiceAccountTokens } from './_components/ServiceAccountTokens'
 import { KeyManagementDialog } from '@/components/service-accounts/KeyManagementDialog'
 import { ServiceAccountIdentities } from './_components/ServiceAccountIdentities'
+import { plural } from '@/utils/copy'
 
 export default function ServiceAccount(props: {
   params: Promise<{ team: string; account: string }>
@@ -333,10 +334,9 @@ export default function ServiceAccount(props: {
                         </div>
                       )}
                       <div className="text-2xs text-neutral-500">
-                        {team.apps?.length || 0} app{team.apps?.length !== 1 ? 's' : ''}
-                        {team.apps && team.apps.length > 0 && (
-                          <> ({team.apps.map((a) => a!.name).join(', ')})</>
-                        )}
+                        {`${plural(team.apps?.length || 0, 'app')}${
+                          team.apps?.length ? ` (${team.apps.map((a) => a!.name).join(', ')})` : ''
+                        }`}
                       </div>
                     </div>
                     <Link

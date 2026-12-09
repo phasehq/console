@@ -87,13 +87,13 @@ export const ProgrammaticAccessMenu = () => {
                         {env?.name}
                       </span>
                       {pathString && (
-                        <>
+                        <span>
                           {' '}
                           at path:{' '}
                           <span className="font-mono text-neutral-900 dark:text-neutral-100 font-semibold">
                             {displayPathString}
                           </span>
-                        </>
+                        </span>
                       )}
                     </div>
                   </div>

@@ -500,7 +500,8 @@ export const InviteDialog = (props: { organisationId: string }) => {
                     Cancel
                   </Button>
                   <Button variant="primary" type="submit" isLoading={mutationLoading}>
-                    <FaEnvelope /> Invite {invites.length > 1 && ` ${invites.length} users`}
+                    <FaEnvelope />
+                    <span>{`Invite${invites.length > 1 ? ` ${invites.length} users` : ''}`}</span>
                   </Button>
                 </div>
               </form>
@@ -509,12 +510,13 @@ export const InviteDialog = (props: { organisationId: string }) => {
               <div className="py-6 space-y-6">
                 <div className="text-center max-w-lg mx-auto">
                   <h3 className="font-semibold text-xl text-black dark:text-white">
-                    Invite{inviteLinks.length > 1 ? 's' : ''} sent!
+                    {`Invite${inviteLinks.length > 1 ? 's' : ''} sent!`}
                   </h3>
                   <p className="text-neutral-500 text-sm">
-                    Invite link{inviteLinks.length > 1 ? 's have' : ' has'} been sent by email. You
-                    can also copy the invite link{inviteLinks.length > 1 ? 's' : ''} for each user
-                    and share them manually. Invites expire in 14 days.
+                    <span>{inviteLinks.length > 1 ? 'Invite links have' : 'Invite link has'}</span>{' '}
+                    been sent by email. You can also copy the invite{' '}
+                    <span>{inviteLinks.length > 1 ? 'links' : 'link'}</span> for each user and share
+                    them manually. Invites expire in 14 days.
                   </p>
                 </div>
                 <Alert variant="info" icon={true} size="sm">

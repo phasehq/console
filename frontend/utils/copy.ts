@@ -132,3 +132,5 @@ export const randomString = (min = 6, max = 18) => {
   }
   return result
 }
+
+export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`

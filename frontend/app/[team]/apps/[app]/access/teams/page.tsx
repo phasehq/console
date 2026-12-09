@@ -16,6 +16,7 @@ import { RemoveTeamFromAppDialog } from './_components/RemoveTeamFromAppDialog'
 import { ManageTeamEnvsDialog } from './_components/ManageTeamEnvsDialog'
 import { EnableSSEDialog } from '@/components/apps/EnableSSEDialog'
 import Link from 'next/link'
+import { plural } from '@/utils/copy'
 
 export default function AppTeams(props: { params: Promise<{ team: string; app: string }> }) {
   const params = use(props.params)
@@ -142,18 +143,14 @@ export default function AppTeams(props: { params: Promise<{ team: string; app: s
                         {memberCount > 0 && (
                           <div className="flex items-center gap-1.5 text-2xs text-neutral-500">
                             <FaUsers className="text-xs" />
-                            <span>
-                              {memberCount} member{memberCount !== 1 ? 's' : ''}
-                            </span>
+                            <span>{plural(memberCount, 'member')}</span>
                             {team.memberRole && <RoleLabel role={team.memberRole} size="xs" />}
                           </div>
                         )}
                         {saCount > 0 && (
                           <div className="flex items-center gap-1.5 text-2xs text-neutral-500">
                             <FaRobot className="text-xs" />
-                            <span>
-                              {saCount} service account{saCount !== 1 ? 's' : ''}
-                            </span>
+                            <span>{plural(saCount, 'service account')}</span>
                             {team.serviceAccountRole && (
                               <RoleLabel role={team.serviceAccountRole} size="xs" />
                             )}

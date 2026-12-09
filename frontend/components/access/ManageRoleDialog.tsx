@@ -168,7 +168,7 @@ export const ManageRoleDialog = ({ role, ownerRole }: { role: RoleType; ownerRol
       title={`${role.isDefault ? 'View' : 'Manage'} ${role.name}`}
       buttonContent={
         <>
-          {role.isDefault ? <FaEye /> : <FaCog />} {role.isDefault ? 'View' : 'Manage'}
+          {role.isDefault ? <FaEye /> : <FaCog />} <span>{role.isDefault ? 'View' : 'Manage'}</span>
         </>
       }
       buttonVariant="secondary"

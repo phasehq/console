@@ -235,7 +235,7 @@ export const CreateVercelSync = (props: { appId: string; closeModal: () => void 
                           )}
                         >
                           {checked ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                          {env.name}
+                          <span>{env.name}</span>
                         </div>
                       )}
                     </RadioGroup.Option>
@@ -507,7 +507,7 @@ export const CreateVercelSync = (props: { appId: string; closeModal: () => void 
                             )}
                           >
                             {checked ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                            {type.label}
+                            <span>{type.label}</span>
                           </div>
                         )}
                       </RadioGroup.Option>

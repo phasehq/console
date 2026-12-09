@@ -219,7 +219,7 @@ export const CreateGhDependabotSync = (props: { appId: string; closeModal: () =>
                           )}
                         >
                           {checked ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                          {env.name}
+                          <span>{env.name}</span>
                         </div>
                       )}
                     </RadioGroup.Option>
@@ -493,7 +493,7 @@ export const CreateGhDependabotSync = (props: { appId: string; closeModal: () =>
                                     ) : (
                                       <FaCircle />
                                     )}
-                                    {option.label}
+                                    <span>{option.label}</span>
                                   </div>
                                 )}
                               </RadioGroup.Option>

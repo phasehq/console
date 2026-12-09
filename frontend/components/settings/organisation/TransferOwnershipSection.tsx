@@ -314,7 +314,8 @@ export const TransferOwnershipSection = () => {
                       {selectedMember.fullName && (
                         <span className="text-neutral-500">({selectedMember.email})</span>
                       )}{' '}
-                      will become the new <RoleLabel role={ownerRole as RoleType} size="sm" />
+                      <span>will become the new</span>
+                      <RoleLabel role={ownerRole as RoleType} size="sm" />
                     </span>
                   </li>
                 </ul>
