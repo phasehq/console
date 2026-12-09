@@ -122,8 +122,8 @@ const SectionLabel = ({ children }: { children: React.ReactNode }) => (
   <h4 className="text-2xs font-semibold uppercase tracking-wider text-neutral-500">{children}</h4>
 )
 
-/** What an empty input shows for a secret that is stored, as integration credentials do. */
-export const STORED_SECRET_MASK = '•'.repeat(40)
+/** What an empty input shows for a secret that is stored: words, so a filled-in value stands out. */
+export const STORED_SECRET_MASK = 'Stored. Leave blank to keep.'
 
 /**
  * A write-only input for one secret. It never holds the stored value: an empty input keeps
@@ -155,7 +155,11 @@ export function SecretInput({
         secret
         required={!stored}
         placeholder={stored ? STORED_SECRET_MASK : undefined}
-        autoComplete="off"
+        // Password managers ignore "off" on a password input, and a filled-in value would be sealed.
+        autoComplete="new-password"
+        data-1p-ignore
+        data-lpignore="true"
+        data-bwignore
         spellCheck={false}
         maxLength={HTTP_LIMITS.secretMaxBytes}
       />

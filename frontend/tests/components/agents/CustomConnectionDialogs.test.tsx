@@ -66,7 +66,7 @@ const twoSecrets: HttpDefinition = {
   preset: 'headers',
 }
 
-const STORED_MASK = '•'.repeat(40)
+const STORED_MASK = 'Stored. Leave blank to keep.'
 
 describe('custom Connection dialogs', () => {
   let container: HTMLDivElement
@@ -317,7 +317,7 @@ describe('custom Connection dialogs', () => {
     return mutations.update.mock.calls[0][0].variables
   }
 
-  test('shows the stored secret as masking dots that are never a value', async () => {
+  test('says in words that a stored secret is kept, and never reads it back', async () => {
     const onOpen = jest.fn()
     await openEdit(stored, onOpen)
 
@@ -325,12 +325,41 @@ describe('custom Connection dialogs', () => {
     const [token] = secretInputs()
     expect(secretInputs()).toHaveLength(1)
     expect(token).toBe(field(container, 'Token'))
-    // Nothing is read back: the dots are a placeholder over an empty input.
+    // Nothing is read back: the words are a placeholder over an empty input.
     expect(token.value).toBe('')
     expect(token.placeholder).toBe(STORED_MASK)
     expect(token.required).toBe(false)
     expect(container.textContent).not.toContain('Update secret')
     expect(container.textContent).not.toContain('Rotate')
+  })
+
+  test('asks password managers to leave secret inputs alone, on create and on edit', async () => {
+    const optedOut = (input: HTMLInputElement) => ({
+      autocomplete: input.getAttribute('autocomplete'),
+      onePassword: input.hasAttribute('data-1p-ignore'),
+      lastPass: input.getAttribute('data-lpignore'),
+      bitwarden: input.hasAttribute('data-bwignore'),
+    })
+    const expected = {
+      autocomplete: 'new-password',
+      onePassword: true,
+      lastPass: 'true',
+      bitwarden: true,
+    }
+    await act(async () =>
+      root.render(
+        <CreateCustomConnectionForm
+          organisationId="org-1"
+          initialName="Example API"
+          serviceSelect={<div />}
+          onCreated={jest.fn()}
+        />
+      )
+    )
+    expect(secretInputs().map(optedOut)).toEqual([expected])
+
+    await openEdit(twoSecrets)
+    expect(secretInputs().map(optedOut)).toEqual([expected, expected])
   })
 
   test('saving is off until something changes, and on again only while it differs', async () => {
