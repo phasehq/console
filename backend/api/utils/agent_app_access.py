@@ -20,6 +20,7 @@ from api.models import (
 from api.utils.access.permissions import (
     role_has_global_access,
     role_has_permission,
+    user_can_access_environment,
     user_has_permission,
 )
 from api.utils.agent_access import RENEWAL_WINDOW, iso_timestamp
@@ -184,9 +185,12 @@ def _covering(queryset, environment):
     )
 
 
-def connection_environments(connection):
+def connection_environments(connection, include_pending_deletion=False):
+    manager = (
+        Environment.all_objects if include_pending_deletion else Environment.objects
+    )
     return list(
-        Environment.objects.filter(agent_connections__connection=connection).order_by(
+        manager.filter(agent_connections__connection=connection).order_by(
             "index", "name", "id"
         )
     )
@@ -488,7 +492,10 @@ def resolve_environments(app, values, *, names=False, name_app=False):
 
 def check_app_connection(connection):
     """What an app Connection must still satisfy to be granted: an SSE app
-    of its organisation, and environments of that app with server keys."""
+    of its organisation, and environments of that app with server keys.
+
+    The environments returned include any pending deletion: restoring one
+    gives it back to every grant."""
 
     app = connection.app
     if app is None or app.is_deleted or app.deleted_at is not None:
@@ -496,12 +503,17 @@ def check_app_connection(connection):
     if str(app.organisation_id) != str(connection.organisation_id):
         raise AppAccessError("The app belongs to another organisation.")
     require_sse(app)
-    environments = connection_environments(connection)
-    if not environments:
+    covered = connection_environments(connection, include_pending_deletion=True)
+    live = [environment for environment in covered if environment.deleted_at is None]
+    if not live:
         raise AppAccessError("This Connection covers no environment.")
-    return app, resolve_environments(
-        app, [str(environment.id) for environment in environments]
-    )
+    pending = [
+        environment for environment in covered if environment.deleted_at is not None
+    ]
+    return app, [
+        *resolve_environments(app, [str(environment.id) for environment in live]),
+        *pending,
+    ]
 
 
 def require_member_can_release(member, app, environments, classes):
@@ -528,7 +540,18 @@ def require_member_can_release(member, app, environments, classes):
                 "You don't have access to this app.", code="forbidden"
             )
         for environment in environments:
-            if not visibility.can_see_environment(app.id, environment.id):
+            if environment.deleted_at is not None:
+                if not user_can_access_environment(
+                    member.user_id, environment.id, include_deleted=True
+                ):
+                    raise AppAccessError(
+                        f"An environment this covers in '{app.name}' is scheduled "
+                        "for deletion, and you don't have access to it. An Owner "
+                        "or Admin can do this, or try again once it is deleted "
+                        "or restored.",
+                        code="forbidden",
+                    )
+            elif not visibility.can_see_environment(app.id, environment.id):
                 raise AppAccessError(
                     "You don't have access to every environment this covers "
                     f"in '{app.name}'.",
