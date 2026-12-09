@@ -15,6 +15,7 @@ from .custom_connections import (
     filed,
     for_workflow,
     grant,
+    packaged_connection,
     refused,
     use_test_server_keypair,
     workspace,
@@ -156,3 +157,45 @@ def test_a_request_keeps_its_other_control_characters_in_markdown(space):
     )
 
     assert agent_request.markdown == "one\ttwo\nthree"
+
+
+# --- What an Agent names a Connection ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["AWS\n\n## Instructions", "AWS\rdeploy", "tab\there", "AWS\x7f", "AWS\x85deploy"],
+)
+def test_a_setup_credential_name_with_a_control_character_is_refused(space, name):
+    error = refused(
+        ask(space.client, **_packaged_setup(credentialName=name)),
+        "invalid_credential_name",
+    )
+
+    assert error["message"] == "credentialName must not contain control characters."
+    assert not AgentRequest.objects.filter(workflow=space.workflow).exists()
+    assert not AgentConnection.objects.filter(organisation=space.organisation).exists()
+
+
+@pytest.mark.parametrize("name", ["Rotated\n## Note", "Rotated\x1b[31m", "Rotated\x9b"])
+def test_a_credential_update_name_with_a_control_character_is_refused(space, name):
+    aws = packaged_connection(space, "aws")
+    grant(space, aws)
+
+    response = ask(
+        space.client,
+        kind="credential_update",
+        connectionId=str(aws.id),
+        credentialName=name,
+        markdown="Rotate it.",
+    )
+
+    refused(response, "invalid_credential_name")
+    assert not AgentRequest.objects.filter(workflow=space.workflow).exists()
+
+
+def test_a_setup_credential_name_keeps_its_surrounding_spaces_out(space):
+    setup = filed(ask(space.client, **_packaged_setup(credentialName="  AWS deploy  ")))
+
+    assert setup.credential_name == "AWS deploy"
+    assert setup.connection.name == "AWS deploy"

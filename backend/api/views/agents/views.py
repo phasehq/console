@@ -794,6 +794,11 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
 
         def refuse_credential_name(value):
             # The name becomes the request's title and its Connection's name.
+            if _TITLE_CONTROL_CHARACTER.search(value):
+                raise AgentRuntimeError(
+                    "invalid_credential_name",
+                    "credentialName must not contain control characters.",
+                )
             if _CREDENTIAL_TEXT.search(value):
                 raise AgentRuntimeError(
                     "credential_in_request_name",
