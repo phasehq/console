@@ -207,8 +207,8 @@ const AppSecretRowComponent = ({
   const keyMoreRef = useRef<HTMLButtonElement>(null)
   const keyContextMenu = useContextMenuOpener(keyMenu, keyInputRef, keyMoreRef)
   const keyFieldRef = useRef<HTMLDivElement>(null)
-  // Inside the key field, its marks and buttons sit over the key's end: the key stops short of
-  // them, by their measured widths
+  // Inside the key field, its marks and buttons sit over the key's end, by their measured widths:
+  // at rest a long key fades out under the marks, and while editing it stops short of the buttons
   const keyMarksRef = useRef<HTMLDivElement>(null)
   const keyRailRef = useRef<HTMLDivElement>(null)
   const keyRailButtonsRef = useRef<HTMLSpanElement>(null)
@@ -367,7 +367,10 @@ const AppSecretRowComponent = ({
                 keyTextColor,
                 // Medium weight + slight tracking keep JetBrains Mono legible at 12px
                 'font-medium tracking-wide',
-                'pr-[calc(var(--marks,0px)+0.5rem)] group-focus-within/key:pr-[calc(var(--rail,0px)+0.25rem)]'
+                'pr-1 group-focus-within/key:pr-[calc(var(--rail,0px)+0.25rem)]',
+                // A mask, not a fill behind the marks: a tinted row keeps its tint under them.
+                // Editing, none: moving right brings the key's end into view
+                '[mask-image:linear-gradient(to_right,#000_calc(100%_-_var(--marks,0px)_-_1.25rem),transparent_calc(100%_-_var(--marks,0px)_-_0.5rem))] group-focus-within/key:[mask-image:none]'
               )}
               value={clientAppSecret.key}
               onChange={handleUpdateKey}
