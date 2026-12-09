@@ -705,6 +705,19 @@ def test_a_packaged_setup_carries_a_duration_through_fulfilment(space):
     assert polled["access"] == result.request.applied_action["access"]
 
 
+def test_fulfilling_a_packaged_setup_keeps_the_title_the_agent_gave_it(space):
+    agent_request, fulfil = _packaged_setup(space, title="Connect AWS for the deploy")
+
+    result = fulfil()
+
+    assert result.request.progress["requested_title"] == "Connect AWS for the deploy"
+    audit = AuditEvent.objects.get(
+        resource_type=AuditEvent.AGENT_REQUEST, resource_id=str(agent_request.id)
+    )
+    assert audit.description.startswith("Fulfilled Agent request")
+    assert audit.resource_metadata["requested_title"] == "Connect AWS for the deploy"
+
+
 @pytest.mark.parametrize(
     "arguments,seconds",
     [({"until_revoked": True}, None), ({"duration_seconds": 600}, 600)],

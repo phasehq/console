@@ -2574,6 +2574,7 @@ class FulfillAgentRequestMutation(graphene.Mutation):
             agent_request.resolution_note = note
             agent_request.resolved_by = member
             agent_request.resolved_at = timezone.now()
+            _, audit_extra = _audited_title(agent_request, member)
             agent_request.progress = {
                 "stage": "complete",
                 "credential_id": str(credential.id),
@@ -2582,6 +2583,7 @@ class FulfillAgentRequestMutation(graphene.Mutation):
                 "credential_revision": str(credential.revision),
                 "connection_id": str(connection.id),
                 "grant_id": str(grant.id),
+                **audit_extra,
             }
             agent_request.resolution = {
                 **agent_request.progress,
@@ -2611,6 +2613,7 @@ class FulfillAgentRequestMutation(graphene.Mutation):
             credential_id=str(credential.id),
             grant_id=str(grant.id),
             **({"access": access} if access else {}),
+            **audit_extra,
         )
         return cls(
             request=agent_request,
