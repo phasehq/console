@@ -38,6 +38,7 @@ from api.utils.agent_connection_values import (
     adds_agent_visible_text,
     sends_secret_somewhere_new,
     update_custom_connection,
+    widens_host_rules,
     write_custom_connection_value,
 )
 from api.utils.agent_runtime import move_config_generation
@@ -524,6 +525,7 @@ class UpdateConnection(ActionHandler):
                 )
                 or moved
                 or adds_agent_visible_text(before, after)
+                or widens_host_rules(before, after)
             )
         )
         if before and after and before["hosts"] != after["hosts"]:

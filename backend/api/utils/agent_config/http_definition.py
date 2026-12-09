@@ -628,7 +628,8 @@ def load_definition(config: Any) -> dict[str, Any]:
 def reduce_hosts(hosts: Any) -> list[dict[str, Any]]:
     """Host rules reduced to what a sealed value binds: match, value and port.
 
-    Paths are not bound. The result is sorted and deduplicated.
+    Paths are not bound; widening one asks for the secret again. The result is
+    sorted and deduplicated.
     """
 
     reduced = {}

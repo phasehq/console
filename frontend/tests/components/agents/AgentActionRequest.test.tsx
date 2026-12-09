@@ -61,10 +61,15 @@ const withPath = (path: string): HttpDefinition => ({
   ...current,
   hosts: [{ match: 'exact', value: 'api.example.com', path }],
 })
-// The same host without its path: nothing new for the Agent to read.
+// The same host without its path: the secret could reach every path on it.
 const noPath: HttpDefinition = {
   ...current,
   hosts: [{ match: 'exact', value: 'api.example.com' }],
+}
+// The same hosts, blocking a call without the header: nothing new for the Agent to read.
+const blocking: HttpDefinition = {
+  ...current,
+  injections: [{ ...current.injections[0], whenAbsent: 'block' }],
 }
 const otherHost: HttpDefinition = {
   ...current,
@@ -325,7 +330,7 @@ describe('reviewing a request that carries an action', () => {
   })
 
   test('a change that keeps the hosts and adds no text the Agent reads needs no secret', async () => {
-    await open(updateRequest(noPath, false))
+    await open(updateRequest(blocking, false))
 
     expect(secretInputs()).toHaveLength(0)
     // The diff sets the request against the Connection as it is.
@@ -334,6 +339,23 @@ describe('reviewing a request that carries an action', () => {
     const variables = await approved('Approve change')
     expect(variables).not.toHaveProperty('action')
     expect(variables).not.toHaveProperty('inputs')
+  })
+
+  test('a path taken away asks for the secret and says so', async () => {
+    await open(updateRequest(noPath, true))
+
+    expect(container.textContent).toContain('A host rule now covers paths it did not.')
+    expect(secretInputs()).toHaveLength(1)
+    expect(buttonNamed(container, 'Approve change')!.disabled).toBe(true)
+    await type(secretInputs()[0], SECRET)
+
+    const variables = await approved('Approve change')
+    expect(variables).not.toHaveProperty('action')
+    expect(await opened(variables.inputs.sealedValue)).toEqual({
+      v: 1,
+      hosts: [{ match: 'exact', value: 'api.example.com' }],
+      fields: { token: SECRET },
+    })
   })
 
   test('a new path asks for the secret, since the Agent reads it, and says so', async () => {
@@ -369,7 +391,7 @@ describe('reviewing a request that carries an action', () => {
   })
 
   test("the reviewer's own change of hosts asks for the secret too", async () => {
-    await open(updateRequest(noPath, false))
+    await open(updateRequest(blocking, false))
     expect(secretInputs()).toHaveLength(0)
 
     await click(container, 'Edit request')
@@ -384,8 +406,8 @@ describe('reviewing a request that carries an action', () => {
       connectionId: 'connection-1',
       name: 'Example API',
       definition: {
-        ...current,
-        hosts: [{ match: 'exact', value: 'files.example.com' }],
+        ...blocking,
+        hosts: [{ match: 'exact', value: 'files.example.com', path: '/v1/*' }],
       },
     })
     expect((await opened(variables.inputs.sealedValue)).hosts).toEqual([
@@ -394,7 +416,7 @@ describe('reviewing a request that carries an action', () => {
   })
 
   test("the reviewer's own new path asks for the secret before approving", async () => {
-    await open(updateRequest(noPath, false))
+    await open(updateRequest(blocking, false))
     expect(secretInputs()).toHaveLength(0)
 
     await click(container, 'Edit request')
@@ -479,7 +501,7 @@ describe('reviewing a request that carries an action', () => {
     approve.mockRejectedValue(
       new Error('The Connection changed after this request was made; start a new request')
     )
-    await open(updateRequest(noPath, false))
+    await open(updateRequest(blocking, false))
     await click(container, 'Approve change')
     await settle(() => approve.mock.calls.length > 0)
     await settle(() => !!container.querySelector('[role="alert"]'))

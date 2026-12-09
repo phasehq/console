@@ -106,6 +106,8 @@ export type SecretRequirement = {
   placementChanged: boolean
   /** The Agent can read text the stored definition does not have. */
   textAdded: boolean
+  /** A host rule, path included, that the stored definition does not have. */
+  hostRulesWidened: boolean
   /** Why the secret is asked for again; '' when it is not, or on a first entry. */
   reason: string
 }
@@ -121,6 +123,24 @@ const TEXT_REASON =
 
 const PLACEMENT_REASON =
   'Where a secret is sent changed, such as from a header to a query parameter. A secret in a URL can come back to the Agent in a redirect or an error, so enter the secret again to confirm it.'
+
+const HOST_RULES_REASON =
+  'A host rule now covers paths it did not. Enter the secret again to confirm it may be sent there.'
+
+/** A host rule, path included, the stored one lacks. Mirrors `widens_host_rules`. */
+const widensHostRules = (current: RequirementShape, requested: RequirementShape) => {
+  const rules = (shape: RequirementShape) =>
+    shape.hosts.map((rule) =>
+      JSON.stringify([
+        String(rule.value).toLowerCase().replace(/\.+$/, ''),
+        rule.match,
+        rule.port ?? null,
+        rule.path ?? null,
+      ])
+    )
+  const known = new Set(rules(current))
+  return rules(requested).some((rule) => !known.has(rule))
+}
 
 /**
  * Whether a definition sends a secret in a place the stored one does not: another header, a
@@ -158,8 +178,8 @@ const addsAgentVisibleText = (current: RequirementShape, requested: RequirementS
 
 /**
  * Whether a definition change needs the secret entered again: when the bound hosts or the
- * secret field set change, plain HTTP is turned on, a secret is sent somewhere new, or the
- * Agent can read new text.
+ * secret field set change, plain HTTP is turned on, a secret is sent somewhere new, the
+ * Agent can read new text, or a host rule reaches paths it did not.
  */
 export const secretRequirement = (
   current: RequirementShape | null | undefined,
@@ -172,6 +192,7 @@ export const secretRequirement = (
     plainHttpEnabled: false,
     placementChanged: false,
     textAdded: false,
+    hostRulesWidened: false,
     reason: '',
   }
   if (!requested) return none
@@ -184,6 +205,7 @@ export const secretRequirement = (
   const plainHttpEnabled = requested.allowPlainHttp === true && current.allowPlainHttp !== true
   const placementChanged = sendsSecretSomewhereNew(current, requested)
   const textAdded = addsAgentVisibleText(current, requested)
+  const hostRulesWidened = widensHostRules(current, requested)
   const rebound = hostsChanged
     ? fieldsChanged
       ? 'The allowed hosts and the set of secrets changed. The stored value is sealed to its hosts and holds exactly its secrets, so enter every secret again.'
@@ -198,16 +220,24 @@ export const secretRequirement = (
     // A new host is new text too, and so is a new header or parameter name; their own
     // reasons already ask for the secret.
     textAdded && !rebound && !placementChanged ? TEXT_REASON : '',
+    hostRulesWidened && !rebound && !placementChanged && !textAdded ? HOST_RULES_REASON : '',
   ]
     .filter(Boolean)
     .join(' ')
   return {
-    required: hostsChanged || fieldsChanged || plainHttpEnabled || placementChanged || textAdded,
+    required:
+      hostsChanged ||
+      fieldsChanged ||
+      plainHttpEnabled ||
+      placementChanged ||
+      textAdded ||
+      hostRulesWidened,
     hostsChanged,
     fieldsChanged,
     plainHttpEnabled,
     placementChanged,
     textAdded,
+    hostRulesWidened,
     reason,
   }
 }

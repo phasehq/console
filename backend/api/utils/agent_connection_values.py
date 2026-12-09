@@ -195,6 +195,23 @@ def sends_secret_somewhere_new(current, requested):
     return bool(places(requested) - places(current))
 
 
+def widens_host_rules(current, requested):
+    """Whether a definition has a host rule, path included, that the current one does not."""
+
+    def rules(definition):
+        return {
+            (
+                str(rule["value"]).lower().rstrip("."),
+                rule["match"],
+                rule.get("port"),
+                rule.get("path"),
+            )
+            for rule in definition["hosts"]
+        }
+
+    return bool(rules(requested) - rules(current))
+
+
 def _read_sealed_value(ciphertext, private_key, public_key, definition):
     plaintext = _open(
         ciphertext, private_key, public_key, "The sealed value does not open"
@@ -353,8 +370,9 @@ def update_custom_connection(
 ):
     """Change a custom Connection's name, definition or value. Call with the Connection row locked.
 
-    A changed host or secret field set, a secret sent somewhere new, or new text the Agent can
-    read, needs a freshly sealed value. Returns what changed.
+    A changed host or secret field set, a secret sent somewhere new, new text the Agent can
+    read, or a host rule that reaches paths it did not, needs a freshly sealed value. Returns
+    what changed.
     """
 
     current = load_definition(connection.config)
@@ -392,6 +410,11 @@ def update_custom_connection(
                 "Enter the secret again to change text the Agent can read on "
                 "this Connection, such as an identifier, a prefix, a header "
                 "name or a path"
+            )
+        if widens_host_rules(current, requested):
+            raise SealedValueError(
+                "Enter the secret again to send it to paths this Connection "
+                "did not cover"
             )
 
     changes = {

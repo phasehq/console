@@ -203,6 +203,7 @@ describe('asking for the secret again', () => {
       plainHttpEnabled: false,
       placementChanged: false,
       textAdded: false,
+      hostRulesWidened: false,
       reason: '',
     })
   })
@@ -247,7 +248,12 @@ describe('asking for the secret again', () => {
       ...bearer,
       injections: [{ type: 'header', name: 'Authorization', prefix: 'Token ', field: 'token' }],
     }
-    for (const changed of [withPath('/v2/*'), decoy, prefix]) {
+    // A new path is a host rule the stored definition does not have, too.
+    for (const [changed, hostRulesWidened] of [
+      [withPath('/v2/*'), true],
+      [decoy, false],
+      [prefix, false],
+    ] as Array<[HttpDefinition, boolean]>) {
       const requirement = secretRequirement(bearer, changed)
       expect(requirement).toEqual({
         required: true,
@@ -256,18 +262,74 @@ describe('asking for the secret again', () => {
         plainHttpEnabled: false,
         placementChanged: false,
         textAdded: true,
+        hostRulesWidened,
         reason: expect.stringMatching(/^Text the Agent can read changed/),
       })
     }
   })
 
-  test('text taken away does not; putting it back does', () => {
+  test('a path taken away does, and says why; putting it back adds text', () => {
     const noPath: HttpDefinition = {
       ...bearer,
       hosts: [{ match: 'exact', value: 'api.example.com', port: 443 }],
     }
-    expect(secretRequirement(bearer, noPath).required).toBe(false)
+    const widened = secretRequirement(bearer, noPath)
+    expect(widened).toEqual({
+      required: true,
+      hostsChanged: false,
+      fieldsChanged: false,
+      plainHttpEnabled: false,
+      placementChanged: false,
+      textAdded: false,
+      hostRulesWidened: true,
+      reason: expect.stringMatching(/^A host rule now covers paths it did not/),
+    })
     expect(secretRequirement(noPath, bearer).textAdded).toBe(true)
+  })
+
+  test.each([
+    [
+      'a path moved to another host',
+      [
+        { match: 'exact', value: 'a.example.com', path: '/v1/*' },
+        { match: 'exact', value: 'b.example.com' },
+      ],
+      [
+        { match: 'exact', value: 'a.example.com' },
+        { match: 'exact', value: 'b.example.com', path: '/v1/*' },
+      ],
+    ],
+    [
+      'a rule without a path added for a host already covered',
+      [{ match: 'exact', value: 'api.example.com', port: 443, path: '/v1/*' }],
+      [
+        { match: 'exact', value: 'api.example.com', port: 443, path: '/v1/*' },
+        { match: 'exact', value: 'api.example.com', port: 443 },
+      ],
+    ],
+  ] as Array<[string, HttpDefinition['hosts'], HttpDefinition['hosts']]>)(
+    '%s does',
+    (_label, before, after) => {
+      const requirement = secretRequirement(withHosts(before), withHosts(after))
+      expect(requirement).toMatchObject({
+        required: true,
+        hostsChanged: false,
+        textAdded: false,
+        hostRulesWidened: true,
+      })
+      expect(requirement.reason).toMatch(/^A host rule now covers paths it did not/)
+    }
+  )
+
+  test('removing one of two rules for a host does not', () => {
+    const both = withHosts([
+      { match: 'exact', value: 'api.example.com', port: 443, path: '/v1/*' },
+      { match: 'exact', value: 'api.example.com', port: 443, path: '/v2/*' },
+    ])
+    expect(secretRequirement(both, withHosts([both.hosts[0]]))).toMatchObject({
+      required: false,
+      hostRulesWidened: false,
+    })
   })
 
   test('a new host does not add a second reason for its new text', () => {

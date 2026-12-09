@@ -919,13 +919,19 @@ def test_approving_takes_the_connection_permission_but_no_integration_one(space)
     ).request.status == AgentRequest.APPROVED
 
 
-def test_an_update_that_keeps_the_hosts_is_applied_without_a_secret(space):
-    connection = _granted_connection(space)
-    # Dropping the path keeps the bound hosts and adds no text the Agent reads.
-    requested = bearer_definition()
+def test_an_update_that_narrows_the_hosts_is_applied_without_a_secret(space):
+    stored = bearer_definition(path="/v1/*")
+    stored["hosts"].append({**stored["hosts"][0], "path": "/v2/*"})
+    connection = _granted_connection(space, stored)
+    # Dropping one of two rules keeps the bound hosts and adds no text the Agent reads.
+    requested = bearer_definition(path="/v1/*")
     agent_request = _filed(
         _ask(space, action=_action("update", connection, definition=requested))
     )
+    review = action_handler(agent_request.action).describe(
+        agent_request, agent_request.action, space.member
+    )
+    assert review["requiresSecret"] is False
     before = _generation(space)
 
     result = _approve(space, agent_request)
@@ -940,7 +946,36 @@ def test_an_update_that_keeps_the_hosts_is_applied_without_a_secret(space):
     )
     assert _generation(space) == before + 1
     [granted] = _config(space)["connections"]
-    assert not granted["hosts"][0].get("path")
+    assert [rule.get("path") for rule in granted["hosts"]] == ["/v1/*"]
+
+
+def test_an_update_that_removes_a_path_needs_the_secret_entered_again(space):
+    connection = _granted_connection(space)
+    requested = bearer_definition()
+    agent_request = _filed(
+        _ask(space, action=_action("update", connection, definition=requested))
+    )
+
+    review = action_handler(agent_request.action).describe(
+        agent_request, agent_request.action, space.member
+    )
+    assert review["requiresSecret"] is True
+    with pytest.raises(GraphQLError, match="Enter the secret again to send it to paths"):
+        _approve(space, agent_request)
+    assert _pending(agent_request)
+    connection.refresh_from_db()
+    assert connection.config == bearer_definition(path="/v1/*")
+
+    # The bound hosts are the same, so a value sealed over them is taken.
+    _approve(
+        space,
+        agent_request,
+        inputs={"sealedValue": seal(requested, connection.encryption_public_key)},
+    )
+
+    connection.refresh_from_db()
+    assert connection.config == requested
+    assert connection.value_revision == 2
 
 
 def test_an_update_that_moves_the_hosts_needs_the_secret_entered_again(space):

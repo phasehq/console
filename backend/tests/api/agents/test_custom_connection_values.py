@@ -432,29 +432,108 @@ def test_create_refuses_an_invalid_definition(space):
         _create(space, broken, sealed_value=seal(definition(), new_keys().public_key))
 
 
-def test_a_change_that_keeps_the_bound_hosts_needs_no_new_secret(space):
-    connection = _create(space, bearer_definition(path="/v1/*"))
+def _with_hosts(*rules):
+    """The bearer definition with these host rules, each on port 443."""
+
+    changed = bearer_definition()
+    changed["hosts"] = [{"match": "exact", "port": 443, **rule} for rule in rules]
+    return changed
+
+
+def test_a_change_that_narrows_the_host_rules_needs_no_new_secret(space):
+    connection = _create(
+        space,
+        _with_hosts(
+            {"value": "api.example.com", "path": "/v1/*"},
+            {"value": "api.example.com", "path": "/v2/*"},
+        ),
+    )
     grant(space, connection)
     before = _generation(space.workflow)
     version = connection.host_rules_version
 
-    # Dropping the path keeps the bound hosts and adds no text the Agent reads.
+    # Dropping one of two rules keeps the bound hosts and adds no text the Agent reads.
+    narrowed = _with_hosts({"value": "api.example.com", "path": "/v1/*"})
     result = UpdateCustomAgentConnectionMutation.mutate(
         None,
         space.info,
         connection_id=connection.id,
         name="Renamed API",
-        definition=bearer_definition(),
+        definition=narrowed,
     )
 
     connection = result.connection
     assert connection.name == "Renamed API"
-    assert "path" not in connection.config["hosts"][0]
+    assert connection.config["hosts"] == narrowed["hosts"]
     assert (connection.key_version, connection.value_revision) == (1, 1)
     # The path list is still executable host configuration with an author.
     assert connection.host_rules_version != version
     assert _generation(space.workflow) == before + 1
     assert _stored_value(connection)["fields"] == {"token": SECRETS["token"]}
+
+
+@pytest.mark.parametrize(
+    "stored,requested",
+    [
+        (
+            [{"value": "api.example.com", "path": "/v1/*"}],
+            [{"value": "api.example.com"}],
+        ),
+        (
+            [{"value": "a.example.com", "path": "/v1/*"}, {"value": "b.example.com"}],
+            [{"value": "a.example.com"}, {"value": "b.example.com", "path": "/v1/*"}],
+        ),
+        (
+            [{"value": "api.example.com", "path": "/v1/*"}],
+            [
+                {"value": "api.example.com", "path": "/v1/*"},
+                {"value": "api.example.com"},
+            ],
+        ),
+    ],
+    ids=["path removed", "path moved", "rule without a path added"],
+)
+def test_a_change_that_widens_a_host_rule_needs_the_secret_again(
+    space, stored, requested
+):
+    connection = _create(space, _with_hosts(*stored))
+    widened = _with_hosts(*requested)
+
+    with pytest.raises(GraphQLError, match="Enter the secret again to send it to paths"):
+        UpdateCustomAgentConnectionMutation.mutate(
+            None, space.info, connection_id=connection.id, definition=widened
+        )
+    connection.refresh_from_db()
+    assert connection.config == _with_hosts(*stored)
+    assert connection.value_revision == 1
+
+    result = UpdateCustomAgentConnectionMutation.mutate(
+        None,
+        space.info,
+        connection_id=connection.id,
+        definition=widened,
+        sealed_value=seal(widened, connection.encryption_public_key),
+    )
+    assert result.connection.config["hosts"] == widened["hosts"]
+    assert result.connection.value_revision == 2
+
+
+def test_the_same_host_rules_in_another_order_need_no_new_secret(space):
+    rules = [
+        {"value": "a.example.com", "path": "/v1/*"},
+        {"value": "b.example.com"},
+    ]
+    connection = _create(space, _with_hosts(*rules))
+
+    result = UpdateCustomAgentConnectionMutation.mutate(
+        None,
+        space.info,
+        connection_id=connection.id,
+        definition=_with_hosts(*reversed(rules)),
+    )
+
+    assert result.connection.config == _with_hosts(*reversed(rules))
+    assert result.connection.value_revision == 1
 
 
 def test_a_host_change_without_a_new_secret_is_refused(space):

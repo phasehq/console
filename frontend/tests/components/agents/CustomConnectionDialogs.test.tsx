@@ -396,10 +396,13 @@ describe('custom Connection dialogs', () => {
     await type(field(container, 'Connection name'), 'Example API')
     expect(save().disabled).toBe(true)
 
+    // Dropping the path asks for the secret; putting it back asks for nothing again.
     await type(field(container, 'Path for host 1 (optional)'), '')
-    expect(save().disabled).toBe(false)
+    expect(save().disabled).toBe(true)
+    expect(save().title).toBe('Enter the secret for token.')
     await type(field(container, 'Path for host 1 (optional)'), '/v1/*')
     expect(save().disabled).toBe(true)
+    expect(save().title).toBe('Nothing has changed.')
 
     await type(secretInputs()[0], SECRET)
     expect(save().disabled).toBe(false)
@@ -416,16 +419,37 @@ describe('custom Connection dialogs', () => {
     await openEdit()
 
     expect(field(container, 'Host 1').value).toBe('api.example.com')
-    // Dropping the path shows the Agent nothing new.
-    await type(field(container, 'Path for host 1 (optional)'), '')
+    // An environment variable name shows the Agent nothing new.
+    await click(container, 'Advanced')
+    await type(field(container, 'Environment variable name (optional)'), 'EXAMPLE_API_KEY')
     // The stored secret still stands.
     expect(secretInputs()[0].placeholder).toBe(STORED_MASK)
     expect(container.textContent).not.toContain('enter the secret again')
 
     expect(await saved()).toEqual({
       connectionId: 'connection-1',
-      definition: { ...stored, hosts: [{ match: 'exact', value: 'api.example.com' }] },
+      definition: {
+        ...stored,
+        fields: [
+          { name: 'token', kind: 'secret', source: { type: 'sealed' }, env: 'EXAMPLE_API_KEY' },
+        ],
+      },
     })
+  })
+
+  test('an edit that drops a path asks for the secret up front and says why', async () => {
+    await openEdit()
+
+    await type(field(container, 'Path for host 1 (optional)'), '')
+    expect(container.textContent).toContain('A host rule now covers paths it did not.')
+    expect(secretInputs()[0].placeholder).toBe('')
+    expect(secretInputs()[0].required).toBe(true)
+    expect(save().disabled).toBe(true)
+
+    await type(secretInputs()[0], SECRET)
+    const variables = await saved()
+    expect(variables.definition.hosts).toEqual([{ match: 'exact', value: 'api.example.com' }])
+    expect((await opened(variables.sealedValue)).fields).toEqual({ token: SECRET })
   })
 
   test('an edit that adds text the Agent reads asks for the secret up front and says why', async () => {
