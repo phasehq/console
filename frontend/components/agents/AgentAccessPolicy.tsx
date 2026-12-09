@@ -129,7 +129,7 @@ const ALWAYS_ON = 'Always on and cannot be turned off.'
 // Said only when the server lists that rule for this Connection: not every provider has one.
 const managedLine = (entry: ManagedPolicy) =>
   entry.rules.some((rule) => rule.class === 'credential_minting' && rule.effect === 'block')
-    ? 'Blocks calls that mint new credentials or assume another identity. It is always on and cannot be turned off.'
+    ? 'Blocks the calls Phase knows create a new credential on this service, such as new API tokens or keys. The Agent can still do anything else this credential allows, so give this Connection the narrowest credential. Always on and cannot be turned off.'
     : ALWAYS_ON
 
 /**

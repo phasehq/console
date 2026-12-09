@@ -605,8 +605,9 @@ describe('the access blocks in the details of a Connection', () => {
     ).toBeTruthy()
     const guard = container.querySelector('[data-managed-policy="secret_guard"]')!
     expect(guard.textContent).toContain('Secret guard')
-    expect(guard.textContent).toContain('mint new credentials or assume another identity')
-    expect(guard.textContent).toContain('cannot be turned off')
+    expect(guard.textContent).toContain(
+      'Blocks the calls Phase knows create a new credential on this service, such as new API tokens or keys. The Agent can still do anything else this credential allows, so give this Connection the narrowest credential. Always on and cannot be turned off.'
+    )
     expect(guard.querySelector('button, input, [role="radiogroup"]')).toBeNull()
   })
 
@@ -620,10 +621,10 @@ describe('the access blocks in the details of a Connection', () => {
     })
     const guard = container.querySelector('[data-managed-policy="secret_guard"]')!
     expect(guard.textContent).toContain('Secret guard')
-    expect(guard.textContent).not.toContain('mint')
+    expect(guard.textContent).not.toContain('create a new credential')
 
     await render({ connection: { ...connection(null), takesPolicy: true, managedPolicies: [] } })
-    expect(container.textContent).not.toContain('mint')
+    expect(container.textContent).not.toContain('create a new credential')
     expect(container.textContent).not.toContain('Managed by Phase')
   })
 
