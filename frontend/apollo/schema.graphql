@@ -2409,8 +2409,10 @@ type Mutation {
   Give a Workflow a Connection, or change the grant it already has.
   
   A given ``expiresAt`` replaces the grant's expiry; an explicit null removes it.
+  With ``grantId`` it only changes that grant, and refuses once it is no longer
+  the one in force.
   """
-  grantAgentWorkflow(connectionId: ID!, expiresAt: String, workflowId: ID!): GrantAgentWorkflowMutation
+  grantAgentWorkflow(connectionId: ID!, expiresAt: String, grantId: ID, workflowId: ID!): GrantAgentWorkflowMutation
   revokeAgentWorkflowGrant(grantId: ID!): RevokeAgentWorkflowGrantMutation
 
   """
@@ -3418,6 +3420,8 @@ type DeleteAgentConnectionMutation {
 Give a Workflow a Connection, or change the grant it already has.
 
 A given ``expiresAt`` replaces the grant's expiry; an explicit null removes it.
+With ``grantId`` it only changes that grant, and refuses once it is no longer
+the one in force.
 """
 type GrantAgentWorkflowMutation {
   grant: AgentWorkflowGrantType!

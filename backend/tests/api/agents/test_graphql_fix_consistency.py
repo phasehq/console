@@ -19,6 +19,7 @@ from api.models import (
     AgentWorkflowGrant,
     AgentWorkflowMembership,
 )
+from api.utils.agent_access import end_connection_access
 from api.utils.agents import (
     create_agent_with_default_workflow,
     create_agent_workflow,
@@ -27,6 +28,7 @@ from api.utils.agents import (
 from backend.graphene.agents import mutations
 from backend.graphene.agents.mutations import (
     FulfillAgentRequestMutation,
+    GrantAgentWorkflowMutation,
     MintAgentTokenMutation,
     UpdateAgentConnectionMutation,
     UpdateAgentMutation,
@@ -36,6 +38,8 @@ from backend.graphene.agents.mutations import (
 from .custom_connections import (
     ACTIONS,
     add_member,
+    custom_connection,
+    grant,
     info,
     live_packaged_connection,
     provider_credential,
@@ -209,6 +213,39 @@ def test_minting_checks_the_creators_assignment_under_its_lock():
     [insert] = _statements(captured, 'INSERT INTO "api_agenttoken"')
     assert lock < insert
     assert token.deleted_at is None
+
+
+# --- Changing when a grant ends as it is revoked ------------------------------
+
+
+@pytest.mark.django_db
+def test_an_expiry_change_to_a_grant_revoked_at_the_write_grants_nothing(
+    monkeypatch,
+):
+    use_test_server_keypair(monkeypatch)
+    space = workspace("late-revoke")
+    connection = custom_connection(space)
+    granted = grant(space, connection)
+    granting = mutations.grant_connection_access
+
+    def revoke_then_grant(*arguments, **options):
+        end_connection_access(AgentWorkflowGrant.objects.filter(id=granted.id))
+        return granting(*arguments, **options)
+
+    monkeypatch.setattr(mutations, "grant_connection_access", revoke_then_grant)
+
+    with pytest.raises(GraphQLError, match="This access has ended"):
+        GrantAgentWorkflowMutation.mutate(
+            None,
+            space.info,
+            workflow_id=space.workflow.id,
+            connection_id=connection.id,
+            grant_id=granted.id,
+            expires_at=None,
+        )
+
+    grants = AgentWorkflowGrant.objects.filter(connection=connection)
+    assert [str(item.id) for item in grants] == [str(granted.id)]
 
 
 # --- Hosts whose author has left ----------------------------------------------

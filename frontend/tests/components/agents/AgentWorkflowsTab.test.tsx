@@ -31,6 +31,7 @@ jest.mock('@/components/agents/HardenedRequestMarkdown', () => ({
 }))
 jest.mock('@apollo/client', () => ({
   ...jest.requireActual('@apollo/client'),
+  useApolloClient: jest.fn(),
   useQuery: jest.fn(),
   useMutation: jest.fn(),
 }))

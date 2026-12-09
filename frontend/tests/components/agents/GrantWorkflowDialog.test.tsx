@@ -1,6 +1,6 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { useMutation } from '@apollo/client'
+import { useApolloClient, useMutation } from '@apollo/client'
 import { GrantWorkflowDialog } from '@/components/agents/AgentDialogs'
 import { EditGrantExpiryDialog } from '@/components/agents/AgentGrantExtras'
 import { toLocalInputValue } from '@/utils/agents/accessDuration'
@@ -219,6 +219,9 @@ describe('changing when a grant ends', () => {
     root = createRoot(container)
     grant = jest.fn().mockResolvedValue({ data: {} })
     ;(useMutation as jest.Mock).mockReturnValue([grant, { loading: false }])
+    ;(useApolloClient as jest.Mock).mockReturnValue({
+      refetchQueries: jest.fn().mockResolvedValue([]),
+    })
   })
 
   afterEach(async () => {
@@ -232,7 +235,7 @@ describe('changing when a grant ends', () => {
       root.render(
         <EditGrantExpiryDialog
           workflowId="workflow-1"
-          grant={{ connection: { id: 'connection-1', name: 'GitHub' }, expiresAt }}
+          grant={{ id: 'grant-1', connection: { id: 'connection-1', name: 'GitHub' }, expiresAt }}
         />
       )
     )
@@ -256,6 +259,7 @@ describe('changing when a grant ends', () => {
     expect(variables).toEqual({
       workflowId: 'workflow-1',
       connectionId: 'connection-1',
+      grantId: 'grant-1',
       expiresAt: null,
     })
     expect(Object.prototype.hasOwnProperty.call(variables, 'expiresAt')).toBe(true)

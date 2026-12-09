@@ -1,7 +1,7 @@
 'use client'
 
 import { FormEvent, useId, useRef, useState } from 'react'
-import { useMutation } from '@apollo/client'
+import { useApolloClient, useMutation } from '@apollo/client'
 import {
   FaCheck,
   FaChevronDown,
@@ -76,9 +76,10 @@ export function EditGrantExpiryDialog({
   grant,
 }: {
   workflowId: string
-  grant: { connection: { id: string; name: string }; expiresAt?: string | null }
+  grant: { id: string; connection: { id: string; name: string }; expiresAt?: string | null }
 }) {
   const id = useId()
+  const client = useApolloClient()
   const dialogRef = useRef<{ openModal: () => void; closeModal: () => void }>(null)
   const startingPoint = (): AccessEnds =>
     grant.expiresAt && !Number.isNaN(Date.parse(grant.expiresAt))
@@ -108,6 +109,8 @@ export function EditGrantExpiryDialog({
         variables: {
           workflowId,
           connectionId: grant.connection.id,
+          // Refused, rather than granted again, once this grant is no longer in force.
+          grantId: grant.id,
           expiresAt: fresh.expiresAt,
         },
         refetchQueries: ['GetAgentDetail'],
@@ -117,6 +120,7 @@ export function EditGrantExpiryDialog({
       dialogRef.current?.closeModal()
     } catch (error) {
       setFailure(error instanceof Error ? error.message : 'Could not change when access ends')
+      client.refetchQueries({ include: ['GetAgentDetail'] }).catch(() => undefined)
     }
   }
 

@@ -1742,16 +1742,23 @@ class SetAgentConnectionPolicyMutation(graphene.Mutation):
         return cls(connection=connection)
 
 
+def _grant_ended():
+    return GraphQLError("This access has ended. Reload to see the current state.")
+
+
 class GrantAgentWorkflowMutation(graphene.Mutation):
     """Give a Workflow a Connection, or change the grant it already has.
 
     A given ``expiresAt`` replaces the grant's expiry; an explicit null removes it.
+    With ``grantId`` it only changes that grant, and refuses once it is no longer
+    the one in force.
     """
 
     class Arguments:
         workflow_id = graphene.ID(required=True)
         connection_id = graphene.ID(required=True)
         expires_at = graphene.String()
+        grant_id = graphene.ID()
 
     grant = graphene.Field(AgentWorkflowGrantType, required=True)
 
@@ -1794,6 +1801,13 @@ class GrantAgentWorkflowMutation(graphene.Mutation):
                 )
             except (AgentConnection.DoesNotExist, ValueError) as exc:
                 raise GraphQLError("Active Agent Connection not found") from exc
+            grant_id = options.get("grant_id")
+            if grant_id is not None and not (
+                AgentWorkflowGrant.objects.active()
+                .filter(id=grant_id, workflow=workflow, connection=connection)
+                .exists()
+            ):
+                raise _grant_ended()
             custom = is_custom_service(connection.service_type)
             if custom:
                 if not connection.sealed_value:
@@ -1832,6 +1846,9 @@ class GrantAgentWorkflowMutation(graphene.Mutation):
                 grant, created = grant_connection_access(
                     workflow, connection, member, expires_at=expires_at
                 )
+            # Again after the write, so a grant that ends just before it is caught.
+            if grant_id is not None and (created or str(grant.id) != str(grant_id)):
+                raise _grant_ended()
             changed = (
                 not created
                 and "expires_at" in options

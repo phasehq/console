@@ -108,8 +108,18 @@ mutation RevokeAgentTokenOp($tokenId: ID!) {
   }
 }
 
-mutation GrantAgentWorkflowOp($workflowId: ID!, $connectionId: ID!, $expiresAt: String) {
-  grantAgentWorkflow(workflowId: $workflowId, connectionId: $connectionId, expiresAt: $expiresAt) {
+mutation GrantAgentWorkflowOp(
+  $workflowId: ID!
+  $connectionId: ID!
+  $expiresAt: String
+  $grantId: ID
+) {
+  grantAgentWorkflow(
+    workflowId: $workflowId
+    connectionId: $connectionId
+    expiresAt: $expiresAt
+    grantId: $grantId
+  ) {
     grant {
       id
       expiresAt
