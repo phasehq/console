@@ -138,6 +138,13 @@ _MINTING_CALLS = {
         ("POST", "/v1/projects/prj_1/token"),
         # Called with an empty body, it makes a new bypass secret.
         ("PATCH", "/v1/projects/prj_1/protection-bypass"),
+        # A route may also answer under a version other than the documented one.
+        ("POST", "/v5/user/tokens"),
+        ("POST", "/v2/projects/prj_1/token"),
+        ("PATCH", "/v2/projects/prj_1/protection-bypass"),
+        ("POST", "/v1/edge-config/ecfg_1/token"),
+        # The same Edge Config token, under the API's newer name.
+        ("POST", "/v1/global-config/ecfg_1/token"),
     ],
     "supabase": [("POST", "/v1/projects/abcdefghij/api-keys")],
     "github": [
@@ -238,10 +245,17 @@ _OTHER_CALLS = {
         ("GET", "/v9/projects/prj_1"),
         ("POST", "/v10/projects/prj_1/env"),
         ("GET", "/v1/projects/prj_1/token"),
+        ("POST", "/v1/edge-config"),
+        ("GET", "/v1/edge-config/ecfg_1/tokens"),
+        ("DELETE", "/v1/edge-config/ecfg_1/tokens"),
+        ("PATCH", "/v1/edge-config/ecfg_1/items"),
+        ("GET", "/v1/global-config/ecfg_1/token"),
     ],
     "supabase": [
         ("GET", "/v1/projects/abcdefghij/api-keys"),
         ("POST", "/v1/projects"),
+        ("POST", "/v1/projects/abcdefghij/cli/login-role"),
+        ("DELETE", "/v1/projects/abcdefghij/cli/login-role"),
     ],
     "github": [
         ("GET", "/app/installations/1"),

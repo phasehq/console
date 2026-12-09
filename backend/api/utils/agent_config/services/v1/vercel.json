@@ -31,18 +31,28 @@
     "paths": [
       {
         "method": "POST",
-        "pattern": "/v3/user/tokens",
+        "pattern": "/v*/user/tokens",
         "operation": "Vercel access token"
       },
       {
         "method": "POST",
-        "pattern": "/v1/projects/*/token",
+        "pattern": "/v*/projects/*/token",
         "operation": "Vercel project OIDC token"
       },
       {
         "method": "PATCH",
-        "pattern": "/v1/projects/*/protection-bypass",
+        "pattern": "/v*/projects/*/protection-bypass",
         "operation": "Vercel deployment protection bypass secret"
+      },
+      {
+        "method": "POST",
+        "pattern": "/v*/edge-config/*/token",
+        "operation": "Vercel Edge Config token"
+      },
+      {
+        "method": "POST",
+        "pattern": "/v*/global-config/*/token",
+        "operation": "Vercel Edge Config token"
       }
     ]
   },
