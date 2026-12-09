@@ -129,16 +129,17 @@ def cancel_pending_requests(queryset, now):
 
 
 def expire_overdue_requests(queryset, now, *, batch_size=100):
-    """Expire a bounded batch of overdue pending requests."""
+    """Expire a bounded batch of overdue pending requests. Returns how many."""
 
     with transaction.atomic():
-        expired = (
+        expired = list(
             queryset.select_for_update(of=("self",))
             .filter(status=AgentRequest.PENDING, expires_at__lte=now)
             .order_by("expires_at", "id")[:batch_size]
         )
         for agent_request in expired:
             close_agent_request(agent_request, AgentRequest.EXPIRED, now)
+    return len(expired)
 
 
 @transaction.atomic
