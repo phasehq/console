@@ -2,6 +2,7 @@
 
 from collections import Counter
 from copy import deepcopy
+from datetime import timedelta
 import hashlib
 import re
 from types import SimpleNamespace
@@ -290,6 +291,50 @@ def reject_duplicate_connections(prepared):
         )
 
 
+def _record_configuration_error(registry, workflow, connection, exc):
+    """Name in the activity log a Connection whose stored configuration no
+    longer loads, once an hour while it keeps failing the same way."""
+
+    message = str(exc)
+    now = timezone.now()
+    try:
+        if AgentEvent.objects.filter(
+            # Lets the Agent's time index bound the lookup to the last hour.
+            agent_id=workflow.agent_id,
+            workflow=workflow,
+            connection=connection,
+            event_type="connection_configuration_error",
+            detail__message=message,
+            proxy_created_at__gte=now - timedelta(hours=1),
+        ).exists():
+            return
+        if is_custom_service(connection.service_type):
+            protocol = "http"
+        else:
+            protocol = (registry.services.get(connection.service_type) or {}).get(
+                "protocol", ""
+            )
+        AgentEvent.objects.create(
+            event_id=f"server-configuration-error-{uuid4()}",
+            organisation_id=workflow.organisation_id,
+            agent_id=workflow.agent_id,
+            workflow=workflow,
+            connection=connection,
+            proxy_created_at=now,
+            event_type="connection_configuration_error",
+            protocol=protocol,
+            host="",
+            provider=connection.service_type,
+            proxy_decision=AgentEvent.ERROR,
+            outcome="error",
+            reason="invalid_connection_configuration",
+            detail={"message": message},
+        )
+    except Exception:
+        # A logging failure must never hide the real error.
+        pass
+
+
 def prepare_workflow(workflow, *, service_type=None):
     registry = get_config_registry()
     # Nothing schedules the end of an expired grant: it happens here, the next
@@ -363,8 +408,14 @@ def prepare_workflow(workflow, *, service_type=None):
                     connection.service_type, connection.config or {}
                 )
         except (ConfigRegistryError, ConfigCompatibilityError) as exc:
+            _record_configuration_error(registry, workflow, connection, exc)
             raise AgentRuntimeError(
-                "invalid_workflow_configuration", str(exc)
+                "invalid_workflow_configuration",
+                f"The Connection {connection.name!r} cannot be used: {exc}",
+                details={
+                    "connection_id": str(connection.id),
+                    "connection_name": connection.name,
+                },
             ) from exc
         if not connection_host_rules_are_approved(connection, service):
             raise AgentRuntimeError(

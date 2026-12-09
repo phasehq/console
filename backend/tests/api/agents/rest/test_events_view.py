@@ -333,7 +333,13 @@ def test_a_path_is_stored_without_its_query_string():
 
 
 @pytest.mark.parametrize(
-    "event_type", ["app_secrets", "credential_release", "credential_resolution_error"]
+    "event_type",
+    [
+        "app_secrets",
+        "connection_configuration_error",
+        "credential_release",
+        "credential_resolution_error",
+    ],
 )
 def test_an_event_type_only_the_console_records_is_refused(event_type):
     with pytest.raises(AgentRuntimeError) as refused:

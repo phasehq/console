@@ -55,7 +55,12 @@ _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
 # Event types only the Console writes, which a proxy may not report.
 _CONSOLE_EVENT_TYPES = frozenset(
-    {"app_secrets", "credential_release", "credential_resolution_error"}
+    {
+        "app_secrets",
+        "connection_configuration_error",
+        "credential_release",
+        "credential_resolution_error",
+    }
 )
 # So a proxy cannot take an id the Console derives for its own events first.
 _CONSOLE_EVENT_ID_PREFIX = "console-"
