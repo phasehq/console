@@ -25,6 +25,7 @@ from api.utils.agents import (
     create_agent_workflow,
     mint_agent_token,
 )
+from api.utils.crypto import encrypt_asymmetric
 from backend.graphene.agents import mutations
 from backend.graphene.agents.mutations import (
     FulfillAgentRequestMutation,
@@ -34,9 +35,11 @@ from backend.graphene.agents.mutations import (
     UpdateAgentMutation,
     UpdateAgentWorkflowMutation,
 )
+from backend.graphene.mutations.syncing import UpdateProviderCredentials
 
 from .custom_connections import (
     ACTIONS,
+    SERVER_KEYPAIR,
     add_member,
     custom_connection,
     grant,
@@ -348,4 +351,37 @@ def test_a_credential_update_is_fulfilled_when_the_host_author_is_gone(monkeypat
     connection.refresh_from_db()
     assert str(connection.authentication_id) == str(replacement.id)
     assert str(connection.host_rules_authored_by_id) == str(integrator.id)
+    assert connection.host_rules_version == version
+
+
+@pytest.mark.django_db
+def test_a_credential_edit_that_keeps_the_hosts_is_saved_when_the_host_author_is_gone(
+    monkeypatch,
+):
+    use_test_server_keypair(monkeypatch)
+    space = workspace("author-gone-edit")
+    connection = _connection_without_its_host_author(space)
+    version = connection.host_rules_version
+    editor = add_member(
+        space.organisation, "editor", permissions={"IntegrationCredentials": ACTIONS}
+    )
+    credential = connection.authentication
+    # A new database on the same host; the stored password is kept.
+    values = {"username": "app", "host": "db.example.com", "database": "analytics"}
+
+    UpdateProviderCredentials.mutate(
+        None,
+        info(editor),
+        credential_id=credential.id,
+        expected_revision=credential.revision,
+        name=credential.name,
+        credentials={
+            field: encrypt_asymmetric(value, SERVER_KEYPAIR[0].hex())
+            for field, value in values.items()
+        },
+    )
+
+    connection.refresh_from_db()
+    assert connection.config["database"] == "analytics"
+    assert str(connection.host_rules_authored_by_id) == str(editor.id)
     assert connection.host_rules_version == version

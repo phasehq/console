@@ -702,6 +702,12 @@ class UpdateProviderCredentials(graphene.Mutation):
                     connection.host_rules_approved_version = ""
                     connection.host_rules_approved_by = None
                     connection.host_rules_authored_by = editor
+                elif (
+                    connection_config.get("hosts")
+                    and connection.host_rules_authored_by_id is None
+                ):
+                    # The author's account is gone; the editor keeps the hosts.
+                    connection.host_rules_authored_by = editor
                 connection.config = connection_config
                 connection.updated_by = editor
                 try:
