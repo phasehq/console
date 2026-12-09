@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone as datetime_timezone
 import hmac
+from types import SimpleNamespace
 from uuid import uuid4
 
 import graphene
@@ -90,7 +91,11 @@ from api.utils.agent_request_reviewers import (
     member_name,
     set_reviewers,
 )
-from api.utils.audit_logging import get_actor_info_from_graphql, log_audit_event
+from api.utils.audit_logging import (
+    build_change_values,
+    get_actor_info_from_graphql,
+    log_audit_event,
+)
 from api.utils.request_actions import CREDENTIAL_TEXT, ActionError, action_handler
 from api.utils.request_actions.agent_grants import AllowCall
 from api.utils.request_actions.agent_workflows import (
@@ -246,7 +251,18 @@ def _lock_active_agent(agent_id):
         raise GraphQLError("Agent not found") from exc
 
 
-def _audit(info, organisation, event_type, resource_type, instance, description, **metadata):
+def _audit(
+    info,
+    organisation,
+    event_type,
+    resource_type,
+    instance,
+    description,
+    *,
+    old_values=None,
+    new_values=None,
+    **metadata,
+):
     actor_type, actor_id, actor_metadata = get_actor_info_from_graphql(
         info, organisation=organisation
     )
@@ -261,6 +277,8 @@ def _audit(info, organisation, event_type, resource_type, instance, description,
         actor_id=actor_id,
         actor_metadata=actor_metadata,
         resource_metadata=metadata,
+        old_values=old_values,
+        new_values=new_values,
         ip_address=ip_address,
         user_agent=user_agent,
     )
@@ -1137,6 +1155,7 @@ class CreateCustomAgentConnectionMutation(graphene.Mutation):
             AuditEvent.AGENT_CONNECTION,
             connection,
             f"Created Agent Connection '{connection.name}'",
+            new_values={"config": connection.config},
             service_type=connection.service_type,
             hosts=bound_hosts(connection.config),
             key_version=connection.key_version,
@@ -1170,6 +1189,9 @@ class UpdateCustomAgentConnectionMutation(graphene.Mutation):
             name = _text(name, "name")
         with transaction.atomic(), _custom_connection_errors():
             connection = _locked_custom_connection(connection_id)
+            before = SimpleNamespace(
+                name=connection.name, config=deepcopy(connection.config)
+            )
             changes = update_custom_connection(
                 connection,
                 member=member,
@@ -1179,6 +1201,11 @@ class UpdateCustomAgentConnectionMutation(graphene.Mutation):
             )
         if not any(changes.values()):
             return cls(connection=connection)
+        old_values, new_values = build_change_values(
+            before,
+            ("name", "config"),
+            {"name": connection.name, "config": connection.config},
+        )
         _audit(
             info,
             connection.organisation,
@@ -1186,6 +1213,8 @@ class UpdateCustomAgentConnectionMutation(graphene.Mutation):
             AuditEvent.AGENT_CONNECTION,
             connection,
             f"Updated Agent Connection '{connection.name}'",
+            old_values=old_values,
+            new_values=new_values,
             service_type=connection.service_type,
             hosts=bound_hosts(connection.config),
             key_version=connection.key_version,

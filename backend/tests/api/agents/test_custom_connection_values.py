@@ -141,6 +141,9 @@ def test_create_stores_the_sealed_value_and_a_server_key_copy(space):
     audit = AuditEvent.objects.get(resource_id=str(connection.id))
     assert audit.event_type == AuditEvent.CREATE
     assert SECRETS["token"] not in json.dumps(audit.resource_metadata)
+    # The whole definition, paths included, which the host list leaves out.
+    assert audit.old_values is None
+    assert audit.new_values == {"config": definition()}
 
 
 def test_custom_connections_do_not_need_the_integration_credentials_permission(space):
@@ -843,6 +846,8 @@ def test_an_update_with_only_a_new_secret_replaces_the_stored_value(space):
     assert audit.resource_metadata["definition_changed"] is False
     assert audit.resource_metadata["value_revision"] == 2
     assert "second-token" not in json.dumps(audit.resource_metadata)
+    # A new secret alone changes no name or definition.
+    assert (audit.old_values, audit.new_values) == (None, None)
 
 
 def test_an_update_that_changes_nothing_writes_nothing(space):
@@ -869,6 +874,49 @@ def test_an_update_that_changes_nothing_writes_nothing(space):
     assert AgentConnection.objects.filter(pk=connection.pk).values().get() == before
     assert _generation(space.workflow) == generation
     assert AuditEvent.objects.filter(resource_id=str(connection.id)).count() == audits
+
+
+def _update_audit(connection):
+    return AuditEvent.objects.filter(
+        resource_id=str(connection.id), event_type=AuditEvent.UPDATE
+    ).latest("timestamp")
+
+
+def test_the_audit_of_an_edit_keeps_the_definition_before_and_after(space):
+    connection = _create(space)
+    widened = definition()
+    del widened["hosts"][0]["path"]
+    del widened["injections"][0]["prefix"]
+    widened["injections"][1]["whenAbsent"] = "attach"
+
+    result = UpdateCustomAgentConnectionMutation.mutate(
+        None,
+        space.info,
+        connection_id=connection.id,
+        definition=widened,
+        sealed_value=seal(widened, connection.encryption_public_key),
+    )
+
+    audit = _update_audit(connection)
+    assert audit.old_values == {"config": definition()}
+    assert audit.new_values == {"config": result.connection.config}
+    assert "path" not in audit.new_values["config"]["hosts"][0]
+    assert "prefix" not in audit.new_values["config"]["injections"][0]
+    assert audit.new_values["config"]["injections"][1]["whenAbsent"] == "attach"
+    for secret in SECRETS.values():
+        assert secret not in json.dumps([audit.old_values, audit.new_values])
+
+
+def test_the_audit_of_a_rename_keeps_only_the_name(space):
+    connection = _create(space)
+
+    UpdateCustomAgentConnectionMutation.mutate(
+        None, space.info, connection_id=connection.id, name="Renamed API"
+    )
+
+    audit = _update_audit(connection)
+    assert audit.old_values == {"name": "Example API"}
+    assert audit.new_values == {"name": "Renamed API"}
 
 
 def test_a_secret_write_moves_the_generation_of_every_granted_workflow(space):
