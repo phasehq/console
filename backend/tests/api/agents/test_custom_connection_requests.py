@@ -335,6 +335,18 @@ def test_a_request_cannot_smuggle_a_secret_value(space, action, code):
     assert not AgentRequest.objects.filter(workflow=space.workflow).exists()
 
 
+def test_a_request_cannot_put_the_secret_in_a_header_that_changes_the_method(space):
+    overriding = _smuggled_definition(
+        injections__0__name="X-HTTP-Method-Override", injections__0__prefix="DELETE, "
+    )
+
+    response = _ask(space, action=_create_action(connection_definition=overriding))
+
+    assert response.status_code == 400, response.content
+    assert response.json()["error"]["code"] == "invalid_connection_definition"
+    assert not AgentRequest.objects.filter(workflow=space.workflow).exists()
+
+
 def test_asking_for_a_new_secret_never_carries_one(space):
     connection = _granted_connection(space)
 

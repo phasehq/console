@@ -151,6 +151,10 @@ const REFUSED_HEADERS = new Set([
   'proxy-authenticate',
   'expect',
   'accept-encoding',
+  // The proxy's access rules read the method from these before it adds anything.
+  'x-http-method-override',
+  'x-http-method',
+  'x-method-override',
 ])
 
 const RESERVED_ENVIRONMENT_NAMES = new Set([

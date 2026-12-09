@@ -70,6 +70,10 @@ _REFUSED_HEADERS = frozenset(
         "proxy-authenticate",
         "expect",
         "accept-encoding",
+        # The proxy's access rules read the method from these before it adds anything.
+        "x-http-method-override",
+        "x-http-method",
+        "x-method-override",
     }
 )
 _RESERVED_ENVIRONMENT_NAMES = frozenset(

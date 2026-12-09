@@ -349,6 +349,22 @@ def test_header_names_are_tokens_and_never_hop_by_hop(name):
     _refused(_edit(("injections", _HEADER, "name"), name), "name")
 
 
+@pytest.mark.parametrize(
+    "name", ["X-HTTP-Method-Override", "x-http-method", "X-METHOD-OVERRIDE"]
+)
+def test_a_header_that_overrides_the_method_cannot_be_set(name):
+    _refused(
+        _edit(("injections", _HEADER, "name"), name),
+        rf"injections\[0\]\.name: the {name} header cannot be set",
+    )
+
+
+@pytest.mark.parametrize("name", ["X-Method", "X-Override", "X-HTTP-Method-Id"])
+def test_a_header_named_like_a_method_override_can_be_set(name):
+    checked = validate_definition(_edit(("injections", _HEADER, "name"), name))
+    assert checked["injections"][_HEADER]["name"] == name
+
+
 @pytest.mark.parametrize("name", ["Accept", "X-Expect", "X-Keep-Alive"])
 def test_a_header_named_like_one_the_proxy_strips_can_be_set(name):
     checked = validate_definition(_edit(("injections", _HEADER, "name"), name))

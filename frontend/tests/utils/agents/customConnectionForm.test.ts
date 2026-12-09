@@ -383,6 +383,9 @@ describe('the form mirrors the server validation', () => {
     for (const name of ['Keep-Alive', 'proxy-authenticate', 'Expect', 'ACCEPT-ENCODING'])
       expect(issuesOf(headers([name]))).toEqual([`The ${name} header cannot be set.`])
     expect(issuesOf(headers(['Accept', 'X-Expect', 'X-Keep-Alive']))).toEqual([])
+    for (const name of ['X-HTTP-Method-Override', 'x-http-method', 'X-METHOD-OVERRIDE'])
+      expect(issuesOf(headers([name]))).toEqual([`The ${name} header cannot be set.`])
+    expect(issuesOf(headers(['X-Method', 'X-Override', 'X-HTTP-Method-Id']))).toEqual([])
     expect(issuesOf(headers(['X Api Key']))).toEqual(['Enter a valid HTTP header name.'])
     expect(issuesOf(headers(['X-Key', 'x-key']))).toEqual([
       'The x-key header is already set by another row.',
