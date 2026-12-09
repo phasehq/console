@@ -4,17 +4,30 @@ import clsx from 'clsx'
 import { useState, useRef } from 'react'
 import { FaHashtag } from 'react-icons/fa6'
 import GenericDialog from '@/components/common/GenericDialog'
-import { ToggleSwitch } from '@/components/common/ToggleSwitch'
-import { listNames } from '@/utils/copy'
-import { EnvLabel } from './EnvLabel'
+import { envScope, keptOwn } from '@/utils/copy'
+import { EnvChip, EnvLabel } from './EnvLabel'
 import { LabelFrom, iconBoxClass, labelClass } from './menuLabels'
 
 /** One env's comment on a secret */
 export type EnvComment = { env: Partial<EnvironmentType>; comment: string }
 
+/** Each distinct comment once, with the envs that have it: the most used first, none last */
+const commentGroups = (values: EnvComment[]) => {
+  const byComment = new Map<string, Partial<EnvironmentType>[]>()
+  for (const { env, comment } of values) {
+    byComment.set(comment, [...(byComment.get(comment) ?? []), env])
+  }
+  return [...byComment.entries()]
+    .map(([comment, envs]) => ({ comment, envs }))
+    .sort(
+      (a, b) => Number(a.comment === '') - Number(b.comment === '') || b.envs.length - a.envs.length
+    )
+}
+
 /**
  * A secret's comment in one env, or in several. Each env has its own: where they agree one box
- * edits them all, and where they differ each env's shows, with a switch to give them all one
+ * edits them all. Where they differ each comment shows once, read-only, with the envs that have
+ * it, and one comment can be written to replace them all
  */
 export const CommentDialog = (props: {
   secretName: string
@@ -41,48 +54,41 @@ export const CommentDialog = (props: {
   const dialogRef = useRef<{ closeModal: () => void }>(null)
 
   const single = values.length === 1
-  const agree = values.every(({ comment }) => comment === values[0].comment)
+  const groups = commentGroups(values)
+  const agree = groups.length <= 1
   const written = values.filter(({ comment }) => comment !== '')
 
   // Taken from the values each time the dialog opens: they may have changed since it last did
-  const [same, setSame] = useState(true)
-  const [shared, setShared] = useState('')
-  const [byEnv, setByEnv] = useState<Record<string, string>>({})
+  const [writing, setWriting] = useState(true)
+  const [text, setText] = useState('')
+
+  // Where they differ, one for all starts from the comment most of them have
+  const startingText = () => groups[0]?.comment ?? ''
 
   const handleOpen = () => {
-    setSame(agree)
-    setShared(agree ? values[0]?.comment ?? '' : '')
-    setByEnv(Object.fromEntries(values.map(({ env, comment }) => [env.id!, comment])))
+    setWriting(agree)
+    setText(startingText())
   }
 
-  const handleSameChange = () => {
-    const drafts = values.map(({ env }) => byEnv[env.id!] ?? '')
-    const draftsAgree = drafts.every((draft) => draft === drafts[0])
-    if (!same) {
-      // One for all: the comment they share, or else the first one written
-      setShared(draftsAgree ? drafts[0] : drafts.find((draft) => draft.trim() !== '') ?? '')
-    } else if (draftsAgree) {
-      // Each env starts from the comment they shared
-      setByEnv(Object.fromEntries(values.map(({ env }) => [env.id!, shared])))
-    }
-    setSame(!same)
-  }
-
-  const handleDone = () => {
+  const handleSave = () => {
     const changed: Record<string, string> = {}
     for (const { env, comment } of values) {
-      const next = same ? shared : byEnv[env.id!] ?? comment
-      if (next !== comment) changed[env.id!] = next
+      if (text !== comment) changed[env.id!] = text
     }
     if (userCanUpdateSecrets && Object.keys(changed).length > 0) onChange(changed)
     dialogRef.current?.closeModal()
   }
 
-  const envNames = listNames(values.map(({ env }) => env.name!))
-  const kept =
+  const handleCancel = () => {
+    setWriting(false)
+    setText(startingText())
+  }
+
+  const scope = envScope(
+    values.map(({ env }) => env.name!),
     keptEnvNames.length > 0
-      ? ` ${listNames(keptEnvNames)} ${keptEnvNames.length === 1 ? 'keeps its' : 'keep their'} own.`
-      : ''
+  )
+  const kept = keptOwn(keptEnvNames)
 
   // The comment, or each env's where they differ
   const tooltip =
@@ -119,59 +125,72 @@ export const CommentDialog = (props: {
         onOpen={handleOpen}
       >
         <div className="space-y-3 pt-4">
-          {!single && userCanUpdateSecrets && (
-            <label className="flex w-fit cursor-pointer items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300">
-              <ToggleSwitch value={same} onToggle={handleSameChange} size="sm" />
-              Same comment in every environment{keptEnvNames.length > 0 && ' shown'}
-            </label>
-          )}
-
-          {same ? (
-            <div className="space-y-1.5">
+          {writing ? (
+            <>
               <textarea
                 rows={5}
-                value={shared}
+                value={text}
                 className="w-full ph-no-capture"
-                onChange={(e) => setShared(e.target.value)}
+                onChange={(e) => setText(e.target.value)}
                 disabled={!userCanUpdateSecrets}
               />
               {!single && (
                 <p className="text-xs text-neutral-500">
-                  {agree
-                    ? `Applies to ${envNames}.`
-                    : `Applies to ${envNames}, in place of their own comments.`}
-                  {kept}
+                  {agree ? `Applies to ${scope}.` : `Replaces the comment in ${scope}.`}
+                  {kept && ` ${kept}`}
                 </p>
               )}
-            </div>
+              <div className="flex justify-end gap-2">
+                {!agree && (
+                  <Button variant="secondary" onClick={handleCancel}>
+                    Cancel
+                  </Button>
+                )}
+                <Button variant="primary" onClick={handleSave}>
+                  {agree ? 'Done' : 'Save'}
+                </Button>
+              </div>
+            </>
           ) : (
-            <div className="space-y-3">
-              {values.map(({ env }) => (
-                <div key={env.id} className="space-y-1">
-                  <EnvLabel
-                    env={env}
-                    className="text-xs font-medium text-zinc-700 dark:text-zinc-300"
-                  />
-                  <textarea
-                    rows={2}
-                    value={byEnv[env.id!] ?? ''}
-                    placeholder="No comment"
-                    aria-label={`${env.name} comment`}
-                    className="w-full ph-no-capture"
-                    onChange={(e) => setByEnv((prev) => ({ ...prev, [env.id!]: e.target.value }))}
-                    disabled={!userCanUpdateSecrets}
-                  />
-                </div>
-              ))}
-              {kept && <p className="text-xs text-neutral-500">{kept.trim()}</p>}
-            </div>
+            <>
+              <p className="text-xs text-neutral-500">
+                Each environment{keptEnvNames.length > 0 && ' shown'} has its own comment.
+              </p>
+              <ul className="divide-y divide-neutral-500/20 rounded-lg ring-1 ring-inset ring-neutral-500/20">
+                {groups.map(({ comment, envs }) => (
+                  <li key={comment} className="space-y-1.5 px-3 py-2">
+                    {comment ? (
+                      <p className="whitespace-pre-wrap break-words text-xs text-zinc-800 ph-no-capture dark:text-zinc-200">
+                        {comment}
+                      </p>
+                    ) : (
+                      <p className="text-xs italic text-neutral-500">No comment</p>
+                    )}
+                    <div className="flex flex-wrap gap-1">
+                      {envs.map((env) => (
+                        <EnvChip key={env.id} env={env} />
+                      ))}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {userCanUpdateSecrets && (
+                <p className="text-xs text-neutral-500">
+                  To change one environment&apos;s comment, use its value&apos;s menu.
+                </p>
+              )}
+              <div className="flex justify-end gap-2">
+                {userCanUpdateSecrets && (
+                  <Button variant="secondary" onClick={() => setWriting(true)}>
+                    Write one for all
+                  </Button>
+                )}
+                <Button variant="primary" onClick={() => dialogRef.current?.closeModal()}>
+                  Done
+                </Button>
+              </div>
+            </>
           )}
-
-          <div className="flex justify-end">
-            <Button variant="secondary" onClick={handleDone}>
-              Done
-            </Button>
-          </div>
         </div>
       </GenericDialog>
     </>

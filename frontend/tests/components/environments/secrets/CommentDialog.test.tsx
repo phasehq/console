@@ -9,6 +9,8 @@ import { CommentDialog, EnvComment } from '@/components/environments/secrets/Com
 
 const dev = { id: 'dev', name: 'Development' } as EnvironmentType
 const staging = { id: 'staging', name: 'Staging' } as EnvironmentType
+const prod = { id: 'prod', name: 'Production' } as EnvironmentType
+const qa = { id: 'qa', name: 'QA' } as EnvironmentType
 
 describe('CommentDialog', () => {
   let container: HTMLDivElement
@@ -31,15 +33,9 @@ describe('CommentDialog', () => {
   const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!
   const open = () => act(async () => container.querySelector('button')!.click())
   const fields = () => Array.from(dialog().querySelectorAll('textarea'))
-  const fieldFor = (env: EnvironmentType) =>
-    dialog().querySelector<HTMLTextAreaElement>(`textarea[aria-label="${env.name} comment"]`)!
-  const sameSwitch = () => dialog().querySelector<HTMLButtonElement>('[role="switch"]')
-  const done = () =>
-    act(async () =>
-      Array.from(dialog().querySelectorAll('button'))
-        .find((button) => button.textContent === 'Done')!
-        .click()
-    )
+  const button = (text: string) =>
+    Array.from(dialog().querySelectorAll('button')).find((b) => b.textContent === text)
+  const press = (text: string) => act(async () => button(text)!.click())
   const type = (field: HTMLTextAreaElement, text: string) =>
     act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
@@ -48,6 +44,8 @@ describe('CommentDialog', () => {
       )
       field.dispatchEvent(new Event('input', { bubbles: true }))
     })
+  // Each comment listed, with the envs that have it
+  const listed = () => Array.from(dialog().querySelectorAll('li')).map((item) => item.textContent)
 
   beforeEach(() => {
     onChange.mockClear()
@@ -69,38 +67,6 @@ describe('CommentDialog', () => {
     expect(fields().map((field) => field.value)).toEqual(['Rotate monthly'])
   })
 
-  it("shows each env's comment where they differ, and saves only those changed", async () => {
-    await render([
-      { env: dev, comment: '' },
-      { env: staging, comment: 'Rotate monthly' },
-    ])
-    await open()
-    expect(sameSwitch()!.getAttribute('aria-checked')).toBe('false')
-    expect(fieldFor(dev).value).toBe('')
-    expect(fieldFor(staging).value).toBe('Rotate monthly')
-
-    await type(fieldFor(dev), 'Local only')
-    await done()
-    expect(onChange).toHaveBeenCalledWith({ dev: 'Local only' })
-  })
-
-  it('gives every env one comment once they are made the same', async () => {
-    await render([
-      { env: dev, comment: '' },
-      { env: staging, comment: 'Rotate monthly' },
-    ])
-    await open()
-    await act(async () => sameSwitch()!.click())
-
-    // One box, starting from the comment written
-    expect(fields().map((field) => field.value)).toEqual(['Rotate monthly'])
-    expect(dialog().textContent).toContain(
-      'Applies to Development and Staging, in place of their own comments.'
-    )
-    await done()
-    expect(onChange).toHaveBeenCalledWith({ dev: 'Rotate monthly' })
-  })
-
   it('edits them in one box where they agree, and names the envs that keep their own', async () => {
     await render(
       [
@@ -110,15 +76,82 @@ describe('CommentDialog', () => {
       { keptEnvNames: ['QA'] }
     )
     await open()
-    expect(sameSwitch()!.getAttribute('aria-checked')).toBe('true')
     expect(dialog().textContent).toContain('Applies to Development and Staging. QA keeps its own.')
 
     await type(fields()[0], 'Rotate weekly')
-    await done()
+    await press('Done')
     expect(onChange).toHaveBeenCalledWith({ dev: 'Rotate weekly', staging: 'Rotate weekly' })
   })
 
+  it('lists each comment once with the envs that have it where they differ, and changes none', async () => {
+    await render([
+      { env: dev, comment: '' },
+      { env: staging, comment: 'Rotate monthly' },
+      { env: prod, comment: 'Rotate monthly' },
+      { env: qa, comment: 'Test data only' },
+    ])
+    await open()
+    expect(fields()).toEqual([])
+    // The most used first, none last
+    expect(listed()).toEqual([
+      'Rotate monthlyStagingProduction',
+      'Test data onlyQA',
+      'No commentDevelopment',
+    ])
+    expect(dialog().textContent).toContain(
+      "To change one environment's comment, use its value's menu."
+    )
+
+    await press('Done')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('writes one comment for all, starting from the one most have, and saves those it changes', async () => {
+    await render([
+      { env: dev, comment: '' },
+      { env: staging, comment: 'Rotate monthly' },
+      { env: prod, comment: 'Rotate monthly' },
+      { env: qa, comment: 'Test data only' },
+    ])
+    await open()
+    await press('Write one for all')
+    expect(fields().map((field) => field.value)).toEqual(['Rotate monthly'])
+    expect(dialog().textContent).toContain('Replaces the comment in all 4 environments.')
+
+    await press('Save')
+    expect(onChange).toHaveBeenCalledWith({ dev: 'Rotate monthly', qa: 'Rotate monthly' })
+  })
+
+  it('goes back to the list, changing nothing, when writing one for all is cancelled', async () => {
+    await render(
+      [
+        { env: dev, comment: 'Local only' },
+        { env: staging, comment: 'Rotate monthly' },
+      ],
+      { keptEnvNames: ['QA'] }
+    )
+    await open()
+    await press('Write one for all')
+    expect(dialog().textContent).toContain(
+      'Replaces the comment in Development and Staging. QA keeps its own.'
+    )
+    await type(fields()[0], 'Rotate weekly')
+    await press('Cancel')
+    expect(fields()).toEqual([])
+    expect(listed()).toEqual(['Local onlyDevelopment', 'Rotate monthlyStaging'])
+
+    await press('Done')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('shows them read-only without permission to edit', async () => {
+    await render([{ env: staging, comment: 'Rotate monthly' }], { userCanUpdateSecrets: false })
+    await open()
+    expect(fields().map((field) => [field.value, field.disabled])).toEqual([
+      ['Rotate monthly', true],
+    ])
+    await press('Done')
+
     await render(
       [
         { env: dev, comment: 'Local only' },
@@ -127,12 +160,10 @@ describe('CommentDialog', () => {
       { userCanUpdateSecrets: false }
     )
     await open()
-    expect(sameSwitch()).toBeNull()
-    expect(fields().map((field) => [field.value, field.disabled])).toEqual([
-      ['Local only', true],
-      ['Rotate monthly', true],
-    ])
-    await done()
+    expect(listed()).toEqual(['Local onlyDevelopment', 'Rotate monthlyStaging'])
+    expect(button('Write one for all')).toBeUndefined()
+    expect(dialog().textContent).not.toContain("use its value's menu")
+    await press('Done')
     expect(onChange).not.toHaveBeenCalled()
   })
 })
