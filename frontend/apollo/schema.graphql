@@ -2366,7 +2366,14 @@ type Mutation {
   updateAgent(agentId: ID!, detectCredentialFormats: Boolean, harnessType: String, name: String, status: String): UpdateAgentMutation
   deleteAgent(agentId: ID!): DeleteAgentMutation
   assignAgentMember(agentId: ID!, memberId: ID!, workflowIds: [ID!]!): AssignAgentMemberMutation
-  updateAgentMemberWorkflows(membershipId: ID!, workflowIds: [ID!]!): UpdateAgentMemberWorkflowsMutation
+
+  """
+  Set the Workflows a member is assigned to.
+  
+  With ``expectedWorkflowIds`` it refuses unless those are still the member's
+  Workflows.
+  """
+  updateAgentMemberWorkflows(expectedWorkflowIds: [ID!], membershipId: ID!, workflowIds: [ID!]!): UpdateAgentMemberWorkflowsMutation
   removeAgentMember(membershipId: ID!): RemoveAgentMemberMutation
   createAgentWorkflow(agentId: ID!, name: String!): CreateAgentWorkflowMutation
   updateAgentWorkflow(name: String, workflowId: ID!): UpdateAgentWorkflowMutation
@@ -3339,6 +3346,12 @@ type AssignAgentMemberMutation {
   membership: AgentMembershipType!
 }
 
+"""
+Set the Workflows a member is assigned to.
+
+With ``expectedWorkflowIds`` it refuses unless those are still the member's
+Workflows.
+"""
 type UpdateAgentMemberWorkflowsMutation {
   membership: AgentMembershipType!
 }

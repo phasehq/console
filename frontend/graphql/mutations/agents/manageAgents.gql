@@ -181,8 +181,16 @@ mutation AssignAgentMemberOp($agentId: ID!, $memberId: ID!, $workflowIds: [ID!]!
   }
 }
 
-mutation UpdateAgentMemberWorkflowsOp($membershipId: ID!, $workflowIds: [ID!]!) {
-  updateAgentMemberWorkflows(membershipId: $membershipId, workflowIds: $workflowIds) {
+mutation UpdateAgentMemberWorkflowsOp(
+  $membershipId: ID!
+  $workflowIds: [ID!]!
+  $expectedWorkflowIds: [ID!]
+) {
+  updateAgentMemberWorkflows(
+    membershipId: $membershipId
+    workflowIds: $workflowIds
+    expectedWorkflowIds: $expectedWorkflowIds
+  ) {
     membership {
       ...AgentMembershipFields
     }

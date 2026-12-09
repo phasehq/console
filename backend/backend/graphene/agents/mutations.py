@@ -755,14 +755,23 @@ class AssignAgentMemberMutation(graphene.Mutation):
 
 
 class UpdateAgentMemberWorkflowsMutation(graphene.Mutation):
+    """Set the Workflows a member is assigned to.
+
+    With ``expectedWorkflowIds`` it refuses unless those are still the member's
+    Workflows.
+    """
+
     class Arguments:
         membership_id = graphene.ID(required=True)
         workflow_ids = graphene.List(graphene.NonNull(graphene.ID), required=True)
+        expected_workflow_ids = graphene.List(graphene.NonNull(graphene.ID))
 
     membership = graphene.Field(AgentMembershipType, required=True)
 
     @classmethod
-    def mutate(cls, root, info, membership_id, workflow_ids):
+    def mutate(
+        cls, root, info, membership_id, workflow_ids, expected_workflow_ids=None
+    ):
         with transaction.atomic():
             try:
                 membership = AgentMembership.objects.select_for_update(
@@ -779,13 +788,25 @@ class UpdateAgentMemberWorkflowsMutation(graphene.Mutation):
                 raise GraphQLError(
                     "Owner and Admin access is implicit and cannot be scoped"
                 )
+            held = {
+                str(workflow_id)
+                for workflow_id in AgentWorkflowMembership.objects.filter(
+                    agent_membership=membership,
+                    deleted_at__isnull=True,
+                    workflow__deleted_at__isnull=True,
+                ).values_list("workflow_id", flat=True)
+            }
+            if expected_workflow_ids is not None and held != {
+                str(workflow_id).strip() for workflow_id in expected_workflow_ids
+            }:
+                raise GraphQLError(
+                    "This member's Workflows changed. Reload to see the current state."
+                )
             workflows = _membership_workflows(
                 membership.agent,
                 workflow_ids,
                 actor,
-                held=AgentWorkflowMembership.objects.filter(
-                    agent_membership=membership, deleted_at__isnull=True
-                ).values_list("workflow_id", flat=True),
+                held=held,
                 lock=True,
             )
             _set_membership_workflows(membership, workflows, actor)
