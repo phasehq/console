@@ -103,7 +103,8 @@ describe('request actions', () => {
       editedRequestAction(
         { type: 'agent_connection.update', version: 1, connectionId: 'connection-1' },
         'New',
-        definition
+        definition,
+        'Old'
       )
     ).toEqual({
       type: 'agent_connection.update',
@@ -117,6 +118,23 @@ describe('request actions', () => {
       editedRequestAction({ type: 'agent_connection.secret_update' }, 'New', definition)
     ).toBeNull()
     expect(editedRequestAction({ type: 'agent_connection.remove' }, 'New', definition)).toBeNull()
+  })
+
+  test('an edited change names the Connection only when the request did or the reviewer renamed it', () => {
+    const update = { type: 'agent_connection.update', version: 1, connectionId: 'connection-1' }
+
+    expect(editedRequestAction(update, 'Example', definition, 'Example')).toEqual({
+      type: 'agent_connection.update',
+      version: 1,
+      connectionId: 'connection-1',
+      definition,
+    })
+    expect(editedRequestAction(update, 'Renamed', definition, 'Example')).toMatchObject({
+      name: 'Renamed',
+    })
+    expect(
+      editedRequestAction({ ...update, name: 'Example' }, 'Example', definition, 'Example')
+    ).toMatchObject({ name: 'Example' })
   })
 
   test('says how a request was approved', () => {

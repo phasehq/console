@@ -501,6 +501,8 @@ export function AgentActionApproveDialog({
     null
   const current = review?.current?.definition ?? null
   const requested = review?.requested ?? null
+  // The request is polled: a rename made meanwhile is not the reviewer's.
+  const loadedName = useRef(requested?.name)
 
   const editor = useCustomConnectionEditor(isCreate ? null : current)
   const [editable, setEditable] = useState(false)
@@ -590,6 +592,7 @@ export function AgentActionApproveDialog({
         ? customConnectionFormFromDefinition(requested.name, requested.definition)
         : null
     setEditable(!!form)
+    loadedName.current = requested?.name
     editor.reset(form ?? emptyCustomConnectionForm(requested?.name || ''))
     // A secret typed for an edited host must not be sealed to the requested one.
     setSecrets({})
@@ -624,11 +627,13 @@ export function AgentActionApproveDialog({
 
   // The definition approval will apply: the reviewer's edit, or the request as filed.
   const editedDefinition = editable ? editor.built.definition : null
+  const editedName =
+    editor.form.name.trim() === loadedName.current ? requested?.name ?? '' : editor.form.name.trim()
   const edited =
     editable &&
     !!requested?.definition &&
     (!editedDefinition ||
-      editor.form.name.trim() !== requested.name ||
+      editedName !== requested.name ||
       !sameDefinition(editedDefinition, requested.definition))
   const definition: HttpDefinition | null = isSecretUpdate
     ? current
@@ -722,7 +727,7 @@ export function AgentActionApproveDialog({
         }
       const action =
         edited && definition
-          ? editedRequestAction(request.action, editor.form.name.trim(), definition)
+          ? editedRequestAction(request.action, editedName, definition, requested?.name)
           : allowChanged && editedAllow
             ? editedAllowAction(request.action, editedAllow)
             : contextChanged
@@ -770,7 +775,7 @@ export function AgentActionApproveDialog({
   const label = (type && APPROVE_LABEL[type]) || 'Approve'
   const liveRequested: ConnectionSnapshot | null =
     editable && editedDefinition
-      ? { name: editor.form.name.trim() || requested?.name, definition: editedDefinition }
+      ? { name: editedName || requested?.name, definition: editedDefinition }
       : requested
 
   return (

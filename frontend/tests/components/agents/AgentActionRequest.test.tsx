@@ -442,11 +442,11 @@ describe('reviewing a request that carries an action', () => {
     await type(secretInputs()[0], SECRET)
 
     const variables = await approved('Approve change')
+    // Neither the Agent nor the reviewer named one: the stored name stays.
     expect(variables.action).toEqual({
       type: 'agent_connection.update',
       version: 1,
       connectionId: 'connection-1',
-      name: 'Example API',
       definition: {
         ...blocking,
         hosts: [{ match: 'exact', value: 'files.example.com', path: '/v1/*' }],
@@ -455,6 +455,60 @@ describe('reviewing a request that carries an action', () => {
     expect((await opened(variables.inputs.sealedValue)).hosts).toEqual([
       { match: 'exact', value: 'files.example.com' },
     ])
+  })
+
+  test('an edited change carries the name the reviewer typed', async () => {
+    await open(updateRequest(noPath, false))
+    await click(container, 'Edit request')
+    await type(field(container, 'Connection name'), 'Example API (files)')
+    await type(secretInputs()[0], SECRET)
+
+    const variables = await approved('Approve change')
+    expect(variables.action.name).toBe('Example API (files)')
+  })
+
+  test('an edited change keeps a rename made while the request is open', async () => {
+    const request = updateRequest(noPath, false)
+    await open(request)
+    await click(container, 'Edit request')
+    await type(field(container, 'Host 1'), 'files.example.com')
+    await type(secretInputs()[0], SECRET)
+    const renamed = { name: 'Example API (v2)', definition: current }
+    await act(async () =>
+      root.render(
+        <AgentActionApproveDialog
+          request={{
+            ...request,
+            actionReview: {
+              ...(request.actionReview as object),
+              current: renamed,
+              requested: { ...renamed, definition: noPath },
+            },
+          }}
+        />
+      )
+    )
+
+    const name = Array.from(container.querySelectorAll('h4')).find(
+      (heading) => heading.textContent === 'Name'
+    )!.nextElementSibling!
+    expect(name.textContent).toContain('Unchanged: Name Example API (v2)')
+    const variables = await approved('Approve change')
+    expect(variables.action).not.toHaveProperty('name')
+  })
+
+  test("an edited change carries the name the Agent's request named", async () => {
+    const request = updateRequest(noPath, false)
+    await open({
+      ...request,
+      action: { ...(request.action as object), name: 'Example API' },
+    } as AgentActionRequest)
+    await click(container, 'Edit request')
+    await type(field(container, 'Path for host 1 (optional)'), '/v3/*')
+    await type(secretInputs()[0], SECRET)
+
+    const variables = await approved('Approve change')
+    expect(variables.action.name).toBe('Example API')
   })
 
   test("the reviewer's own new path asks for the secret before approving", async () => {

@@ -446,12 +446,15 @@ export const editedContextAction = (
 
 /**
  * The action a reviewer approves after editing the request. The type and Connection stay as
- * requested; only the name and definition are the reviewer's.
+ * requested; only the name and definition are the reviewer's. A change carries the name only
+ * when the request named one or the reviewer changed it from `requestedName`, so a rename made
+ * meanwhile stays.
  */
 export const editedRequestAction = (
   original: unknown,
   name: string,
-  definition: HttpDefinition
+  definition: HttpDefinition,
+  requestedName?: string
 ): Record<string, unknown> | null => {
   const type = requestActionType(original)
   if (!type || !isRecord(original)) return null
@@ -468,7 +471,7 @@ export const editedRequestAction = (
       type,
       version: REQUEST_ACTION_VERSION,
       connectionId: original.connectionId,
-      name,
+      ...(typeof original.name === 'string' || name !== requestedName ? { name } : {}),
       definition,
     }
   return null
