@@ -62,6 +62,7 @@ from api.utils.request_actions import (
     fit_title,
     has_format_character,
 )
+from api.utils.request_actions.agent_connections import _grant_changed
 from api.views.agents.base import (
     AgentJSONParser,
     AgentRuntimeError,
@@ -205,9 +206,13 @@ def _same_request_target(
     action=None,
     duration_seconds=None,
 ):
-    """Whether a request reusing a dedupKey asks for the same thing."""
+    """Whether a request reusing a dedupKey asks for the same thing. A value the
+    Agent left out is not compared: what the Console filled in may have changed."""
 
-    if agent_request.duration_seconds != duration_seconds:
+    if (
+        duration_seconds is not None
+        and agent_request.duration_seconds != duration_seconds
+    ):
         return False
     if action or agent_request.action:
         return (
@@ -228,8 +233,13 @@ def _same_request_target(
     if agent_request.status != AgentRequest.APPROVED:
         # Fulfilling a request replaces these with the credential a member
         # chose, so they say what was asked only until then.
-        stored += [agent_request.credential_provider, agent_request.credential_name]
-        requested += [credential_provider, credential_name]
+        for was, asked in (
+            (agent_request.credential_provider, credential_provider),
+            (agent_request.credential_name, credential_name),
+        ):
+            if asked not in (None, ""):
+                stored.append(was)
+                requested.append(asked)
         if kind != AgentRequest.SETUP:
             stored.append(agent_request.credential_id)
             requested.append(credential_id)
@@ -267,9 +277,26 @@ def _answers_repeated_ask(agent_request, now):
     )
 
 
+def _out_of_date(agent_request):
+    if agent_request.action:
+        return action_handler(agent_request.action).out_of_date(agent_request)
+    # What fulfilling a credential update checks before it swaps the credential.
+    connection = agent_request.connection
+    baseline = (agent_request.progress or {}).get("baseline_authentication_id")
+    return (
+        connection is None
+        or connection.deleted_at is not None
+        or connection.state != AgentConnection.ACTIVE
+        or connection.authentication_id is None
+        or not baseline
+        or str(connection.authentication_id) != str(baseline)
+        or _grant_changed(agent_request)
+    )
+
+
 def _close_if_out_of_date(requests, now, target):
-    """Cancel the pending request that would answer this ask when its action can no
-    longer be approved as it was made, so that the ask is filed again."""
+    """Cancel the pending request that would answer this ask when it can no longer
+    be approved as it was made, so that the ask is filed again."""
 
     with transaction.atomic():
         agent_request = (
@@ -278,9 +305,12 @@ def _close_if_out_of_date(requests, now, target):
         if (
             agent_request is not None
             and agent_request.status == AgentRequest.PENDING
-            and agent_request.action
+            and (
+                agent_request.action
+                or agent_request.kind == AgentRequest.CREDENTIAL_UPDATE
+            )
             and _same_request_target(agent_request, **target)
-            and action_handler(agent_request.action).out_of_date(agent_request)
+            and _out_of_date(agent_request)
         ):
             close_agent_request(agent_request, AgentRequest.CANCELLED, now)
 
@@ -996,6 +1026,8 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                     "version": 1,
                     "connectionId": connection_id,
                 }
+        # A repeated ask is recognised by what the Agent sent, not what is filled in.
+        asked_provider, asked_name = credential_provider, credential_name or ""
         if action is None and kind == AgentRequest.CREDENTIAL_UPDATE:
             try:
                 service = get_config_registry().get_service(service_type)
@@ -1082,14 +1114,20 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                     ),
                 ) from exc
 
+        # ``duration_seconds`` holds the organisation's default when none was sent.
+        asked_duration = (
+            duration_seconds
+            if request.data.get("duration_seconds") is not None
+            else None
+        )
         if not dedup_key:
             intent = (
                 {
                     "kind": kind,
                     "connection": str(connection_id or ""),
                     "service": service_type,
-                    "credential_provider": credential_provider,
-                    "credential_name": credential_name,
+                    "credential_provider": asked_provider,
+                    "credential_name": asked_name,
                     "credential_id": str(credential_id or ""),
                     "related_request": str(related_request_id or ""),
                 }
@@ -1100,8 +1138,8 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                     "related_request": str(related_request_id or ""),
                 }
             )
-            if duration_seconds is not None:
-                intent["duration"] = duration_seconds
+            if asked_duration is not None:
+                intent["duration"] = asked_duration
             dedup_key = "intent-" + blake2b(
                 json.dumps(intent, sort_keys=True).encode(),
                 encoder=RawEncoder,
@@ -1112,12 +1150,12 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
             "kind": kind,
             "connection": connection,
             "service_type": service_type,
-            "credential_provider": credential_provider,
-            "credential_name": credential_name,
+            "credential_provider": asked_provider,
+            "credential_name": asked_name,
             "credential_id": credential_id,
             "related_request_id": related_request_id,
             "action": action,
-            "duration_seconds": duration_seconds,
+            "duration_seconds": asked_duration,
         }
         now = timezone.now()
         scoped_requests = _request_queryset(caller)

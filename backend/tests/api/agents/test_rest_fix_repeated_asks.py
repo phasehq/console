@@ -9,7 +9,9 @@ from django.db import transaction
 from django.utils import timezone
 
 from api.models import (
+    AgentConnection,
     AgentMembership,
+    AgentOrganisationSettings,
     AgentRequest,
     AgentWorkflow,
     AgentWorkflowGrant,
@@ -179,6 +181,98 @@ def test_an_approved_credential_update_does_not_answer_the_same_ask_again(space)
     assert again.status_code == 201, again.content
     assert again.json()["id"] != str(agent_request.id)
     assert again.json()["status"] == "pending"
+
+
+# An ask is the same ask by what the Agent sent, not by what the Console filled
+# in for what it left out.
+
+
+def _default_duration(space, seconds):
+    AgentOrganisationSettings.objects.update_or_create(
+        organisation=space.organisation,
+        defaults={"default_request_duration_seconds": seconds},
+    )
+
+
+def _key(dedup_key):
+    return {"dedupKey": dedup_key} if dedup_key else {}
+
+
+@pytest.mark.parametrize("dedup_key", [None, "deploy-key-0001"])
+def test_a_setup_naming_no_duration_is_the_same_ask_after_the_default_changes(
+    space, dedup_key
+):
+    agent_request = filed(_packaged_setup(space, **_key(dedup_key)))
+    _default_duration(space, 7200)
+
+    again = _packaged_setup(space, **_key(dedup_key))
+
+    assert again.status_code == 200, again.content
+    assert again.json()["id"] == str(agent_request.id)
+    assert AgentConnection.objects.filter(organisation=space.organisation).count() == 1
+    agent_request.refresh_from_db()
+    assert agent_request.duration_seconds == 3600
+
+
+@pytest.mark.parametrize("dedup_key", [None, "renew-key-0001"])
+def test_a_renewal_naming_no_duration_is_the_same_ask_after_the_default_changes(
+    space, dedup_key
+):
+    connection = custom_connection(space)
+    grant(space, connection)
+    agent_request = filed(
+        ask(space.client, action=_renew(connection), **_key(dedup_key))
+    )
+    _default_duration(space, 7200)
+
+    again = ask(space.client, action=_renew(connection), **_key(dedup_key))
+
+    assert again.status_code == 200, again.content
+    assert again.json()["id"] == str(agent_request.id)
+
+
+def test_a_duration_named_again_is_still_compared_with_the_one_stored(space):
+    filed(_packaged_setup(space, dedupKey="deploy-key-0001"))
+    _default_duration(space, 7200)
+
+    refused(
+        _packaged_setup(space, dedupKey="deploy-key-0001", durationSeconds=7200),
+        "dedup_key_conflict",
+        409,
+    )
+
+
+@pytest.mark.parametrize("dedup_key", [None, "rotate-key-0001"])
+def test_a_credential_update_naming_no_credential_is_the_same_ask_after_a_rename(
+    space, dedup_key
+):
+    aws = packaged_connection(space, "aws")
+    grant(space, aws)
+    agent_request = filed(_credential_update(space, aws, **_key(dedup_key)))
+    ProviderCredentials.objects.filter(id=aws.authentication_id).update(
+        name="Production AWS"
+    )
+
+    again = _credential_update(space, aws, **_key(dedup_key))
+
+    assert again.status_code == 200, again.content
+    assert again.json()["id"] == str(agent_request.id)
+    agent_request.refresh_from_db()
+    assert agent_request.credential_name == "aws"
+
+
+def test_a_credential_update_naming_another_credential_is_another_ask(space):
+    aws = packaged_connection(space, "aws")
+    grant(space, aws)
+    filed(_credential_update(space, aws, dedupKey="rotate-key-0001"))
+
+    refused(
+        _credential_update(
+            space, aws, dedupKey="rotate-key-0001", credentialName="Production AWS"
+        ),
+        "dedup_key_conflict",
+        409,
+    )
 
 
 # A pending request that can no longer be approved as it was made gives way to
@@ -414,3 +508,54 @@ def test_a_request_that_can_no_longer_be_approved_keeps_its_key_from_another_ask
     )
     stale.refresh_from_db()
     assert stale.status == AgentRequest.PENDING
+
+
+def _member_replaces_the_credential(space, connection):
+    connection.authentication = ProviderCredentials.objects.create(
+        organisation=space.organisation, provider="aws", name="aws", credentials={}
+    )
+    connection.save(update_fields=["authentication", "updated_at"])
+
+
+@pytest.mark.parametrize("dedup_key", [None, "rotate-key-0001"])
+def test_a_credential_update_for_a_replaced_credential_gives_way_to_the_same_ask(
+    space, dedup_key
+):
+    aws = packaged_connection(space, "aws")
+    grant(space, aws)
+    stale = filed(_credential_update(space, aws, **_key(dedup_key)))
+    _member_replaces_the_credential(space, aws)
+
+    fresh = _gave_way(stale, _credential_update(space, aws, **_key(dedup_key)))
+
+    _fulfil(space, fresh, "Rotated AWS")
+    fresh.refresh_from_db()
+    assert fresh.status == AgentRequest.APPROVED
+
+
+@pytest.mark.parametrize("dedup_key", [None, "rotate-key-0001"])
+def test_a_credential_update_under_a_grant_that_ended_gives_way_to_the_same_ask(
+    space, dedup_key
+):
+    aws = packaged_connection(space, "aws")
+    granted = grant(space, aws)
+    stale = filed(_credential_update(space, aws, **_key(dedup_key)))
+    _revoke(granted)
+    grant(space, aws)
+
+    fresh = _gave_way(stale, _credential_update(space, aws, **_key(dedup_key)))
+
+    _fulfil(space, fresh, "Rotated AWS")
+    fresh.refresh_from_db()
+    assert fresh.status == AgentRequest.APPROVED
+
+
+@pytest.mark.parametrize("dedup_key", [None, "rotate-key-0001"])
+def test_a_credential_update_that_can_still_be_fulfilled_answers_the_same_ask(
+    space, dedup_key
+):
+    aws = packaged_connection(space, "aws")
+    grant(space, aws)
+    pending = filed(_credential_update(space, aws, **_key(dedup_key)))
+
+    _answered_by(pending, _credential_update(space, aws, **_key(dedup_key)))
