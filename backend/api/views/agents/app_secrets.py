@@ -232,6 +232,26 @@ def _makes_config_of_a_secret(request, environment):
     return False
 
 
+def _refuse_config_of_a_secret(call):
+    call["refused"] = True
+    raise AgentSecretsRefusal(
+        status.HTTP_403_FORBIDDEN,
+        "agent_type_change_refused",
+        "An Agent cannot change a secret into a config value. Config values "
+        "are shown in the clear; ask a member to change the type.",
+    )
+
+
+def refuse_agent_config_of_a_secret(request, secrets, read_types, locked_types):
+    """Refuse an Agent's retype again on the row as read and as locked."""
+
+    if request.auth.get("auth_type") != "Agent":
+        return
+    for secret, read, locked in zip(secrets, read_types, locked_types):
+        if secret.get("type") == "config" and {read, locked} - {"config", None}:
+            _refuse_config_of_a_secret(request._agent_secrets_call)
+
+
 def _moved_values(secrets, environment):
     """The stored values of the secrets an update moves to another path or
     renames. A sync of that path would start to read them, and a sync that
@@ -385,13 +405,7 @@ def authorize_agent_secrets_call(request):
             "Personal overrides belong to members; an Agent cannot set one.",
         )
     if access_class == "update" and _makes_config_of_a_secret(request, environment):
-        call["refused"] = True
-        raise AgentSecretsRefusal(
-            status.HTTP_403_FORBIDDEN,
-            "agent_type_change_refused",
-            "An Agent cannot change a secret into a config value. Config values "
-            "are shown in the clear; ask a member to change the type.",
-        )
+        _refuse_config_of_a_secret(call)
     if access_class in ("create", "update") and _refers_outside_readable(
         request, auth["workflow"], environment
     ):

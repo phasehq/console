@@ -27,6 +27,7 @@ from api.utils.agent_app_access import AgentSecretsReader
 from api.views.agents.app_secrets import (
     AgentSecretsMixin,
     authorize_agent_secrets_call,
+    refuse_agent_config_of_a_secret,
 )
 
 from api.utils.crypto import encrypt_asymmetric, validate_encrypted_string
@@ -1208,11 +1209,17 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
         # Defer per-secret sync triggering (trigger_sync=False); trigger once below.
         with transaction.atomic():
             # Id order can't deadlock; no_key, as an UPDATE takes, so reads aren't held.
-            list(
+            locked_types = dict(
                 Secret.objects.select_for_update(no_key=True)
                 .filter(id__in=[secret_obj.id for secret_obj in secret_objects])
                 .order_by("id")
-                .values_list("id", flat=True)
+                .values_list("id", "type")
+            )
+            refuse_agent_config_of_a_secret(
+                request,
+                secrets,
+                [secret_obj.type for secret_obj in secret_objects],
+                [locked_types.get(secret_obj.id) for secret_obj in secret_objects],
             )
             _create_batch_folders(secrets, env.id)
             for secret, secret_obj in zip(secrets, secret_objects):
