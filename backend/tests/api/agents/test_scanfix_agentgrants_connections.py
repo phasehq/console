@@ -267,6 +267,49 @@ def test_an_expiry_change_to_the_grant_in_force_changes_its_end(space):
     assert _grant_ids(connection) == [str(granted.id)]
 
 
+# --- Granting only where no grant is in force ---------------------------------
+
+
+def _grant_new(space, connection, **options):
+    return GrantAgentWorkflowMutation.mutate(
+        None,
+        space.info,
+        workflow_id=space.workflow.id,
+        connection_id=connection.id,
+        create_only=True,
+        **options,
+    ).grant
+
+
+def test_a_new_grant_leaves_a_grant_made_meanwhile_alone(space):
+    connection = custom_connection(space)
+    soon = timezone.now() + timedelta(hours=1)
+    meanwhile = grant(space, connection)
+    AgentWorkflowGrant.objects.filter(id=meanwhile.id).update(expires_at=soon)
+    later = timezone.now() + timedelta(days=30)
+
+    with pytest.raises(GraphQLError, match="This Workflow already has this Connection"):
+        _grant_new(space, connection, expires_at=later.isoformat())
+
+    meanwhile.refresh_from_db()
+    assert meanwhile.expires_at == soon
+    assert _grant_ids(connection) == [str(meanwhile.id)]
+
+
+def test_a_new_grant_is_given_once_the_last_one_has_ended(space):
+    connection = custom_connection(space)
+    ended = grant(space, connection)
+    AgentWorkflowGrant.objects.filter(id=ended.id).update(
+        expires_at=timezone.now() - timedelta(minutes=1)
+    )
+
+    granted = _grant_new(space, connection)
+
+    assert str(granted.id) != str(ended.id)
+    assert granted.expires_at is None
+    assert _grant_ids(connection) == sorted([str(ended.id), str(granted.id)])
+
+
 def test_renewing_a_packaged_connection_takes_integration_credentials_read(space):
     client, _ = agent_client(space)
     # Opened before the grant: this Connection's credential holds no material.

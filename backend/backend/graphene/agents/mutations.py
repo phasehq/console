@@ -1784,12 +1784,18 @@ def _grant_ended():
     return GraphQLError("This access has ended. Reload to see the current state.")
 
 
+def _grant_exists():
+    return GraphQLError(
+        "This Workflow already has this Connection. Reload to see the current state."
+    )
+
+
 class GrantAgentWorkflowMutation(graphene.Mutation):
     """Give a Workflow a Connection, or change the grant it already has.
 
     A given ``expiresAt`` replaces the grant's expiry; an explicit null removes it.
     With ``grantId`` it only changes that grant, and refuses once it is no longer
-    the one in force.
+    the one in force. With ``createOnly`` it refuses if a grant is in force.
     """
 
     class Arguments:
@@ -1797,6 +1803,7 @@ class GrantAgentWorkflowMutation(graphene.Mutation):
         connection_id = graphene.ID(required=True)
         expires_at = graphene.String()
         grant_id = graphene.ID()
+        create_only = graphene.Boolean()
 
     grant = graphene.Field(AgentWorkflowGrantType, required=True)
 
@@ -1846,6 +1853,13 @@ class GrantAgentWorkflowMutation(graphene.Mutation):
                 .exists()
             ):
                 raise _grant_ended()
+            create_only = bool(options.get("create_only"))
+            if create_only and (
+                AgentWorkflowGrant.objects.active()
+                .filter(workflow=workflow, connection=connection)
+                .exists()
+            ):
+                raise _grant_exists()
             custom = is_custom_service(connection.service_type)
             if custom:
                 if not connection.sealed_value:
@@ -1887,6 +1901,8 @@ class GrantAgentWorkflowMutation(graphene.Mutation):
             # Again after the write, so a grant that ends just before it is caught.
             if grant_id is not None and (created or str(grant.id) != str(grant_id)):
                 raise _grant_ended()
+            if create_only and not created:
+                raise _grant_exists()
             changed = (
                 not created
                 and "expires_at" in options

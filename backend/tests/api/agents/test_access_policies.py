@@ -485,6 +485,7 @@ def test_the_policy_left_the_grant_api():
         "connectionId",
         "expiresAt",
         "grantId",
+        "createOnly",
     }
     grant_fields = set(graphql_schema.get_type("AgentWorkflowGrantType").fields)
     assert not {"policy", "managedPolicies", "takesPolicy"} & grant_fields

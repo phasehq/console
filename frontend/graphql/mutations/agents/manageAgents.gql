@@ -113,12 +113,14 @@ mutation GrantAgentWorkflowOp(
   $connectionId: ID!
   $expiresAt: String
   $grantId: ID
+  $createOnly: Boolean
 ) {
   grantAgentWorkflow(
     workflowId: $workflowId
     connectionId: $connectionId
     expiresAt: $expiresAt
     grantId: $grantId
+    createOnly: $createOnly
   ) {
     grant {
       id

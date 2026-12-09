@@ -280,6 +280,29 @@ def test_an_expiry_change_to_a_grant_revoked_at_the_write_grants_nothing(
     assert [str(item.id) for item in grants] == [str(granted.id)]
 
 
+@pytest.mark.django_db
+def test_a_new_grant_refuses_a_grant_made_at_the_write(monkeypatch):
+    use_test_server_keypair(monkeypatch)
+    space = workspace("late-grant")
+    connection = custom_connection(space)
+    granting = mutations.grant_connection_access
+
+    def grant_then_grant(*arguments, **options):
+        grant(space, connection)
+        return granting(*arguments, **options)
+
+    monkeypatch.setattr(mutations, "grant_connection_access", grant_then_grant)
+
+    with pytest.raises(GraphQLError, match="This Workflow already has this Connection"):
+        GrantAgentWorkflowMutation.mutate(
+            None,
+            space.info,
+            workflow_id=space.workflow.id,
+            connection_id=connection.id,
+            create_only=True,
+        )
+
+
 # --- Hosts whose author has left ----------------------------------------------
 
 

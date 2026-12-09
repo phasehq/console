@@ -2417,9 +2417,9 @@ type Mutation {
   
   A given ``expiresAt`` replaces the grant's expiry; an explicit null removes it.
   With ``grantId`` it only changes that grant, and refuses once it is no longer
-  the one in force.
+  the one in force. With ``createOnly`` it refuses if a grant is in force.
   """
-  grantAgentWorkflow(connectionId: ID!, expiresAt: String, grantId: ID, workflowId: ID!): GrantAgentWorkflowMutation
+  grantAgentWorkflow(connectionId: ID!, createOnly: Boolean, expiresAt: String, grantId: ID, workflowId: ID!): GrantAgentWorkflowMutation
   revokeAgentWorkflowGrant(grantId: ID!): RevokeAgentWorkflowGrantMutation
 
   """
@@ -3435,7 +3435,7 @@ Give a Workflow a Connection, or change the grant it already has.
 
 A given ``expiresAt`` replaces the grant's expiry; an explicit null removes it.
 With ``grantId`` it only changes that grant, and refuses once it is no longer
-the one in force.
+the one in force. With ``createOnly`` it refuses if a grant is in force.
 """
 type GrantAgentWorkflowMutation {
   grant: AgentWorkflowGrantType!
