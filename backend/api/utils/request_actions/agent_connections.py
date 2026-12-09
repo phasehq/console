@@ -48,6 +48,7 @@ from . import (
     AppliedAction,
     contains_credential_text,
     fit_title,
+    has_format_character,
     register,
 )
 
@@ -71,7 +72,7 @@ def _members(action, *, required=(), optional=()):
         raise ActionError(f"action.{missing[0]} is required for {action['type']}.")
 
 
-def _name(value):
+def _name(value, *, filing=False):
     name = value.strip() if isinstance(value, str) else ""
     if (
         not name
@@ -80,6 +81,11 @@ def _name(value):
     ):
         raise ActionError(
             f"action.name must contain 1-{_MAX_NAME_LENGTH} characters."
+        )
+    # An Agent's name heads the request; a member's edit at approval is theirs.
+    if filing and has_format_character(name):
+        raise ActionError(
+            "action.name must not contain invisible formatting characters."
         )
     return name
 
@@ -400,7 +406,7 @@ class CreateConnection(ActionHandler):
             "type": self.type,
             "version": action["version"],
             "serviceType": HTTP_SERVICE_TYPE,
-            "name": _name(action["name"]),
+            "name": _name(action["name"], filing=request._state.adding),
             "definition": definition,
         }
         _refuse_credential_text(checked)
@@ -480,7 +486,7 @@ class UpdateConnection(ActionHandler):
             "connectionId": action["connectionId"],
         }
         if action.get("name") is not None:
-            checked["name"] = _name(action["name"])
+            checked["name"] = _name(action["name"], filing=request._state.adding)
         if action.get("definition") is not None:
             checked["definition"] = _definition(action["definition"])
         _refuse_credential_text(checked)

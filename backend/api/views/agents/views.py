@@ -57,6 +57,7 @@ from api.utils.request_actions import (
     ActionError,
     action_handler,
     fit_title,
+    has_format_character,
 )
 from api.views.agents.base import (
     AgentJSONParser,
@@ -748,6 +749,7 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
             not isinstance(title, str)
             or len(title.strip()) > _MAX_REQUEST_TITLE
             or _TITLE_CONTROL_CHARACTER.search(title.strip())
+            or has_format_character(title)
         ):
             raise AgentRuntimeError(
                 "invalid_request_title",
@@ -798,6 +800,12 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                 raise AgentRuntimeError(
                     "invalid_credential_name",
                     "credentialName must not contain control characters.",
+                )
+            if has_format_character(value):
+                raise AgentRuntimeError(
+                    "invalid_credential_name",
+                    "credentialName must not contain invisible formatting "
+                    "characters.",
                 )
             if _CREDENTIAL_TEXT.search(value):
                 raise AgentRuntimeError(

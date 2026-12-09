@@ -9,6 +9,7 @@ from api.models import AgentConnection, AgentRequest
 
 from .custom_connections import (
     agent_client,
+    approve,
     ask,
     custom_connection,
     definition,
@@ -199,3 +200,93 @@ def test_a_setup_credential_name_keeps_its_surrounding_spaces_out(space):
 
     assert setup.credential_name == "AWS deploy"
     assert setup.connection.name == "AWS deploy"
+
+
+# --- Invisible formatting characters in what an Agent names ------------------------
+
+# Bidi override and isolate, zero-width space and joiner, byte order mark.
+FORMAT_CHARACTERS = ["\u202e", "\u2066", "\u200b", "\u200d", "\ufeff"]
+
+
+@pytest.mark.parametrize("character", FORMAT_CHARACTERS)
+def test_a_setup_credential_name_with_a_format_character_is_refused(space, character):
+    error = refused(
+        ask(space.client, **_packaged_setup(credentialName=f"AWS{character}deploy")),
+        "invalid_credential_name",
+    )
+
+    assert error["message"] == (
+        "credentialName must not contain invisible formatting characters."
+    )
+    assert not AgentConnection.objects.filter(organisation=space.organisation).exists()
+
+
+def test_a_credential_update_name_with_a_format_character_is_refused(space):
+    aws = packaged_connection(space, "aws")
+    grant(space, aws)
+
+    response = ask(
+        space.client,
+        kind="credential_update",
+        connectionId=str(aws.id),
+        credentialName="Read\u202eetirw",
+        markdown="Rotate it.",
+    )
+
+    refused(response, "invalid_credential_name")
+    assert not AgentRequest.objects.filter(workflow=space.workflow).exists()
+
+
+@pytest.mark.parametrize("character", FORMAT_CHARACTERS)
+def test_a_title_with_a_format_character_is_refused(space, character):
+    response = ask(space.client, **_packaged_setup(title=f"Read{character} only"))
+
+    refused(response, "invalid_request_title")
+    assert not AgentRequest.objects.filter(workflow=space.workflow).exists()
+
+
+@pytest.mark.parametrize("character", FORMAT_CHARACTERS)
+def test_a_connection_name_with_a_format_character_is_refused(space, character):
+    connection = custom_connection(space)
+    grant(space, connection)
+    rename = {
+        "type": "agent_connection.update",
+        "version": 1,
+        "connectionId": str(connection.id),
+        "name": f"Example{character} API",
+    }
+
+    for body in (_create(name=f"Example{character} API"), {"action": rename}):
+        error = refused(ask(space.client, **body), "invalid_request_action")
+        assert error["message"] == (
+            "action.name must not contain invisible formatting characters."
+        )
+    assert not AgentRequest.objects.filter(workflow=space.workflow).exists()
+
+
+def test_a_name_in_another_script_is_accepted(space):
+    setup = filed(
+        ask(space.client, **_packaged_setup(credentialName="AWS déploiement ستة"))
+    )
+    create = filed(ask(space.client, **_create(name="Пример API 例")))
+
+    assert setup.connection.name == "AWS déploiement ستة"
+    assert create.action["name"] == "Пример API 例"
+
+
+def test_a_reviewer_may_still_rename_a_connection_with_a_joined_emoji(space):
+    connection = custom_connection(space)
+    grant(space, connection)
+    rename = {
+        "type": "agent_connection.update",
+        "version": 1,
+        "connectionId": str(connection.id),
+        "name": "Requested name",
+    }
+    agent_request = filed(ask(space.client, action=rename))
+    family = "Family \U0001F468\u200d\U0001F467"
+
+    approve(space, agent_request, action={**rename, "name": family})
+
+    connection.refresh_from_db()
+    assert connection.name == family

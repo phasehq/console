@@ -7,6 +7,7 @@ knows nothing about what an action changes.
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 import re
+import unicodedata
 
 
 ACTION_VERSION = 1
@@ -150,6 +151,13 @@ def contains_credential_text(value):
 
 def fit_title(text, maximum=120):
     return text if len(text) <= maximum else f"{text[: maximum - 1].rstrip()}…"
+
+
+def has_format_character(text):
+    """Whether text holds an invisible formatting character (Unicode category
+    Cf), such as a bidi control or a zero-width space."""
+
+    return any(unicodedata.category(character) == "Cf" for character in text)
 
 
 # Importing a handler module registers its action types.
