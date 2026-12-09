@@ -362,6 +362,25 @@ describe('custom Connection dialogs', () => {
     expect(secretInputs().map(optedOut)).toEqual([expected, expected])
   })
 
+  test('says that the secret reaches the Phase proxy of anyone running a Workflow granted it', async () => {
+    const line =
+      "At runtime, the Phase proxy on the machine of anyone who runs a Workflow granted this Connection receives the secret and adds it to the Agent's requests."
+    await act(async () =>
+      root.render(
+        <CreateCustomConnectionForm
+          organisationId="org-1"
+          initialName="Example API"
+          serviceSelect={<div />}
+          onCreated={jest.fn()}
+        />
+      )
+    )
+    expect(container.textContent).toContain(line)
+
+    await openEdit()
+    expect(container.textContent).toContain(line)
+  })
+
   test('saving is off until something changes, and on again only while it differs', async () => {
     await openEdit()
     expect(save().disabled).toBe(true)

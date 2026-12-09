@@ -16,6 +16,7 @@ import { isAgentRequestPending } from '@/components/agents/AgentEnums'
 import { CustomConnectionSummary } from '@/components/agents/CustomConnectionDialogs'
 import {
   CustomConnectionFields,
+  SECRET_RECIPIENT_NOTE,
   SecretFieldInputs,
   useCustomConnectionEditor,
 } from '@/components/agents/CustomConnectionForm'
@@ -1086,6 +1087,7 @@ export function AgentActionApproveDialog({
           <section aria-label="Secret" className="space-y-3">
             <h4 className="text-xs font-semibold">Secret</h4>
             <p className="text-xs text-neutral-500">{secretReason}</p>
+            <p className="text-xs text-neutral-500">{SECRET_RECIPIENT_NOTE}</p>
             <SecretFieldInputs
               idPrefix={id}
               definition={definition}

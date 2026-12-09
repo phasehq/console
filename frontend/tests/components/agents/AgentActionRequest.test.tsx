@@ -192,6 +192,9 @@ describe('reviewing a request that carries an action', () => {
     expect(container.textContent).toContain('api.example.com/v1/*')
     // Agents never set a secret: approving always asks for it.
     expect(secretInputs()).toHaveLength(1)
+    expect(container.querySelector('section[aria-label="Secret"]')!.textContent).toContain(
+      'the Phase proxy on the machine of anyone who runs a Workflow granted this Connection receives the secret'
+    )
     expect(buttonNamed(container, 'Approve and create')!.disabled).toBe(true)
     await type(secretInputs()[0], SECRET)
 

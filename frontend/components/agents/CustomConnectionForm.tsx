@@ -122,6 +122,10 @@ const SectionLabel = ({ children }: { children: React.ReactNode }) => (
   <h4 className="text-2xs font-semibold uppercase tracking-wider text-neutral-500">{children}</h4>
 )
 
+/** Who receives a custom Connection's secret, said wherever one is entered. */
+export const SECRET_RECIPIENT_NOTE =
+  "At runtime, the Phase proxy on the machine of anyone who runs a Workflow granted this Connection receives the secret and adds it to the Agent's requests."
+
 /** What an empty input shows for a secret that is stored: words, so a filled-in value stands out. */
 export const STORED_SECRET_MASK = 'Stored. Leave blank to keep.'
 

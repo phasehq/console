@@ -10,6 +10,7 @@ import { Button } from '@/components/common/Button'
 import { Input } from '@/components/common/Input'
 import {
   CustomConnectionFields,
+  SECRET_RECIPIENT_NOTE,
   SecretFieldInputs,
   editorProblem,
   useCustomConnectionEditor,
@@ -70,6 +71,14 @@ const Failure = ({ message }: { message: string }) =>
       </Alert>
     </div>
   ) : null
+
+/** Where the secret is encrypted, and who receives it at runtime. */
+const SecretNote = () => (
+  <p className="text-xs text-neutral-500">
+    The secret is encrypted in your browser with a key made for this Connection.{' '}
+    {SECRET_RECIPIENT_NOTE} Agents only ever receive a placeholder.
+  </p>
+)
 
 /** Hosts and where each secret goes, for a list row or a review. */
 export function CustomConnectionSummary({ definition }: { definition: HttpDefinition }) {
@@ -223,10 +232,7 @@ export function CreateCustomConnectionForm({
         lockHosts={lockHosts}
         secretLabels={prefilled ? preset?.labels : undefined}
       />
-      <p className="text-xs text-neutral-500">
-        The secret is encrypted in your browser with a key made for this Connection. Agents only
-        ever receive a placeholder.
-      </p>
+      <SecretNote />
       <Failure message={failure} />
       <div className="flex justify-end">
         <Button
@@ -460,6 +466,7 @@ export function EditCustomConnectionDialog({
             )}
           </>
         )}
+        <SecretNote />
         <Failure message={failure} />
         <div className="flex justify-end">
           <Button
