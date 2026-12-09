@@ -275,14 +275,17 @@ describe('AgentMembers', () => {
       expect(rows()[0].textContent).toContain('Ada Developer')
     })
 
-    test('says who has access by role and that creating an Agent assigns no one', async () => {
+    test('says who has access by role and that other members are assigned what they create', async () => {
       globalAccess = [owner]
       await renderTab()
 
       expect(container.textContent).toContain(
         'Organisation owners and admins can use every Workflow through their role.'
       )
-      expect(container.textContent).toContain('Creating an Agent does not assign its creator.')
+      expect(container.textContent).toContain(
+        'Other members can use only the Workflows they are assigned. They are assigned to any Agent or Workflow they create.'
+      )
+      expect(container.textContent).not.toContain('does not assign')
     })
   })
 

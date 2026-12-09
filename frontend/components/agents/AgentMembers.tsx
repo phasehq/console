@@ -588,8 +588,8 @@ export function AgentMembers({
           <h3 className="text-sm font-semibold">Agent access</h3>
           <p className="mt-1 text-xs text-neutral-500">
             Organisation owners and admins can use every Workflow through their role. Other members
-            can use only the Workflows they are assigned. Creating an Agent does not assign its
-            creator.
+            can use only the Workflows they are assigned. They are assigned to any Agent or Workflow
+            they create.
           </p>
         </div>
         {canManageMembers && workflows.length > 0 && (
