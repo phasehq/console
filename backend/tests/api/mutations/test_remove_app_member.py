@@ -51,6 +51,38 @@ def test_global_access_member_cannot_be_removed(
 
 
 @patch("backend.graphene.mutations.app._revoke_individual_keys_for_app")
+@patch("backend.graphene.mutations.app.ServiceAccount")
+@patch("backend.graphene.mutations.app.OrganisationMember")
+@patch("backend.graphene.mutations.app.App")
+@patch("backend.graphene.mutations.app.user_can_access_app", return_value=True)
+@patch("backend.graphene.mutations.app.user_has_permission", return_value=True)
+def test_agent_member_type_is_refused(
+    _mock_perm, _mock_access, MockApp, MockOM, MockSA, mock_revoke,
+):
+    from backend.graphene.mutations.app import RemoveAppMemberMutation
+    from backend.graphene.types import MemberType
+
+    app = MagicMock()
+    MockApp.objects.get.return_value = app
+
+    user = MagicMock()
+    user.userId = "u1"
+
+    with pytest.raises(GraphQLError, match="Agents cannot be app members"):
+        RemoveAppMemberMutation.mutate(
+            None, _make_info(user),
+            member_id="agent-1", app_id="app-1",
+            member_type=MemberType.AGENT,
+        )
+
+    MockOM.objects.get.assert_not_called()
+    MockSA.objects.get.assert_not_called()
+    app.members.remove.assert_not_called()
+    app.service_accounts.remove.assert_not_called()
+    mock_revoke.assert_not_called()
+
+
+@patch("backend.graphene.mutations.app._revoke_individual_keys_for_app")
 @patch("backend.graphene.mutations.app.log_audit_event")
 @patch("backend.graphene.mutations.app.get_resolver_request_meta",
        return_value=("127.0.0.1", "pytest"))

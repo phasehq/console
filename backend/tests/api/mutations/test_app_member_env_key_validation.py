@@ -402,6 +402,128 @@ def test_bulk_add_mixed_batch_is_rejected_before_any_write(monkeypatch):
     app_mutations.transaction.atomic.assert_not_called()
 
 
+_REFUSED_MEMBER_TYPES = [
+    ("agent", "Agents cannot be app members"),
+    (None, "Invalid member type"),
+]
+
+
+@pytest.mark.parametrize("member_type, message", _REFUSED_MEMBER_TYPES)
+def test_add_member_refuses_a_member_type_it_has_no_owner_for(
+    monkeypatch, member_type, message
+):
+    from backend.graphene.types import MemberType
+
+    member_type = member_type and MemberType.AGENT
+    app_mutations, app, mock_environment_model = _patch_app_common(monkeypatch)
+    agent = MagicMock(id="agent-1", name="Agent")
+    mock_user_model, mock_service_model = _patch_member_models(
+        monkeypatch, app_mutations, service_accounts=[agent]
+    )
+    mock_environment_model.objects.filter.return_value = _iterable_queryset(
+        [MagicMock(id="env-1", name="Development")]
+    )
+
+    with pytest.raises(GraphQLError, match=message):
+        app_mutations.AddAppMemberMutation.mutate(
+            None,
+            _make_info(),
+            member_id="agent-1",
+            app_id="app-1",
+            env_keys=[_make_key("env-1", "agent-1")],
+            member_type=member_type,
+        )
+
+    mock_user_model.objects.get.assert_not_called()
+    mock_service_model.objects.get.assert_not_called()
+    app.members.add.assert_not_called()
+    app.service_accounts.add.assert_not_called()
+    app_mutations._upsert_active_env_key.assert_not_called()
+    app_mutations.EnvironmentKeyGrant.objects.get_or_create.assert_not_called()
+
+
+@pytest.mark.parametrize("member_type, message", _REFUSED_MEMBER_TYPES)
+def test_bulk_add_refuses_a_batch_with_a_member_type_it_has_no_owner_for(
+    monkeypatch, member_type, message
+):
+    from backend.graphene.types import MemberType
+
+    member_type = member_type and MemberType.AGENT
+    app_mutations, app, mock_environment_model = _patch_app_common(monkeypatch)
+    user_member = MagicMock(id="member-1")
+    agent = MagicMock(id="agent-1", name="Agent")
+    _patch_member_models(
+        monkeypatch,
+        app_mutations,
+        user_members=[user_member],
+        service_accounts=[agent],
+    )
+    mock_environment_model.objects.filter.side_effect = [
+        _iterable_queryset([MagicMock(id="env-1", name="Development")]),
+        _iterable_queryset([MagicMock(id="env-2", name="Production")]),
+    ]
+    members = [
+        _make_member_input(
+            "member-1", MemberType.USER, [_make_key("env-1", "member-1")]
+        ),
+        _make_member_input("agent-1", member_type, [_make_key("env-2", "agent-1")]),
+    ]
+
+    with pytest.raises(GraphQLError, match=message):
+        app_mutations.BulkAddAppMembersMutation.mutate(
+            None, _make_info(), app_id="app-1", members=members
+        )
+
+    app.members.add.assert_not_called()
+    app.service_accounts.add.assert_not_called()
+    app_mutations._upsert_active_env_key.assert_not_called()
+    app_mutations.EnvironmentKeyGrant.objects.get_or_create.assert_not_called()
+    app_mutations.transaction.atomic.assert_not_called()
+
+
+@pytest.mark.parametrize("member_type, message", _REFUSED_MEMBER_TYPES)
+def test_update_scope_refuses_a_member_type_it_has_no_owner_for(
+    monkeypatch, member_type, message
+):
+    from backend.graphene.mutations import environment as mutations
+    from backend.graphene.types import MemberType
+
+    member_type = member_type and MemberType.AGENT
+    app = MagicMock(id="app-1")
+    app.organisation = MagicMock(id="org-1")
+    mock_app_model = MagicMock()
+    mock_app_model.objects.get.return_value = app
+    monkeypatch.setattr(mutations, "App", mock_app_model)
+    mock_user_model = MagicMock()
+    monkeypatch.setattr(mutations, "OrganisationMember", mock_user_model)
+    mock_service_model = MagicMock()
+    monkeypatch.setattr(mutations, "ServiceAccount", mock_service_model)
+    mock_environment_key_model = MagicMock()
+    monkeypatch.setattr(mutations, "EnvironmentKey", mock_environment_key_model)
+    mock_grant_model = MagicMock()
+    monkeypatch.setattr(mutations, "EnvironmentKeyGrant", mock_grant_model)
+    monkeypatch.setattr(mutations, "user_can_access_app", MagicMock(return_value=True))
+    monkeypatch.setattr(mutations, "user_has_permission", MagicMock(return_value=True))
+    monkeypatch.setattr(mutations, "check_caller_can_grant_environments", MagicMock())
+
+    with pytest.raises(GraphQLError, match=message):
+        mutations.UpdateMemberEnvScopeMutation.mutate(
+            None,
+            _make_info(),
+            member_id="agent-1",
+            app_id="app-1",
+            env_keys=[_make_key("env-1", "agent-1")],
+            member_type=member_type,
+        )
+
+    mock_user_model.objects.get.assert_not_called()
+    mock_service_model.objects.get.assert_not_called()
+    mock_environment_key_model.objects.filter.assert_not_called()
+    mock_environment_key_model.objects.create.assert_not_called()
+    mock_grant_model.objects.filter.assert_not_called()
+    mock_grant_model.objects.create.assert_not_called()
+
+
 def test_bulk_add_user_and_service_happy_paths_are_atomic(monkeypatch):
     from backend.graphene.types import MemberType
 

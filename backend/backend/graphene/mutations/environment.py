@@ -713,6 +713,11 @@ class UpdateMemberEnvScopeMutation(graphene.Mutation):
     def mutate(
         cls, root, info, member_id, app_id, env_keys, member_type=MemberType.USER
     ):
+        if member_type == MemberType.AGENT:
+            raise GraphQLError("Agents cannot be app members")
+        if member_type not in (MemberType.USER, MemberType.SERVICE):
+            raise GraphQLError("Invalid member type")
+
         user = info.context.user
         app = App.objects.get(id=app_id)
 
