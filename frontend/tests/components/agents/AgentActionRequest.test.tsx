@@ -156,6 +156,24 @@ describe('reviewing a request that carries an action', () => {
       encryptionPublicKey: connectionKey.publicKey,
     },
   })
+  const reaching = (
+    request: AgentActionRequest,
+    workflows: { name: string; agentName: string }[],
+    hiddenWorkflowCount: number
+  ): AgentActionRequest => {
+    const review = request.actionReview as Record<string, any>
+    return {
+      ...request,
+      actionReview: {
+        ...review,
+        current: { ...review.current, workflows, hiddenWorkflowCount },
+      },
+    }
+  }
+  const twoWorkflows = [
+    { name: 'Default', agentName: 'Deploy Agent' },
+    { name: 'Nightly', agentName: 'Ops Agent' },
+  ]
   const targetRequest = (type: string, requiresSecret: boolean): AgentActionRequest => ({
     ...base,
     title: type.endsWith('remove') ? 'Remove Example API from Default' : 'Update the secret',
@@ -358,6 +376,30 @@ describe('reviewing a request that carries an action', () => {
     })
   })
 
+  test('an update names the Workflows it reaches, and counts those the viewer cannot see', async () => {
+    await open(reaching(updateRequest(noPath, false), twoWorkflows, 2))
+
+    expect(
+      container.querySelector('section[aria-label="Requested change"]')!.textContent
+    ).toContain(
+      "This change applies to every Workflow granted this Connection: Default (Deploy Agent), Nightly (Ops Agent) and 2 more you can't access."
+    )
+  })
+
+  test('an update reaching only Workflows the viewer cannot see says how many', async () => {
+    await open(reaching(updateRequest(noPath, false), [], 1))
+
+    expect(container.textContent).toContain(
+      "This change applies to every Workflow granted this Connection: 1 Workflow you can't access."
+    )
+  })
+
+  test('an update whose grants are not shown to the viewer names no Workflow', async () => {
+    await open(updateRequest(noPath, false))
+
+    expect(container.textContent).not.toContain('This change applies to every Workflow')
+  })
+
   test('a new path asks for the secret, since the Agent reads it, and says so', async () => {
     await open(updateRequest(withPath('/v2/*'), true))
 
@@ -558,6 +600,14 @@ describe('reviewing a request that carries an action', () => {
       expect(hosts).toContain('+Added: api.example.org/v1/*')
       expect(hosts).toContain('−Removed: api.example.com/v1/*')
       expect(container.textContent).toContain('Approving this asks you for the secret.')
+    })
+
+    test('a pending change names the Workflows it reaches', async () => {
+      await show(reaching(updateRequest(otherHost, true), twoWorkflows, 0))
+
+      expect(container.textContent).toContain(
+        'This change applies to every Workflow granted this Connection: Default (Deploy Agent) and Nightly (Ops Agent).'
+      )
     })
 
     test('an approved one shows what was applied and how it was approved', async () => {

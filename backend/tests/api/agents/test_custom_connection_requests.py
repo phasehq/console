@@ -1158,6 +1158,94 @@ def test_an_update_that_changes_the_agents_environment_asks_for_a_restart(space)
     assert result.request.credential_name == "Renamed"
 
 
+_REVIEWS_QUERY = """
+query Reviews($organisationId: ID!) {
+  agentRequests(organisationId: $organisationId) { id actionReview }
+}
+"""
+
+
+def test_the_review_of_an_update_names_the_workflows_it_reaches_as_the_viewer_may_see_them(
+    space,
+):
+    connection = _granted_connection(space)
+    _, other_workflow = create_agent_with_default_workflow(
+        organisation=space.organisation,
+        name="Other Agent",
+        harness_type="other",
+        created_by=space.member,
+    )
+    grant(space, connection, other_workflow)
+    someone = add_member(space.organisation, "someone-else")
+    _, unseen_workflow = create_agent_with_default_workflow(
+        organisation=space.organisation,
+        name="Unseen Agent",
+        harness_type="other",
+        created_by=someone,
+    )
+    grant(space, connection, unseen_workflow)
+    _, ended_workflow = create_agent_with_default_workflow(
+        organisation=space.organisation,
+        name="Ended Agent",
+        harness_type="other",
+        created_by=space.member,
+    )
+    AgentWorkflowGrant.objects.filter(
+        id=grant(space, connection, ended_workflow).id
+    ).update(deleted_at=timezone.now())
+    agent_request = _filed(
+        _ask(space, action=_action("update", connection, name="Renamed"))
+    )
+
+    def review(member):
+        return action_handler(agent_request.action).describe(
+            agent_request, agent_request.action, member
+        )["current"]
+
+    def assigned(member):
+        AgentWorkflowMembership.objects.create(
+            workflow=space.workflow,
+            agent_membership=AgentMembership.objects.create(
+                agent=space.agent, member=member, assigned_by=space.member
+            ),
+            assigned_by=space.member,
+        )
+        return member
+
+    current = review(space.member)
+    assert current["workflows"] == [
+        {"name": space.workflow.name, "agentName": space.agent.name},
+        {"name": other_workflow.name, "agentName": "Other Agent"},
+    ]
+    assert current["hiddenWorkflowCount"] == 1
+    current = review(assigned(add_member(space.organisation, "scoped")))
+    assert current["workflows"] == [
+        {"name": space.workflow.name, "agentName": space.agent.name}
+    ]
+    assert current["hiddenWorkflowCount"] == 2
+
+    # A member who may not read Connections is not shown the grants at all.
+    reader = assigned(
+        add_member(
+            space.organisation,
+            "request-reader",
+            permissions={"Agents": ["read"], "AgentRequests": ["read"]},
+            agent_permissions={"AgentWorkflows": ["read"]},
+        )
+    )
+    request = RequestFactory().post("/graphql/")
+    request.user = reader.user
+    result = schema.execute(
+        _REVIEWS_QUERY,
+        variables={"organisationId": str(space.organisation.id)},
+        context_value=request,
+    )
+    assert result.errors is None, result.errors
+    [item] = result.data["agentRequests"]
+    assert item["actionReview"]["current"] is None
+    assert "Other Agent" not in str(item["actionReview"])
+
+
 def test_an_update_is_refused_once_the_connection_changed_underneath_it(space):
     connection = _granted_connection(space)
     agent_request = _filed(
@@ -1626,6 +1714,8 @@ def test_the_queue_holds_the_pending_requests_of_every_agent(space):
         "current": {
             "name": "Example API",
             "definition": bearer_definition(path="/v1/*"),
+            "workflows": [{"name": "Default", "agentName": space.agent.name}],
+            "hiddenWorkflowCount": 0,
         },
         "requested": {
             "name": "Example API",

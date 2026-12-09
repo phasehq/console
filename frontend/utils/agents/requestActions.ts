@@ -117,12 +117,20 @@ export type RenewReview = {
 
 export type ContextReview = { current: string; requested: string }
 
+/** The Workflows granted a Connection that the viewer may see, and how many others are. */
+export type GrantedWorkflows = {
+  workflows: { name: string; agentName: string }[]
+  hiddenCount: number
+}
+
 export type ActionReview = {
   type: RequestActionType
   title: string
   requiresSecret: boolean
   current: ReviewSnapshot | null
   requested: ReviewSnapshot | null
+  /** On an update: every Workflow the change reaches; null when not shown to the viewer. */
+  grantedWorkflows?: GrantedWorkflows | null
   allow?: AllowReview
   renew?: RenewReview
   context?: ContextReview
@@ -270,6 +278,21 @@ const readAppAccessReview = (value: Record<string, unknown>): AppAccessReview =>
   }
 }
 
+const readGrantedWorkflows = (current: unknown): GrantedWorkflows | null =>
+  isRecord(current) && Array.isArray(current.workflows)
+    ? {
+        workflows: current.workflows.flatMap((workflow) =>
+          isRecord(workflow) &&
+          typeof workflow.name === 'string' &&
+          typeof workflow.agentName === 'string'
+            ? [{ name: workflow.name, agentName: workflow.agentName }]
+            : []
+        ),
+        hiddenCount:
+          typeof current.hiddenWorkflowCount === 'number' ? current.hiddenWorkflowCount : 0,
+      }
+    : null
+
 const readContextReview = (value: Record<string, unknown>): ContextReview => {
   const text = (side: unknown) =>
     isRecord(side) && typeof side.markdown === 'string' ? side.markdown : ''
@@ -303,6 +326,9 @@ export const readActionReview = (value: unknown): ActionReview | null => {
     requiresSecret: value.requiresSecret === true,
     current: readSnapshot(value.current),
     requested: readSnapshot(value.requested),
+    ...(type === REQUEST_ACTION_TYPES.update
+      ? { grantedWorkflows: readGrantedWorkflows(value.current) }
+      : {}),
     ...(type === REQUEST_ACTION_TYPES.allow ? { allow: readAllowReview(value) } : {}),
     ...(type === REQUEST_ACTION_TYPES.renew ? { renew: readRenewReview(value) } : {}),
     ...(type === REQUEST_ACTION_TYPES.contextUpdate ? { context: readContextReview(value) } : {}),

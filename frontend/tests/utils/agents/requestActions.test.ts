@@ -53,6 +53,7 @@ describe('request actions', () => {
       current: { name: 'Example', definition },
       // It carried a definition, but one that cannot be read.
       requested: { name: 'Example', definition: null, definitionUnreadable: true },
+      grantedWorkflows: null,
     })
     expect(
       readActionReview({ type: 'agent_connection.remove', title: 'Remove', current: null })

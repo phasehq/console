@@ -100,6 +100,7 @@ import {
   requestActionType,
   type ActionReview,
   type AllowDraft,
+  type GrantedWorkflows,
 } from '@/utils/agents/requestActions'
 import { APP_SERVICE_TYPE } from '@/utils/agents/appAccess'
 import { CONTEXT_MAX_LENGTH } from '@/utils/agents/workflowContext'
@@ -260,6 +261,27 @@ export function AgentAccessSummary({ request }: { request: AgentActionRequest })
   return null
 }
 
+/** Every Workflow a change to a Connection reaches, named where the viewer may see it. */
+function GrantedWorkflowsLine({ granted }: { granted?: GrantedWorkflows | null }) {
+  if (!granted) return null
+  const names = granted.workflows.map(({ name, agentName }) => `${name} (${agentName})`)
+  const hidden = granted.hiddenCount
+  if (hidden > 0)
+    names.push(
+      names.length
+        ? `${hidden} more you can't access`
+        : `${hidden} Workflow${hidden === 1 ? '' : 's'} you can't access`
+    )
+  if (names.length === 0) return null
+  const last = names.pop()
+  const list = names.length ? `${names.join(', ')} and ${last}` : last
+  return (
+    <p className="text-xs">
+      This change applies to every Workflow granted this Connection: {list}.
+    </p>
+  )
+}
+
 const actionSentence = (review: ActionReview, workflowName?: string | null) => {
   const name = review.current?.name || 'this Connection'
   switch (review.type) {
@@ -381,6 +403,7 @@ export function AgentActionReview({ request }: { request: AgentActionRequest }) 
         review.type === REQUEST_ACTION_TYPES.update ? (
         <>
           <AgentActionDiff current={review.current} requested={review.requested} />
+          <GrantedWorkflowsLine granted={review.grantedWorkflows} />
           <AgentAccessSummary request={request} />
         </>
       ) : review.allow ? (
@@ -779,6 +802,7 @@ export function AgentActionApproveDialog({
               {edited && <AgentBadge tone="amber">Edited</AgentBadge>}
             </div>
             <AgentActionDiff current={review.current} requested={liveRequested} />
+            <GrantedWorkflowsLine granted={review.grantedWorkflows} />
           </section>
         )}
         {review && !isCreate && !isUpdate && !isAllow && !isRenew && !isContext && !isAppAccess && (

@@ -13,7 +13,10 @@ from django.core.exceptions import ValidationError
 from django.db.models import F, Q
 
 from api.models import AgentConnection, AgentRequest, AgentWorkflowGrant
-from api.utils.access.permissions import role_has_permission
+from api.utils.access.permissions import (
+    account_can_access_workflow,
+    role_has_permission,
+)
 from api.utils.agent_access import (
     DurationError,
     access_record,
@@ -230,6 +233,28 @@ def _current(connection):
         except ConfigRegistryError:
             current["definition"] = None
     return current
+
+
+def _granted_workflows(connection, member):
+    """The Workflows granted a Connection that ``member`` may read, each with
+    its Agent's name, and how many others are granted it."""
+
+    grants = list(
+        AgentWorkflowGrant.objects.active()
+        .filter(
+            connection=connection,
+            workflow__deleted_at__isnull=True,
+            workflow__agent__deleted_at__isnull=True,
+        )
+        .select_related("workflow__agent")
+        .order_by("workflow__agent__name", "workflow__name", "workflow_id")
+    )
+    shown = [
+        {"name": grant.workflow.name, "agentName": grant.workflow.agent.name}
+        for grant in grants
+        if account_can_access_workflow(member, grant.workflow, "read")
+    ]
+    return {"workflows": shown, "hiddenWorkflowCount": len(grants) - len(shown)}
 
 
 def _require(member, action, resource="AgentConnections"):
@@ -540,6 +565,8 @@ class UpdateConnection(ActionHandler):
             title = f"Change {current['name']}"
         else:
             title = f"Rename {current['name']}"
+        # The change reaches every Workflow granted the Connection, not only this one.
+        current.update(_granted_workflows(request.connection, member))
         return {
             "type": self.type,
             "title": fit_title(title),
