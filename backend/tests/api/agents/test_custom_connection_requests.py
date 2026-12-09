@@ -882,6 +882,21 @@ def test_a_create_is_not_applied_without_a_verified_secret(space, inputs, messag
     assert not AgentConnection.objects.filter(organisation=space.organisation).exists()
 
 
+def test_a_create_is_not_applied_with_the_key_of_another_connection(space):
+    existing = _granted_connection(space)
+    agent_request = _filed(_ask(space, action=_create_action()))
+
+    with pytest.raises(GraphQLError, match="belongs to another Connection"):
+        _approve(
+            space,
+            agent_request,
+            inputs=_key_inputs(bearer_definition(), keys=existing.test_keys),
+        )
+
+    assert _pending(agent_request)
+    assert AgentConnection.objects.filter(organisation=space.organisation).count() == 1
+
+
 def test_approving_takes_the_connection_permission_but_no_integration_one(space):
     agent_request = _filed(_ask(space, action=_create_action()))
     reviewer = add_member(

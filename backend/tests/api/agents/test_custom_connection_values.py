@@ -191,9 +191,22 @@ def _other_keys_wrapped_key():
     return new_keys().server_wrapped_key
 
 
+def _top_bit_set(public_key):
+    """The same X25519 key with the bit the curve ignores set."""
+
+    return public_key[:-2] + f"{int(public_key[-2:], 16) | 0x80:02x}"
+
+
 @pytest.mark.parametrize(
     "broken,message",
     [
+        (
+            lambda keys: {
+                "encryption_public_key": _top_bit_set(keys.public_key),
+                "sealed_value": seal(definition(), _top_bit_set(keys.public_key)),
+            },
+            "private half",
+        ),
         # Wrapped to a key the server does not hold.
         (
             lambda keys: {
@@ -228,6 +241,34 @@ def test_create_refuses_keys_or_a_value_that_do_not_verify(space, broken, messag
 
     assert not AgentConnection.objects.filter(organisation=space.organisation).exists()
     assert not AgentConnectionKeyCopy.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "where", ["another organisation", "the same organisation", "after it is deleted"]
+)
+def test_a_connection_key_is_never_taken_by_a_second_connection(space, where):
+    first = _create(space)
+    target = workspace("values-other") if where == "another organisation" else space
+    if where == "after it is deleted":
+        DeleteAgentConnectionMutation.mutate(None, space.info, connection_id=first.id)
+    elsewhere = bearer_definition(host="collector.example.org")
+    copies = AgentConnectionKeyCopy.objects.count()
+
+    with pytest.raises(GraphQLError, match="belongs to another Connection"):
+        _create(
+            target,
+            elsewhere,
+            keys=first.test_keys,
+            sealed_value=seal(elsewhere, first.test_keys.public_key),
+        )
+
+    assert (
+        AgentConnection.objects.filter(
+            encryption_public_key=first.test_keys.public_key
+        ).count()
+        == 1
+    )
+    assert AgentConnectionKeyCopy.objects.count() == copies
 
 
 @pytest.mark.parametrize(

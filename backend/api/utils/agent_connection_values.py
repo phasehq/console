@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
+from nacl.bindings import crypto_scalarmult_base
 
 from api.models import (
     AgentConnection,
@@ -31,7 +32,6 @@ from api.utils.crypto import (
     ed25519_pk_to_kx,
     encrypt_asymmetric,
     get_server_keypair,
-    random_hex,
     validate_encrypted_string,
 )
 
@@ -71,19 +71,6 @@ def _open(ciphertext, private_key, public_key, failure):
     # Raised outside the handler so the error does not carry the original,
     # which can hold a reference to the plaintext.
     raise SealedValueError(failure)
-
-
-def _keys_match(private_key, public_key):
-    probe = random_hex(16)
-    try:
-        return (
-            decrypt_asymmetric(
-                encrypt_asymmetric(probe, public_key), private_key, public_key
-            )
-            == probe
-        )
-    except Exception:
-        return False
 
 
 def _checked_fields(payload, definition):
@@ -321,7 +308,8 @@ def activate_custom_connection(
 ):
     """Give a new custom Connection its definition, keys and first value.
 
-    Nothing is stored unless the wrapped key matches the public key and opens a valid value.
+    Nothing is stored unless the public key is no other Connection's, the wrapped key matches
+    it, and it opens a valid value.
     """
 
     definition = validate_definition(definition)
@@ -331,10 +319,18 @@ def activate_custom_connection(
         raise SealedValueError(
             "encryptionPublicKey must be a 32-byte key in lower-case hex"
         )
+    # Deleted rows count too: their key still opens every value sealed to it.
+    if (
+        AgentConnection.objects.filter(encryption_public_key=encryption_public_key)
+        .exclude(pk=connection.pk)
+        .exists()
+    ):
+        raise SealedValueError("encryptionPublicKey belongs to another Connection")
     private_key = _open_server_wrapped_key(
         _ciphertext(server_wrapped_key, "serverWrappedKey", MAX_WRAPPED_KEY_LENGTH)
     )
-    if not _keys_match(private_key, encryption_public_key):
+    # The exact derived key, so a copy with an ignored bit set is not a new key.
+    if crypto_scalarmult_base(bytes.fromhex(private_key)).hex() != encryption_public_key:
         raise SealedValueError(
             "serverWrappedKey does not hold the private half of encryptionPublicKey"
         )
