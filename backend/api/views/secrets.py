@@ -135,6 +135,26 @@ def _resolve_secret_tags(tag_names, org):
     return resolved, None
 
 
+def _create_batch_folders(secrets, environment_id):
+    """Create a batch's folders in one order, so batches can't deadlock on them."""
+    paths = set()
+    for secret in secrets:
+        try:
+            path = normalize_path_string(secret["path"])
+        except Exception:
+            continue
+        if path != "/":
+            paths.add(path)
+    # By segment: as plain text, "/a-b" sorts between "/a" and "/a/b".
+    for path in sorted(paths, key=lambda path: path.split("/")):
+        try:
+            with transaction.atomic():
+                create_environment_folder_structure(path, environment_id)
+        except Exception:
+            # The write loop meets the same error at its own entry.
+            pass
+
+
 class E2EESecretsView(APIView):
     authentication_classes = [PhaseTokenAuthentication]
     permission_classes = [IsAuthenticated, IsIPAllowed]
@@ -1016,6 +1036,7 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
         # leaves nothing written: an exception rolls it back by itself.
         # Defer per-secret sync triggering (trigger_sync=False); trigger once below.
         with transaction.atomic():
+            _create_batch_folders(secrets, env.id)
             for secret in secrets:
 
                 try:
@@ -1186,6 +1207,14 @@ class PublicSecretsView(AgentSecretsMixin, APIView):
         # leaves nothing written: an exception rolls it back by itself.
         # Defer per-secret sync triggering (trigger_sync=False); trigger once below.
         with transaction.atomic():
+            # Id order can't deadlock; no_key, as an UPDATE takes, so reads aren't held.
+            list(
+                Secret.objects.select_for_update(no_key=True)
+                .filter(id__in=[secret_obj.id for secret_obj in secret_objects])
+                .order_by("id")
+                .values_list("id", flat=True)
+            )
+            _create_batch_folders(secrets, env.id)
             for secret, secret_obj in zip(secrets, secret_objects):
 
                 if "key" not in secret:
