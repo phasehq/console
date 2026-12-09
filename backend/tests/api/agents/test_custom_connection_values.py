@@ -775,6 +775,38 @@ def test_an_edit_cannot_export_a_variable_another_connection_of_its_workflow_exp
     assert other.config == clashing
 
 
+@pytest.mark.parametrize("change", ["name", "secret"])
+def test_a_custom_connection_whose_host_author_is_gone_can_still_be_edited(
+    space, change
+):
+    connection = _create(space)
+    author = add_member(space.organisation, "author")
+    AgentConnection.objects.filter(pk=connection.pk).update(
+        host_rules_authored_by=author
+    )
+    # Deleting the account, unlike removing the member, clears the author.
+    author.user.delete()
+    connection.refresh_from_db()
+    assert connection.host_rules_authored_by_id is None
+    version = connection.host_rules_version
+
+    UpdateCustomAgentConnectionMutation.mutate(
+        None,
+        space.info,
+        connection_id=connection.id,
+        **(
+            {"name": "Renamed API"}
+            if change == "name"
+            else {"sealed_value": seal(definition(), connection.encryption_public_key)}
+        ),
+    )
+
+    connection.refresh_from_db()
+    assert str(connection.host_rules_authored_by_id) == str(space.member.id)
+    # The hosts did not change, so their version stays.
+    assert connection.host_rules_version == version
+
+
 def test_an_update_with_nothing_to_change_is_refused(space):
     connection = _create(space)
 

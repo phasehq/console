@@ -1225,6 +1225,33 @@ def test_approving_a_secret_update_takes_the_new_secret(space):
     assert "second-token" not in str(result.request.applied_action)
 
 
+def test_a_secret_update_is_approved_when_the_host_author_is_gone(space):
+    connection = _granted_connection(space)
+    author = add_member(space.organisation, "author")
+    AgentConnection.objects.filter(pk=connection.pk).update(
+        host_rules_authored_by=author
+    )
+    # Deleting the account, unlike removing the member, clears the author.
+    author.user.delete()
+    agent_request = _filed(_ask(space, action=_action("secret_update", connection)))
+
+    _approve(
+        space,
+        agent_request,
+        inputs={
+            "sealedValue": seal(
+                bearer_definition(),
+                connection.encryption_public_key,
+                fields={"token": "second-token"},
+            )
+        },
+    )
+
+    connection.refresh_from_db()
+    assert connection.value_revision == 2
+    assert str(connection.host_rules_authored_by_id) == str(space.member.id)
+
+
 def test_approving_a_removal_ends_only_this_workflows_grant(space):
     connection = _granted_connection(space)
     second = create_agent_workflow(

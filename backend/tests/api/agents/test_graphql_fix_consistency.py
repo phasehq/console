@@ -29,6 +29,7 @@ from api.utils.agents import (
 from api.utils.crypto import encrypt_asymmetric
 from backend.graphene.agents import mutations
 from backend.graphene.agents.mutations import (
+    ApproveAgentConnectionHostRulesMutation,
     FulfillAgentRequestMutation,
     GrantAgentWorkflowMutation,
     MintAgentTokenMutation,
@@ -40,6 +41,7 @@ from backend.graphene.mutations.syncing import UpdateProviderCredentials
 
 from .custom_connections import (
     ACTIONS,
+    AWS_MATERIAL,
     SERVER_KEYPAIR,
     add_member,
     custom_connection,
@@ -437,3 +439,137 @@ def test_a_credential_edit_that_keeps_the_hosts_is_saved_when_the_host_author_is
     assert connection.config["database"] == "analytics"
     assert str(connection.host_rules_authored_by_id) == str(editor.id)
     assert connection.host_rules_version == version
+
+
+@pytest.mark.django_db
+def test_a_connection_whose_host_approver_is_gone_can_be_renamed_and_waits_for_review(
+    monkeypatch,
+):
+    use_test_server_keypair(monkeypatch)
+    space = workspace("approver-gone")
+    author = add_member(space.organisation, "author")
+    approver = add_member(space.organisation, "approver")
+    connection = live_packaged_connection(space, "aws", AWS_MATERIAL)
+    UpdateAgentConnectionMutation.mutate(
+        None,
+        info(author),
+        connection_id=connection.id,
+        config={"hosts": [{"match": "exact", "value": "aws.internal.example", "port": 443}]},
+    )
+    connection.refresh_from_db()
+    ApproveAgentConnectionHostRulesMutation.mutate(
+        None,
+        info(approver),
+        connection_id=connection.id,
+        expected_version=connection.host_rules_version,
+    )
+    # Deleting the account, unlike removing the member, clears the approver.
+    approver.user.delete()
+    connection.refresh_from_db()
+    assert connection.host_rules_approved_by_id is None
+    version = connection.host_rules_version
+
+    UpdateAgentConnectionMutation.mutate(
+        None, space.info, connection_id=connection.id, name="Renamed AWS"
+    )
+
+    connection.refresh_from_db()
+    assert connection.name == "Renamed AWS"
+    assert str(connection.host_rules_authored_by_id) == str(author.id)
+    assert connection.host_rules_version == version
+    assert connection.host_rules_approved_version == ""
+    # Anyone but the author can approve the same hosts again.
+    ApproveAgentConnectionHostRulesMutation.mutate(
+        None, space.info, connection_id=connection.id, expected_version=version
+    )
+    connection.refresh_from_db()
+    assert connection.host_rules_approved_version == version
+
+
+@pytest.mark.django_db
+def test_a_credential_update_is_fulfilled_when_the_host_approver_is_gone(monkeypatch):
+    use_test_server_keypair(monkeypatch)
+    space = workspace("approver-gone-fulfil")
+    author = add_member(space.organisation, "author")
+    approver = add_member(space.organisation, "approver")
+    connection = live_packaged_connection(space, "aws", AWS_MATERIAL)
+    UpdateAgentConnectionMutation.mutate(
+        None,
+        info(author),
+        connection_id=connection.id,
+        config={"hosts": [{"match": "exact", "value": "aws.internal.example", "port": 443}]},
+    )
+    connection.refresh_from_db()
+    ApproveAgentConnectionHostRulesMutation.mutate(
+        None,
+        info(approver),
+        connection_id=connection.id,
+        expected_version=connection.host_rules_version,
+    )
+    # Deleting the account, unlike removing the member, clears the approver.
+    approver.user.delete()
+    connection.refresh_from_db()
+    assert connection.host_rules_approved_by_id is None
+    version = connection.host_rules_version
+    grant = AgentWorkflowGrant.objects.create(
+        organisation=space.organisation,
+        workflow=space.workflow,
+        connection=connection,
+        created_by=space.member,
+    )
+    agent_request = AgentRequest.objects.create(
+        organisation=space.organisation,
+        workflow=space.workflow,
+        connection=connection,
+        grant=grant,
+        kind=AgentRequest.CREDENTIAL_UPDATE,
+        service_type="aws",
+        credential_provider="aws",
+        credential_name="Rotated AWS",
+        markdown="Rotate the AWS key.",
+        progress={
+            "stage": "awaiting_credentials",
+            "baseline_authentication_id": str(connection.authentication_id),
+            "baseline_grant_id": str(grant.id),
+        },
+    )
+    # A new key for the same account; the hosts are the Connection's own.
+    replacement = provider_credential(
+        space,
+        "aws",
+        {**AWS_MATERIAL, "secret_access_key": "rotated-aws-secret-access-key"},
+        "Rotated AWS",
+    )
+    replacement.refresh_from_db()
+    integrator = add_member(
+        space.organisation,
+        "integrator",
+        permissions={
+            "Agents": ACTIONS,
+            "AgentConnections": ACTIONS,
+            "AgentRequests": ACTIONS,
+            "IntegrationCredentials": ACTIONS,
+        },
+    )
+    membership = AgentMembership.objects.create(
+        agent=space.agent, member=integrator, assigned_by=space.member
+    )
+    AgentWorkflowMembership.objects.create(
+        workflow=space.workflow, agent_membership=membership, assigned_by=space.member
+    )
+
+    fulfilled = FulfillAgentRequestMutation.mutate(
+        None,
+        info(integrator),
+        request_id=agent_request.id,
+        expected_revision=str(agent_request.revision),
+        credential_id=replacement.id,
+        expected_credential_revision=str(replacement.revision),
+    )
+
+    assert fulfilled.request.status == AgentRequest.APPROVED
+    connection.refresh_from_db()
+    assert str(connection.authentication_id) == str(replacement.id)
+    assert str(connection.host_rules_authored_by_id) == str(author.id)
+    assert connection.host_rules_version == version
+    assert connection.host_rules_approved_version == ""

@@ -292,6 +292,9 @@ def _set_value(connection, sealed_value, definition, member, *, private_key=None
 
 
 def _save(connection, member):
+    if connection.host_rules_authored_by_id is None:
+        # The author's account is gone; whoever keeps the hosts answers for them now.
+        connection.host_rules_authored_by = member
     connection.updated_by = member
     connection.full_clean()
     connection.save()
