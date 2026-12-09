@@ -367,7 +367,7 @@ export function CustomConnectionFields({
             <div className="w-24 shrink-0">
               <Input
                 id={`${idPrefix}-port-${row.id}`}
-                aria-label={`Port for host ${index + 1} (optional)`}
+                aria-label={`Port for host ${index + 1}${form.allowPlainHttp ? '' : ' (optional)'}`}
                 value={row.port}
                 setValue={(value) => setHost(row, { port: value.replace(/[^0-9]/g, '') })}
                 placeholder="Port"
@@ -678,7 +678,9 @@ export function CustomConnectionFields({
               <Alert variant="warning" icon size="sm">
                 <span className="text-xs">
                   Over plain HTTP anyone on the network path can read the secret. Only allow it for
-                  a service you reach on a trusted private network.
+                  a service you reach on a trusted private network. Never for a service on the
+                  machine that runs the Agent: the Agent could listen on that port and receive the
+                  secret.
                 </span>
               </Alert>
             )}

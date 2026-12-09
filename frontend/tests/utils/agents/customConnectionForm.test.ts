@@ -103,12 +103,15 @@ describe('the form builds a definition for each preset', () => {
   })
 
   test('query parameter', () => {
-    const form = withPreset(formWith({ allowPlainHttp: true }), 'query')
+    const form = withPreset(
+      formWith({ allowPlainHttp: true }, { host: 'api.example.com', port: '8080' }),
+      'query'
+    )
     form.credentials[0] = { ...form.credentials[0], queryName: 'key' }
 
     expect(buildCustomConnectionDefinition(form).definition).toEqual({
       specVersion: 1,
-      hosts: [{ match: 'exact', value: 'api.example.com' }],
+      hosts: [{ match: 'exact', value: 'api.example.com', port: 8080 }],
       fields: [{ name: 'token', kind: 'secret', source: { type: 'sealed' } }],
       injections: [{ type: 'query', name: 'key', field: 'token', whenAbsent: 'attach' }],
       preset: 'query',
@@ -184,6 +187,56 @@ describe('the form mirrors the server validation', () => {
     expect(parseHostInput('10.0.0.1')).toEqual({ match: 'exact', value: '10.0.0.1' })
     expect(parseHostInput('[::1]')).toEqual({ match: 'exact', value: '::1' })
     expect(parseHostInput('localhost')).toEqual({ match: 'exact', value: 'localhost' })
+  })
+
+  test('with plain HTTP, refuses a host on the machine that runs the Agent', () => {
+    const plain = (host: string) =>
+      formWith({ allowPlainHttp: true }, { host, port: '8080', path: '' })
+    for (const host of [
+      'localhost',
+      'localhost4',
+      'localhost6',
+      'localhost.localdomain',
+      'localhost4.localdomain4',
+      'localhost6.localdomain6',
+      'ip6-localhost',
+      'ip6-loopback',
+      'foo.localhost',
+      '*.foo.localhost',
+      '*.localhost.localdomain',
+      '127.0.0.2',
+      '0.0.0.0',
+      '0.1.2.3',
+      '[::1]',
+      '::',
+      '::ffff:127.0.0.1',
+      '::ffff:7f00:1',
+    ])
+      expect(issuesOf(plain(host))).toEqual([
+        'Plain HTTP cannot be allowed for the machine that runs the Agent: the Agent could listen there and receive the secret. Use HTTPS.',
+      ])
+    for (const host of [
+      '192.168.1.20',
+      'internal.corp.example',
+      '*.corp.example',
+      'localhost.example.com',
+      '128.0.0.1',
+    ])
+      expect(issuesOf(plain(host))).toEqual([])
+    // Over HTTPS the proxy checks the certificate.
+    expect(issuesOf(formWith({}, { host: 'localhost' }))).toEqual([])
+  })
+
+  test('with plain HTTP, every host needs a port', () => {
+    const form = formWith({ allowPlainHttp: true })
+    form.hosts = [
+      { ...newHostRow(), host: '10.0.0.5', port: '80' },
+      { ...newHostRow(), host: 'internal.corp.example' },
+    ]
+    expect(issuesOf(form)).toEqual([
+      'Enter a port. With plain HTTP allowed, a host without one gets the secret on every port.',
+    ])
+    expect(issuesOf({ ...form, allowPlainHttp: false })).toEqual([])
   })
 
   test('refuses a bad port, path or duplicate host', () => {
@@ -453,17 +506,23 @@ describe('whether an edit asks for the secret again', () => {
   })
 
   test('for turning plain HTTP on, with a reason, but not for turning it off', () => {
-    const turnedOn = edit((form) => ({ ...form, allowPlainHttp: true }))
-    expect(turnedOn).toMatchObject({ required: true, plainHttpEnabled: true })
+    // Plain HTTP needs a port on every host.
+    const https: HttpDefinition = { ...stored, hosts: [{ ...stored.hosts[0], port: 8080 }] }
+    const form = customConnectionFormFromDefinition('Example', https)!
+    const turnedOn = secretRequirement(
+      https,
+      buildCustomConnectionDefinition({ ...form, allowPlainHttp: true }).definition
+    )
+    expect(turnedOn).toMatchObject({ required: true, plainHttpEnabled: true, hostsChanged: false })
     expect(turnedOn.reason).toMatch(/Plain HTTP was turned on/)
 
     const plain = customConnectionFormFromDefinition('Example', {
-      ...stored,
+      ...https,
       allowPlainHttp: true,
     })!
     expect(
       secretRequirement(
-        { ...stored, allowPlainHttp: true },
+        { ...https, allowPlainHttp: true },
         buildCustomConnectionDefinition({ ...plain, allowPlainHttp: false }).definition
       ).required
     ).toBe(false)

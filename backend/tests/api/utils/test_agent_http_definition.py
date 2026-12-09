@@ -408,6 +408,67 @@ def test_plain_http_is_off_unless_the_definition_turns_it_on():
     assert compile_service(allowed)["allow_plain_http"] is True
 
 
+def _plain_http(*hosts):
+    edited = _edit(("hosts",), list(hosts))
+    edited["allowPlainHttp"] = True
+    return edited
+
+
+_THIS_MACHINE = [
+    {"match": "exact", "value": value, "port": 8080}
+    for value in [
+        "localhost", "localhost4", "localhost6", "localhost.localdomain",
+        "localhost4.localdomain4", "localhost6.localdomain6", "ip6-localhost",
+        "ip6-loopback", "foo.localhost", "a.b.localhost.localdomain", "127.0.0.1",
+        "127.0.0.2", "127.255.255.254", "0.0.0.0", "0.1.2.3", "::1", "::",
+        "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:0.0.0.0",
+    ]
+] + [
+    {"match": "suffix", "value": value, "port": 8080}
+    for value in [".foo.localhost", ".localhost.localdomain"]
+]
+
+
+@pytest.mark.parametrize("rule", _THIS_MACHINE, ids=lambda rule: rule["value"])
+def test_plain_http_is_refused_for_a_host_that_is_the_agents_own_machine(rule):
+    _refused(
+        _plain_http(rule),
+        r"hosts\[0\]\.value: plain HTTP cannot be allowed for .* the machine that "
+        "runs the Agent",
+    )
+    # Over HTTPS the proxy checks the certificate, so the host stays allowed.
+    assert validate_definition(_edit(("hosts",), [rule]))["hosts"] == [rule]
+
+
+def test_plain_http_needs_a_port_on_every_host_rule():
+    with_port = {"match": "exact", "value": "10.0.0.5", "port": 80}
+    without = {"match": "exact", "value": "internal.corp.example"}
+
+    _refused(
+        _plain_http(with_port, without),
+        r"hosts\[1\]\.port: enter a port; with plain HTTP allowed",
+    )
+    assert "port" not in validate_definition(_edit(("hosts",), [without]))["hosts"][0]
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"match": "exact", "value": "192.168.1.20", "port": 8080},
+        {"match": "exact", "value": "internal.corp.example", "port": 80},
+        {"match": "suffix", "value": ".corp.example", "port": 8080},
+        {"match": "exact", "value": "localhost.example.com", "port": 80},
+        {"match": "exact", "value": "128.0.0.1", "port": 80},
+    ],
+    ids=lambda rule: rule["value"],
+)
+def test_plain_http_stays_allowed_for_other_hosts_with_a_port(rule):
+    checked = validate_definition(_plain_http(rule))
+
+    assert checked["hosts"] == [rule]
+    assert checked["allowPlainHttp"] is True
+
+
 def test_the_text_an_agent_can_read_is_listed_for_leak_checks():
     assert agent_visible_texts(validate_definition(_definition())) == [
         ("the decoy prefix of token", "sk-"),

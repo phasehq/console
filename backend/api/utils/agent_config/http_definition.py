@@ -7,6 +7,7 @@ identifier fields hold a value the Agent may see.
 from __future__ import annotations
 
 from copy import deepcopy
+from ipaddress import ip_address, ip_network
 import re
 from typing import Any, Mapping
 
@@ -162,6 +163,20 @@ _REDIRECTING_ENVIRONMENT_SUFFIXES = (
     "_CONFIG",
     "_FLAGS",
 )
+
+_THIS_MACHINE_NAMES = frozenset(
+    {
+        "localhost",
+        "localhost4",
+        "localhost6",
+        "localhost.localdomain",
+        "localhost4.localdomain4",
+        "localhost6.localdomain6",
+        "ip6-localhost",
+        "ip6-loopback",
+    }
+)
+_THIS_NETWORK = ip_network("0.0.0.0/8")
 
 # Decoys reuse the registry's format machinery: a literal prefix and one random
 # macro. 32 alphanumeric characters carry about 190 bits.
@@ -519,6 +534,20 @@ def _validate_hosts(value, location):
     return hosts
 
 
+def _names_this_machine(value):
+    """Whether a host rule names the machine it is read on, by name or by address."""
+
+    name = value.removeprefix(".")
+    try:
+        address = ip_address(name)
+    except ValueError:
+        return name in _THIS_MACHINE_NAMES or name.endswith(
+            (".localhost", ".localhost.localdomain")
+        )
+    address = getattr(address, "ipv4_mapped", None) or address
+    return address.is_loopback or address.is_unspecified or address in _THIS_NETWORK
+
+
 def validate_definition(definition: Any) -> dict[str, Any]:
     """Validate a definition and return it canonical, in the latest version.
 
@@ -552,6 +581,20 @@ def validate_definition(definition: Any) -> dict[str, Any]:
     if not isinstance(allow_plain_http, bool):
         raise DefinitionError("definition.allowPlainHttp: expected a boolean")
     if allow_plain_http:
+        # An Agent can listen on its own machine, and on any port a rule leaves open.
+        for index, host in enumerate(checked["hosts"]):
+            location = f"definition.hosts[{index}]"
+            if _names_this_machine(host["value"]):
+                raise DefinitionError(
+                    f"{location}.value: plain HTTP cannot be allowed for "
+                    f"{host['value']}, the machine that runs the Agent, which could "
+                    "listen there and receive the secret; use HTTPS"
+                )
+            if "port" not in host:
+                raise DefinitionError(
+                    f"{location}.port: enter a port; with plain HTTP allowed, a host "
+                    "without one gets the secret on every port"
+                )
         # Written only when set, so the default has one stored spelling.
         checked["allowPlainHttp"] = True
     return checked

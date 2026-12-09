@@ -4,6 +4,8 @@
  * early. A definition never carries a secret.
  */
 
+import * as ipaddr from 'ipaddr.js'
+
 export const HTTP_SERVICE_TYPE = 'http'
 export const HTTP_SPEC_VERSION = 1
 
@@ -150,6 +152,34 @@ export const boundHosts = (
       compare(left.value, right.value) ||
       compare(left.match, right.match) ||
       (left.port ?? -1) - (right.port ?? -1)
+  )
+}
+
+const THIS_MACHINE_NAMES = new Set([
+  'localhost',
+  'localhost4',
+  'localhost6',
+  'localhost.localdomain',
+  'localhost4.localdomain4',
+  'localhost6.localdomain6',
+  'ip6-localhost',
+  'ip6-loopback',
+])
+
+/** Whether a host rule's value names the machine it is read on. Mirrors the backend. */
+export const namesThisMachine = (value: string): boolean => {
+  const name = value.startsWith('.') ? value.slice(1) : value
+  if (
+    ipaddr.IPv4.isValidFourPartDecimal(name) ||
+    (name.includes(':') && ipaddr.IPv6.isValid(name))
+  ) {
+    const range = ipaddr.process(name).range()
+    return range === 'loopback' || range === 'unspecified'
+  }
+  return (
+    THIS_MACHINE_NAMES.has(name) ||
+    name.endsWith('.localhost') ||
+    name.endsWith('.localhost.localdomain')
   )
 }
 

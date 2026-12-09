@@ -294,6 +294,11 @@ describe('custom Connection dialogs', () => {
     await act(async () => toggles[0].click())
     await act(async () => toggles[1].click())
     expect(container.textContent).toContain('anyone on the network path can read the secret')
+    expect(container.textContent).toContain(
+      'Never for a service on the machine that runs the Agent: the Agent could listen on that port and receive the secret.'
+    )
+    expect(container.textContent).toContain('a host without one gets the secret on every port')
+    await type(field(container, 'Port for host 1'), '8080')
 
     await submit()
     await settle(() => mutations.create.mock.calls.length > 0)

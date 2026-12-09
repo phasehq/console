@@ -8,6 +8,7 @@ import * as ipaddr from 'ipaddr.js'
 import {
   HTTP_LIMITS,
   HTTP_SPEC_VERSION,
+  namesThisMachine,
   type HttpDefinition,
   type HttpField,
   type HttpHostRule,
@@ -326,6 +327,13 @@ export const buildCustomConnectionDefinition = (form: CustomConnectionForm): Bui
       invalid(`${key}:host`, parsed.error)
       continue
     }
+    if (form.allowPlainHttp && namesThisMachine(parsed.value)) {
+      invalid(
+        `${key}:host`,
+        'Plain HTTP cannot be allowed for the machine that runs the Agent: the Agent could listen there and receive the secret. Use HTTPS.'
+      )
+      continue
+    }
     const rule: HttpHostRule = { match: parsed.match, value: parsed.value }
     const portText = row.port.trim()
     if (portText) {
@@ -335,6 +343,12 @@ export const buildCustomConnectionDefinition = (form: CustomConnectionForm): Bui
         continue
       }
       rule.port = port
+    } else if (form.allowPlainHttp) {
+      invalid(
+        `${key}:port`,
+        'Enter a port. With plain HTTP allowed, a host without one gets the secret on every port.'
+      )
+      continue
     }
     if (row.path) {
       if (!row.path.trim() || !row.path.startsWith('/')) {
