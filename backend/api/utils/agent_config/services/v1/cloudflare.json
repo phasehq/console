@@ -82,6 +82,11 @@
       },
       {
         "method": "POST",
+        "pattern": "/client/v4/accounts/*/cfd_tunnel",
+        "operation": "Cloudflare Tunnel creation"
+      },
+      {
+        "method": "POST",
         "pattern": "/client/v4/accounts/*/stream/keys",
         "operation": "Cloudflare Stream signing key"
       }

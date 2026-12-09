@@ -129,6 +129,8 @@ _MINTING_CALLS = {
         # A tunnel's token is read, not made: it is what runs the connector.
         ("GET", "/client/v4/accounts/acc1/cfd_tunnel/t1/token"),
         ("GET", "/client/v4/accounts/acc1/warp_connector/t1/token"),
+        # A new tunnel comes back with its token, or runs on the caller's secret.
+        ("POST", "/client/v4/accounts/acc1/cfd_tunnel"),
         ("POST", "/client/v4/accounts/acc1/stream/keys"),
     ],
     "vercel": [
@@ -218,6 +220,15 @@ _OTHER_CALLS = {
         ("GET", "/client/v4/accounts/acc1/cfd_tunnel/t1"),
         ("GET", "/client/v4/accounts/acc1/cfd_tunnel/t1/configurations"),
         ("POST", "/client/v4/accounts/acc1/cfd_tunnel/t1/token"),
+        ("GET", "/client/v4/accounts/acc1/cfd_tunnel"),
+        ("PATCH", "/client/v4/accounts/acc1/cfd_tunnel/t1"),
+        ("DELETE", "/client/v4/accounts/acc1/cfd_tunnel/t1"),
+        ("PUT", "/client/v4/accounts/acc1/cfd_tunnel/t1/configurations"),
+        ("GET", "/client/v4/accounts/acc1/warp_connector"),
+        ("POST", "/client/v4/accounts/acc1/warp_connector"),
+        ("PATCH", "/client/v4/accounts/acc1/warp_connector/t1"),
+        ("GET", "/client/v4/accounts/acc1/tunnels"),
+        ("POST", "/client/v4/accounts/acc1/tunnels"),
         ("GET", "/client/v4/accounts/acc1/stream/keys"),
         ("DELETE", "/client/v4/accounts/acc1/stream/keys/k1"),
     ],
