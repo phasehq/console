@@ -767,12 +767,14 @@ class UpdateConnection(ActionHandler):
                 sealed_value=values.get("sealedValue"),
             )
         request.credential_name = connection.name[:_MAX_DISPLAY_NAME_LENGTH]
+        ended = changes.get("temporary_allows_ended")
         return AppliedAction(
             action=action,
             runtime_action=(
                 "restart_required" if changes["environment_changed"] else "retry"
             ),
             references=_references(connection.id, request.grant_id),
+            audit={} if ended is None else {"temporary_allows_ended": ended},
         )
 
 

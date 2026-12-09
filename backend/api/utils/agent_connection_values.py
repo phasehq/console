@@ -444,6 +444,10 @@ def update_custom_connection(
 
         refuse_contested_names_on_grants(connection)
     _save(connection, member)
+    if hosts_rebound:
+        from api.utils.agent_access import end_temporary_allows
+
+        changes["temporary_allows_ended"] = end_temporary_allows(connection)
     workflow_ids = connection_workflow_ids([connection.id])
     # Event ingest locks a Workflow before its Connection.
     transaction.on_commit(lambda: move_config_generation(workflow_ids))

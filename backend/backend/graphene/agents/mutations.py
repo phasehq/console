@@ -40,7 +40,9 @@ from api.utils.agent_access import (
     DurationError,
     access_record,
     connection_takes_policy,
+    end_allows_on_moved_hosts,
     end_connection_access,
+    end_temporary_allows,
     grant_connection_access,
     granted_duration,
     iso_timestamp,
@@ -1085,6 +1087,7 @@ class UpdateAgentConnectionMutation(graphene.Mutation):
             connection.state = AgentConnection.ACTIVE
             connection.updated_by = member
             _clean_save(connection)
+            ended_allows = end_allows_on_moved_hosts(connection, previous_config)
             security_changed = (
                 str(previous_authentication_id) != str(connection.authentication_id)
                 or previous_config != (connection.config or {})
@@ -1101,6 +1104,7 @@ class UpdateAgentConnectionMutation(graphene.Mutation):
             f"Updated Agent Connection '{connection.name}'",
             service_type=connection.service_type,
             credential_id=str(connection.authentication_id),
+            **ended_allows,
         )
         return cls(connection=connection)
 
@@ -1610,6 +1614,7 @@ class AllowAgentConnectionHostMutation(graphene.Mutation):
             connection.host_rules_authored_by = member
             connection.updated_by = member
             _clean_save(connection)
+            ended_allows = end_temporary_allows(connection)
         move_config_generation(connection_workflow_ids([connection.id]))
         approval_required = host_rules_require_independent_approval(
             service, connection.config or {}
@@ -1626,6 +1631,7 @@ class AllowAgentConnectionHostMutation(graphene.Mutation):
             workflow_id=str(event.workflow_id),
             host_rules_version=str(connection.host_rules_version),
             approval_required=approval_required,
+            temporary_allows_ended=ended_allows,
         )
         return cls(
             connection=connection,
@@ -2672,6 +2678,7 @@ class FulfillAgentRequestMutation(graphene.Mutation):
             connection.state = AgentConnection.ACTIVE
             connection.updated_by = member
             _clean_save(connection)
+            ended_allows = end_allows_on_moved_hosts(connection, previous_config)
 
             if agent_request.kind == AgentRequest.SETUP:
                 with _custom_connection_errors():
@@ -2740,6 +2747,7 @@ class FulfillAgentRequestMutation(graphene.Mutation):
             grant_id=str(grant.id),
             **({"access": access} if access else {}),
             **audit_extra,
+            **ended_allows,
         )
         return cls(
             request=agent_request,
@@ -2847,6 +2855,7 @@ class ApproveAgentRequestActionMutation(graphene.Mutation):
             approval=agent_request.approval,
             **audit_extra,
             **applied.references,
+            **applied.audit,
         )
         return cls(request=agent_request, runtime_action=applied.runtime_action)
 

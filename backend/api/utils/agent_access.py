@@ -109,6 +109,58 @@ def prune_temporary_allows(grants, *, now=None):
             grant.save(update_fields=["temporary_allows", "updated_at"])
 
 
+def end_temporary_allows(connection):
+    """End the temporary allows every Workflow holds on a Connection whose
+    hosts changed: each was approved for the hosts it covered then.
+
+    Call with the Connection row locked. Returns how many had not expired.
+    """
+
+    now = timezone.now()
+    ended = 0
+    for grant in (
+        AgentWorkflowGrant.objects.select_for_update(of=("self",))
+        .not_ended()
+        .filter(connection=connection)
+        .exclude(temporary_allows=[])
+        .order_by("id")
+    ):
+        ended += len(live_temporary_allows(grant.temporary_allows, now))
+        grant.temporary_allows = []
+        grant.save(update_fields=["temporary_allows", "updated_at"])
+    return ended
+
+
+def end_allows_on_moved_hosts(connection, previous_config):
+    """End the temporary allows on a packaged Connection whose config now
+    covers other hosts or ports than ``previous_config`` did. Paths are not
+    compared.
+
+    Call with the Connection row locked. Returns the audit metadata: how many
+    allows were ended, or nothing when the hosts did not move.
+    """
+
+    from api.utils.agent_config import ConfigRegistryError, get_config_registry
+    from api.utils.agent_config.http_definition import reduce_hosts
+
+    try:
+        default = get_config_registry().get_service(connection.service_type)["hosts"]
+    except ConfigRegistryError:
+        default = []
+
+    def covered(config):
+        try:
+            return reduce_hosts((config or {}).get("hosts") or default)
+        except (AttributeError, KeyError, TypeError):
+            # Hosts that cannot be read count as moved.
+            return None
+
+    before = covered(previous_config)
+    if before is not None and before == covered(connection.config):
+        return {}
+    return {"temporary_allows_ended": end_temporary_allows(connection)}
+
+
 def _exported_names(connection):
     """The environment variables a custom Connection gives an Agent, keyed
     without regard to case."""

@@ -48,6 +48,8 @@ class AppliedAction:
     runtime_action: str
     # Identifiers of what the action touched, for the request's resolution.
     references: dict = field(default_factory=dict)
+    # More for the audit entry only, never stored on the request.
+    audit: dict = field(default_factory=dict)
 
 
 class ActionHandler:

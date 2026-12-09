@@ -51,6 +51,7 @@ from api.utils.access.permissions import (
     user_has_permission,
     user_is_org_member,
 )
+from api.utils.agent_access import end_allows_on_moved_hosts
 from api.utils.agent_runtime import connection_workflow_ids, move_config_generation
 from api.utils.audit_logging import log_audit_event, get_actor_info_from_graphql
 from api.utils.rest import get_resolver_request_meta
@@ -693,6 +694,7 @@ class UpdateProviderCredentials(graphene.Mutation):
             credential.save()
 
             previous_configs = {}
+            ended_allows = {}
             for connection in moved:
                 previous_configs[connection.id] = deepcopy(connection.config or {})
                 if (connection.config or {}).get("hosts") != connection_config.get(
@@ -715,6 +717,9 @@ class UpdateProviderCredentials(graphene.Mutation):
                 except ValidationError as exc:
                     raise GraphQLError("; ".join(exc.messages)) from exc
                 connection.save()
+                ended_allows[connection.id] = end_allows_on_moved_hosts(
+                    connection, previous_configs[connection.id]
+                )
 
             # Every Workflow that uses the credential fetches it again,
             # whether or not its Connection moved.
@@ -743,6 +748,7 @@ class UpdateProviderCredentials(graphene.Mutation):
                     resource_metadata={
                         "service_type": connection.service_type,
                         "credential_id": str(credential.id),
+                        **ended_allows[connection.id],
                     },
                     old_values={"config": previous_configs[connection.id]},
                     new_values={"config": connection.config},

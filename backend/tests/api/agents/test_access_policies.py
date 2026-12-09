@@ -20,11 +20,17 @@ from api.models import (
 from api.utils.agent_access import iso_timestamp
 from api.utils.agent_config import ConfigRegistryError, validate_definition
 from api.utils.agents import create_agent_workflow
+from api.utils.crypto import encrypt_asymmetric
 from backend.graphene.agents.mutations import (
+    AllowAgentConnectionHostMutation,
     ApproveAgentRequestActionMutation,
+    FulfillAgentRequestMutation,
     GrantAgentWorkflowMutation,
     RemoveAgentWorkflowGrantAllowMutation,
+    UpdateAgentConnectionMutation,
+    UpdateCustomAgentConnectionMutation,
 )
+from backend.graphene.mutations.syncing import UpdateProviderCredentials
 from api.utils.request_actions import action_handler
 from backend.schema import schema
 
@@ -33,6 +39,7 @@ from .custom_connections import (
     AWS_MATERIAL,
     POLICY_FEATURES,
     SECRET_GUARD,
+    SERVER_KEYPAIR,
     add_member,
     agent_client,
     approve,
@@ -49,8 +56,10 @@ from .custom_connections import (
     member_client,
     packaged_connection,
     post_events,
+    provider_credential,
     refused,
     runtime_post,
+    seal,
     set_policy,
     unrestricted_policy,
     use_test_server_keypair,
@@ -1498,3 +1507,305 @@ def test_the_proxy_names_a_guarded_aws_action_but_no_rule_by_action(aws):
     assert AgentEvent.objects.get(event_id="rule-by-action").detail == {
         "rule": {"effect": "ask"}
     }
+
+
+# A change of hosts ends the temporary allows
+
+
+ADMIN_HOST = {"match": "exact", "value": "admin.example.com", "port": 443}
+GITLAB_MATERIAL = {"gitlab_host": "https://gitlab.com", "gitlab_token": "live-gitlab-token"}
+
+
+def _approve_allow(space, client=None):
+    """Have a member approve an Agent's allow for one delete on the Connection."""
+
+    _set_policy(space, ASK_DELETES)
+    approve(space, filed(ask(client or space.client, action=_allow_action(space))))
+
+
+def _ended_allows(space, resource_type=AuditEvent.AGENT_CONNECTION, resource_id=None):
+    audit = AuditEvent.objects.filter(
+        resource_type=resource_type,
+        resource_id=resource_id or str(space.connection.id),
+        event_type=AuditEvent.UPDATE,
+    ).latest("timestamp")
+    return audit.resource_metadata.get("temporary_allows_ended")
+
+
+def test_a_member_changing_the_hosts_ends_the_temporary_allows_of_every_workflow(space):
+    other = create_agent_workflow(
+        agent=space.agent, name="Second workflow", created_by=space.member
+    )
+    other_grant = grant(space, space.connection, other)
+    other_client, _ = agent_client(space, other)
+    fetch_config(other_client, other, features=POLICY_FEATURES)
+    _approve_allow(space)
+    _approve_allow(space, other_client)
+    workflows = (space.workflow, other)
+    before = [generation(workflow) for workflow in workflows]
+    moved = {**bearer_definition(), "hosts": [API_HOST, ADMIN_HOST]}
+
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        UpdateCustomAgentConnectionMutation.mutate(
+            None,
+            space.info,
+            connection_id=space.connection.id,
+            definition=moved,
+            sealed_value=seal(moved, space.connection.encryption_public_key),
+        )
+
+    for granted in (space.grant, other_grant):
+        granted.refresh_from_db()
+        assert granted.temporary_allows == []
+    assert [generation(workflow) for workflow in workflows] == [
+        before[0] + 1,
+        before[1] + 1,
+    ]
+    assert _only(runtime_post(space.client))["policy"]["temporaryAllows"] == []
+    assert _ended_allows(space) == 2
+
+
+def test_an_approved_update_that_changes_the_hosts_ends_the_temporary_allows(space):
+    _approve_allow(space)
+    moved = {**bearer_definition(), "hosts": [API_HOST, ADMIN_HOST]}
+    agent_request = filed(
+        ask(
+            space.client,
+            action={
+                "type": "agent_connection.update",
+                "version": 1,
+                "connectionId": str(space.connection.id),
+                "definition": moved,
+            },
+        )
+    )
+    before = generation(space.workflow)
+
+    approve(
+        space,
+        agent_request,
+        inputs={"sealedValue": seal(moved, space.connection.encryption_public_key)},
+    )
+
+    space.grant.refresh_from_db()
+    assert space.grant.temporary_allows == []
+    assert generation(space.workflow) == before + 1
+    assert _ended_allows(space, AuditEvent.AGENT_REQUEST, str(agent_request.id)) == 1
+
+
+@pytest.mark.parametrize("change", ["name", "path", "secret"])
+def test_a_change_that_keeps_the_hosts_keeps_the_temporary_allows(space, change):
+    _approve_allow(space)
+    space.grant.refresh_from_db()
+    allows = space.grant.temporary_allows
+    narrowed = bearer_definition(path="/v1/*")
+    key = space.connection.encryption_public_key
+    arguments = {
+        "name": {"name": "Renamed API"},
+        "path": {"definition": narrowed, "sealed_value": seal(narrowed, key)},
+        "secret": {
+            "sealed_value": seal(bearer_definition(), key, fields={"token": "second-token"})
+        },
+    }[change]
+
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        UpdateCustomAgentConnectionMutation.mutate(
+            None, space.info, connection_id=space.connection.id, **arguments
+        )
+
+    space.grant.refresh_from_db()
+    assert space.grant.temporary_allows == allows
+    assert _ended_allows(space) is None
+
+
+def test_a_new_host_override_on_a_packaged_connection_ends_the_temporary_allows(aws):
+    _approve_allow(aws)
+    before = generation(aws.workflow)
+
+    UpdateAgentConnectionMutation.mutate(
+        None,
+        aws.info,
+        connection_id=aws.connection.id,
+        config={"hosts": [{"match": "exact", "value": "aws.internal.example", "port": 443}]},
+    )
+
+    aws.grant.refresh_from_db()
+    assert aws.grant.temporary_allows == []
+    assert generation(aws.workflow) == before + 1
+    assert _ended_allows(aws) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "Renamed AWS"},
+        # The service's own hosts, limited to a path.
+        {"config": {"hosts": [{"match": "suffix", "value": ".amazonaws.com", "path": "/*"}]}},
+    ],
+    ids=["name", "path"],
+)
+def test_a_packaged_change_that_keeps_the_hosts_keeps_the_temporary_allows(aws, change):
+    _approve_allow(aws)
+    aws.grant.refresh_from_db()
+    allows = aws.grant.temporary_allows
+
+    UpdateAgentConnectionMutation.mutate(
+        None, aws.info, connection_id=aws.connection.id, **change
+    )
+
+    aws.grant.refresh_from_db()
+    assert aws.grant.temporary_allows == allows
+    assert _ended_allows(aws) is None
+
+
+def test_replacing_stored_hosts_that_cannot_be_read_ends_the_temporary_allows(aws):
+    _approve_allow(aws)
+    AgentConnection.objects.filter(id=aws.connection.id).update(
+        config={"hosts": [{"match": "exact"}]}
+    )
+
+    UpdateAgentConnectionMutation.mutate(
+        None,
+        aws.info,
+        connection_id=aws.connection.id,
+        config={"hosts": [{"match": "exact", "value": "aws.internal.example", "port": 443}]},
+    )
+
+    aws.grant.refresh_from_db()
+    assert aws.grant.temporary_allows == []
+    assert _ended_allows(aws) == 1
+
+
+def test_allowing_a_blocked_host_ends_the_temporary_allows(aws):
+    _approve_allow(aws)
+    event = AgentEvent.objects.create(
+        event_id="blocked-host",
+        organisation=aws.organisation,
+        agent=aws.agent,
+        workflow=aws.workflow,
+        proxy_created_at=aws.connection.created_at,
+        event_type="request",
+        protocol="http",
+        host="blocked.internal.example",
+        port=443,
+        provider="proxy",
+        status_code=403,
+        proxy_decision=AgentEvent.BLOCK,
+        outcome="denied",
+        reason="lockdown_unbound_host",
+    )
+    aws.connection.refresh_from_db()
+    before = generation(aws.workflow)
+
+    AllowAgentConnectionHostMutation.mutate(
+        None,
+        aws.info,
+        event_ingest_seq=event.ingest_seq,
+        connection_id=aws.connection.id,
+        expected_version=aws.connection.host_rules_version,
+    )
+
+    aws.grant.refresh_from_db()
+    assert aws.grant.temporary_allows == []
+    assert generation(aws.workflow) == before + 1
+    assert _ended_allows(aws) == 1
+
+
+@pytest.fixture
+def gitlab(db):
+    """A Workflow with a GitLab Connection, whose hosts come from its
+    credential, and a member who may edit that credential."""
+
+    space = workspace("gitlab-allows")
+    role = space.member.role
+    role.permissions["permissions"]["IntegrationCredentials"] = ACTIONS
+    role.save(update_fields=["permissions"])
+    space.connection = live_packaged_connection(
+        space, "gitlab", GITLAB_MATERIAL, name="GitLab"
+    )
+    space.grant = grant(space, space.connection)
+    space.client, _ = agent_client(space)
+    fetch_config(space.client, space.workflow, features=POLICY_FEATURES)
+    return space
+
+
+def _edit_gitlab_credential(space, gitlab_host):
+    credential = space.connection.authentication
+    credential.refresh_from_db()
+    material = {"gitlab_host": gitlab_host, "gitlab_token": "live-rotated-token"}
+    # The generation moves on commit, which the test transaction never reaches.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        UpdateProviderCredentials.mutate(
+            None,
+            space.info,
+            credential_id=credential.id,
+            expected_revision=credential.revision,
+            name=credential.name,
+            credentials={
+                field: encrypt_asymmetric(value, SERVER_KEYPAIR[0].hex())
+                for field, value in material.items()
+            },
+        )
+
+
+def test_a_credential_edit_that_moves_the_hosts_ends_the_temporary_allows(gitlab):
+    _approve_allow(gitlab)
+    gitlab.grant.refresh_from_db()
+    allows = gitlab.grant.temporary_allows
+
+    # A new token on the same endpoint keeps them.
+    _edit_gitlab_credential(gitlab, "https://gitlab.com")
+    gitlab.grant.refresh_from_db()
+    assert gitlab.grant.temporary_allows == allows
+    before = generation(gitlab.workflow)
+
+    _edit_gitlab_credential(gitlab, "https://gitlab.example.com")
+
+    gitlab.grant.refresh_from_db()
+    assert gitlab.grant.temporary_allows == []
+    assert generation(gitlab.workflow) == before + 1
+    assert _ended_allows(gitlab) == 1
+
+
+def test_a_fulfilled_credential_update_that_moves_the_hosts_ends_the_temporary_allows(
+    gitlab,
+):
+    _approve_allow(gitlab)
+    agent_request = AgentRequest.objects.create(
+        organisation=gitlab.organisation,
+        workflow=gitlab.workflow,
+        connection=gitlab.connection,
+        grant=gitlab.grant,
+        kind=AgentRequest.CREDENTIAL_UPDATE,
+        service_type="gitlab",
+        credential_provider="gitlab",
+        credential_name="Self-hosted GitLab",
+        markdown="Use the self-hosted GitLab.",
+        progress={
+            "stage": "awaiting_credentials",
+            "baseline_authentication_id": str(gitlab.connection.authentication_id),
+            "baseline_grant_id": str(gitlab.grant.id),
+        },
+    )
+    replacement = provider_credential(
+        gitlab,
+        "gitlab",
+        {"gitlab_host": "https://gitlab.example.com", "gitlab_token": "live-own-token"},
+        "Self-hosted GitLab",
+    )
+    replacement.refresh_from_db()
+    before = generation(gitlab.workflow)
+
+    FulfillAgentRequestMutation.mutate(
+        None,
+        gitlab.info,
+        request_id=agent_request.id,
+        expected_revision=str(agent_request.revision),
+        credential_id=replacement.id,
+        expected_credential_revision=str(replacement.revision),
+    )
+
+    gitlab.grant.refresh_from_db()
+    assert gitlab.grant.temporary_allows == []
+    assert generation(gitlab.workflow) == before + 1
+    assert _ended_allows(gitlab, AuditEvent.AGENT_REQUEST, str(agent_request.id)) == 1
