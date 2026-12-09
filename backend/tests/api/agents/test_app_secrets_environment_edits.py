@@ -6,6 +6,10 @@ from graphql import GraphQLError
 
 from api.models import Organisation
 from api.utils.agent_app_access import MAX_ENVIRONMENTS, connection_environments
+from api.utils.resource_deletion import (
+    restore_environment,
+    schedule_environment_deletion,
+)
 from backend.graphene.agents.mutations import UpdateAgentAppConnectionMutation
 
 from .app_secrets import (
@@ -113,6 +117,40 @@ def test_the_environments_kept_count_towards_the_limit(lab):
         _save(editor, connection, seen)
 
     assert _ids(connection_environments(connection)) == _ids([seen[0], unseen])
+
+
+def test_the_environments_scheduled_for_deletion_count_towards_the_limit(lab):
+    lab.organisation.plan = Organisation.ENTERPRISE_PLAN
+    lab.organisation.save(update_fields=["plan"])
+    app, environments = sse_app(
+        lab,
+        name="billing-service",
+        environments=tuple(
+            f"Region {number}" for number in range(MAX_ENVIRONMENTS + 1)
+        ),
+    )
+    listed, pending = environments[:MAX_ENVIRONMENTS], environments[MAX_ENVIRONMENTS]
+    connection = app_connection(lab, [*listed[:-1], pending], app=app)
+    schedule_environment_deletion(pending)
+
+    with pytest.raises(GraphQLError, match="scheduled for deletion"):
+        _save(member(lab, "owner", managed_key="owner"), connection, listed)
+
+    assert _ids(
+        connection_environments(connection, include_pending_deletion=True)
+    ) == _ids([*listed[:-1], pending])
+
+
+def test_a_save_keeps_an_environment_scheduled_for_deletion_for_its_restore(lab):
+    connection = app_connection(lab, [lab.dev, lab.prod])
+    schedule_environment_deletion(lab.prod)
+
+    _save(lab.approver, connection, [lab.dev, lab.staging])
+    restore_environment(lab.prod.id)
+
+    assert _ids(connection_environments(connection)) == _ids(
+        [lab.dev, lab.staging, lab.prod]
+    )
 
 
 def test_the_environments_a_save_started_from_can_be_sent_over_graphql(lab):

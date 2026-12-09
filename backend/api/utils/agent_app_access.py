@@ -598,10 +598,13 @@ def require_member_can_release_grant(member, connection, temporary_classes=()):
 
 
 def set_connection_environments(connection, environments):
-    """Make a Connection cover exactly these environments."""
+    """Make a Connection cover exactly these environments, and any it covers
+    that are scheduled for deletion: restoring one gives it back."""
 
     wanted = {str(environment.id) for environment in environments}
-    connection.app_environments.exclude(environment_id__in=wanted).delete()
+    connection.app_environments.filter(environment__deleted_at__isnull=True).exclude(
+        environment_id__in=wanted
+    ).delete()
     have = set(
         str(value)
         for value in connection.app_environments.values_list(

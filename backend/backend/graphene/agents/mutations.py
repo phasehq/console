@@ -1391,10 +1391,15 @@ class UpdateAgentAppConnectionMutation(graphene.Mutation):
                     ],
                     key=lambda environment: (environment.index, environment.name),
                 )
-                if len(environments) > MAX_ENVIRONMENTS:
+                # Kept by the save below, and live again once restored.
+                pending = connection.app_environments.filter(
+                    environment__deleted_at__isnull=False
+                ).count()
+                if len(environments) + pending > MAX_ENVIRONMENTS:
                     raise GraphQLError(
                         f"A Connection can cover at most {MAX_ENVIRONMENTS} "
-                        "environments, including ones you can't access."
+                        "environments, including ones you can't access or "
+                        "that are scheduled for deletion."
                     )
                 added = [
                     environment
