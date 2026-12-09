@@ -135,7 +135,9 @@ def resolve_agent_workflows(root, info, organisation_id, agent_id=None):
             Prefetch(
                 "grants",
                 queryset=AgentWorkflowGrant.objects.select_related(
-                    "connection__authentication"
+                    "connection__authentication",
+                    "connection__host_rules_authored_by",
+                    "connection__host_rules_approved_by",
                 )
                 .active()
                 .order_by("created_at", "id"),

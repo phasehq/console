@@ -354,6 +354,37 @@ describe('Agent Connections', () => {
     )
   })
 
+  test('a pending review lists every host it would approve; a settled one folds after three', async () => {
+    const hosts = ['one', 'two', 'three', 'four'].map((name) => ({
+      match: 'exact',
+      value: `${name}.storage.internal`,
+    }))
+    const shown = (name: string) =>
+      Array.from(details(name).querySelectorAll('[aria-label="Hosts"] li')).map(
+        (item) => item.textContent
+      )
+    const current = (useQuery as jest.Mock).mock.results[0].value
+    ;(useQuery as jest.Mock).mockReturnValue({
+      ...current,
+      data: {
+        ...current.data,
+        agentConnections: [
+          { ...override('wide', 'member-author'), config: { hosts } },
+          { ...override('settled', 'member-author', true), config: { hosts } },
+        ],
+      },
+    })
+    await act(async () => root.render(<AgentConnectionsPage />))
+    await expand('wide')
+    await expand('settled')
+
+    expect(shown('wide')).toEqual(hosts.map((host) => host.value))
+    expect(button(details('wide'), 'Show all 4')).toBeUndefined()
+    expect(button(row('wide'), 'Approve reviewed version')).toBeDefined()
+    expect(shown('settled')).toHaveLength(3)
+    expect(button(details('settled'), 'Show all 4')).toBeDefined()
+  })
+
   test('shows Edit and a red Delete with the trash can on row hover, always on touch screens', () => {
     const body = row('approved')
     expect(body.classList).toContain('group')

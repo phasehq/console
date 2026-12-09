@@ -1,3 +1,5 @@
+#import "./agentConnectionHostRules.gql"
+
 query GetAgentAssets(
   $organisationId: ID!
   $includeConnections: Boolean! = false
@@ -42,14 +44,7 @@ query GetAgentAssets(
       email
     }
     updatedAt
-    hostRulesAuthoredBy {
-      id
-    }
-    hostRulesApprovedBy {
-      id
-    }
-    hostRulesVersion
-    hostRulesApprovedVersion
+    ...AgentConnectionHostRulesFields
   }
   agentServiceTemplates(organisationId: $organisationId) @include(if: $includeServiceTemplates) {
     serviceType
