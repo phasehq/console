@@ -45,7 +45,6 @@ import {
   useWidthVar,
 } from './CellActions'
 import { LoadingEnvCell } from './LoadingEnvCell'
-import { EnvPresence } from './EnvPresence'
 
 // Transparent and square: the key's part of the cell is the field (it lights up on hover/focus)
 const KEY_INPUT_STYLE =
@@ -76,8 +75,6 @@ interface AppSecretRowProps {
   revealedEnvIds: ReadonlySet<string>
   /** Env whose value cell should flash (deep links) */
   highlightedEnvId: string | null
-  /** Envs still decrypting in the background */
-  pendingEnvIds: ReadonlySet<string>
   /** Base app-level permissions, computed once by the grid */
   canUpdateSecrets: boolean
   canDeleteSecrets: boolean
@@ -109,7 +106,6 @@ const AppSecretRowComponent = ({
   revealOnHover,
   revealedEnvIds,
   highlightedEnvId,
-  pendingEnvIds,
   canUpdateSecrets,
   canDeleteSecrets,
   canCreateLockbox,
@@ -386,12 +382,6 @@ const AppSecretRowComponent = ({
               }}
               title={isDuplicate ? 'Another secret uses this key in the same environment' : undefined}
             />
-            {/* A phone shows one env at a time: which of the others hold this key */}
-            <EnvPresence
-              envs={clientAppSecret.envs}
-              pendingEnvIds={pendingEnvIds}
-              className="pointer-events-none -mt-1 px-2 pb-2 md:hidden"
-            />
 
             {/* On the key's line, however tall the row */}
             <div
@@ -588,7 +578,6 @@ const areAppSecretRowsEqual = (prev: AppSecretRowProps, next: AppSecretRowProps)
   prev.revealOnHover === next.revealOnHover &&
   prev.revealedEnvIds === next.revealedEnvIds &&
   prev.highlightedEnvId === next.highlightedEnvId &&
-  prev.pendingEnvIds === next.pendingEnvIds &&
   prev.canUpdateSecrets === next.canUpdateSecrets &&
   prev.canDeleteSecrets === next.canDeleteSecrets &&
   prev.canCreateLockbox === next.canCreateLockbox &&

@@ -561,9 +561,6 @@ export const AppSecrets = ({
   }, checkedEnvironments.length > 0)
   const checkedKey = checkedEnvironments.map((env) => env.id).join(',')
   const checkedSet = useMemo(() => new Set(checkedKey ? checkedKey.split(',') : []), [checkedKey])
-  // Content-keyed like the checked set: rows compare it by reference
-  const pendingKey = pendingEnvIds.join(',')
-  const pendingSet = useMemo(() => new Set(pendingKey ? pendingKey.split(',') : []), [pendingKey])
 
   const allEnvIdsKey = orderedEnvironments.map((env) => env.id).join(',')
   const allEnvIds = useMemo(() => (allEnvIdsKey ? allEnvIdsKey.split(',') : []), [allEnvIdsKey])
@@ -2469,7 +2466,6 @@ export const AppSecrets = ({
       toggleRowSelected,
       revealOnHover,
       revealedEnvIds,
-      pendingSet,
       userCanUpdateSecrets,
       userCanDeleteSecrets,
       userCanCreateLockbox,
@@ -2524,7 +2520,6 @@ export const AppSecrets = ({
             revealOnHover={revealOnHover}
             revealedEnvIds={revealedEnvIds}
             highlightedEnvId={highlightedEnvId}
-            pendingEnvIds={pendingSet}
             canUpdateSecrets={userCanUpdateSecrets}
             canDeleteSecrets={userCanDeleteSecrets}
             canCreateLockbox={userCanCreateLockbox}
