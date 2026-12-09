@@ -133,4 +133,36 @@ describe('CreateProviderCredentials', () => {
     expect(inputType('PORT')).toBe('text')
     expect(inputType('DATABASE')).toBe('text')
   })
+
+  const github = {
+    id: 'github',
+    name: 'GitHub',
+    expectedCredentials: ['access_token'],
+    optionalCredentials: ['host_url', 'api_url'],
+    nonSensitiveCredentials: ['host_url', 'api_url'],
+    authScheme: 'oauth,token',
+  } as any
+
+  const showsTokenInput = () =>
+    Array.from(container.querySelectorAll('label')).some((element) =>
+      element.textContent?.startsWith('ACCESS TOKEN')
+    )
+
+  test('opens GitHub on the access token tab for an exact provider', async () => {
+    await act(async () =>
+      root.render(
+        <CreateProviderCredentials initialProvider={github} exactProvider onComplete={() => {}} />
+      )
+    )
+
+    expect(showsTokenInput()).toBe(true)
+  })
+
+  test('opens GitHub on the OAuth tab otherwise', async () => {
+    await act(async () =>
+      root.render(<CreateProviderCredentials initialProvider={github} onComplete={() => {}} />)
+    )
+
+    expect(showsTokenInput()).toBe(false)
+  })
 })

@@ -110,14 +110,15 @@ export const CreateProviderCredentials = (props: {
 
       setName((currentName) => currentName || props.initialName || `${provider.name} credentials`)
 
-      if (provider.id === 'github') {
+      // OAuth leaves the page, so a caller waiting for the credential would never get it.
+      if (provider.id === 'github' && !props.exactProvider) {
         setAuthMethod('oauth')
       } else {
         setAuthMethod('token')
       }
     }
     if (provider) handleProviderChange(provider)
-  }, [provider, props.initialName])
+  }, [provider, props.initialName, props.exactProvider])
 
   const handleCredentialChange = (key: string, value: string) => {
     setCredentials({ ...credentials, [key]: value })
