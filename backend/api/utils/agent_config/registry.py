@@ -356,8 +356,8 @@ def _validate_hostname(
     if holds_public_suffixes(hostname):
         raise ConfigRegistryError(
             f"{location}: suffix host rules must name a domain you control: "
-            f"the names directly below {value!r} are public suffixes that anyone "
-            "can register names under"
+            f"some names below {value!r} are public suffixes that anyone can "
+            "register names under"
         )
 
 
@@ -1332,11 +1332,16 @@ def _validate_service(document: Mapping[str, Any], path: Path) -> dict[str, Any]
     protocol = _string(document["protocol"], f"{location}.protocol")
     if protocol not in PROTOCOLS:
         raise ConfigRegistryError(f"{location}.protocol: unsupported protocol")
+    aws = (
+        _mapping(document["injection"], f"{location}.injection").get("action")
+        == _AWS_INJECTION
+    )
     hosts = validate_host_rules(
         document["hosts"],
         protocol=protocol,
         location=f"{location}.hosts",
         allow_empty=True,
+        carries_secret=not aws,
     )
     config_schema = _validate_config_schema(
         document["config_schema"], f"{location}.config_schema"
@@ -1408,7 +1413,6 @@ def _validate_service(document: Mapping[str, Any], path: Path) -> dict[str, Any]
         service_fields=set(fields),
         location=f"{location}.injection",
     )
-    aws = document["injection"]["action"] == _AWS_INJECTION
     credential_environment = _validate_credential_environment(
         document.get("credential_environment", []),
         f"{location}.credential_environment",

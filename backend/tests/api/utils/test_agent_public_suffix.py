@@ -1,6 +1,9 @@
 """A suffix host rule must name a domain its author controls, never a public
 suffix such as ``.vercel.app``, under which anyone can register a name."""
 
+import json
+import shutil
+
 import pytest
 
 from api.utils.agent_config import (
@@ -150,15 +153,22 @@ def test_a_suffix_rule_on_a_public_suffix_is_refused(value):
         ".compute.amazonaws.com",
         # ``*.kawasaki.jp`` with ``!city.kawasaki.jp`` taken back out.
         ".kawasaki.jp",
+        # Public suffixes two or more labels down: anyone's API Gateway,
+        # Lambda URL or storage account is a name below them.
+        ".amazonaws.com",
+        ".on.aws",
+        ".windows.net",
+        ".core.windows.net",
+        ".render.com",
     ],
 )
-def test_a_suffix_rule_just_above_public_suffixes_is_refused(value):
+def test_a_suffix_rule_above_public_suffixes_is_refused(value):
     with pytest.raises(ConfigRegistryError) as refusal:
         validate_host_rules(_suffix(value), protocol="http")
 
     assert str(refusal.value) == (
         "hosts[0].value: suffix host rules must name a domain you control: "
-        f"the names directly below '{value}' are public suffixes that anyone can "
+        f"some names below '{value}' are public suffixes that anyone can "
         "register names under"
     )
 
@@ -167,7 +177,8 @@ def test_a_suffix_rule_just_above_public_suffixes_is_refused(value):
     "value",
     [
         ".example.com",
-        ".amazonaws.com",
+        ".github.com",
+        ".sentry.io",
         ".my-balancer-1234.us-east-1.elb.amazonaws.com",
         ".city.kawasaki.jp",
         ".internal.corp.co.uk",
@@ -221,6 +232,35 @@ def test_a_signed_service_may_be_held_to_a_public_suffix(value):
     config = REGISTRY.validate_service_config("aws", {"hosts": _suffix(value)})
 
     assert config["hosts"] == _suffix(value)
+
+
+def test_a_service_that_sends_its_credential_is_held_to_the_list(tmp_path):
+    root = tmp_path / "v1"
+    shutil.copytree(DEFAULT_SERVICE_ROOT, root)
+    path = root / "vercel.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["hosts"] = _suffix(".windows.net")
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(ConfigRegistryError) as refusal:
+        ConfigRegistry.load(root)
+
+    assert str(refusal.value) == (
+        f"{path}.hosts[0].value: suffix host rules must name a domain you "
+        "control: some names below '.windows.net' are public suffixes that "
+        "anyone can register names under"
+    )
+
+
+def test_a_custom_connection_cannot_take_a_domain_with_public_suffixes_below_it():
+    with pytest.raises(DefinitionError) as refusal:
+        validate_definition(_definition(_suffix(".amazonaws.com")))
+
+    assert str(refusal.value) == (
+        "definition.hosts[0].value: suffix host rules must name a domain you "
+        "control: some names below '.amazonaws.com' are public suffixes that "
+        "anyone can register names under"
+    )
 
 
 def test_a_custom_connection_cannot_take_every_name_under_a_public_suffix():
