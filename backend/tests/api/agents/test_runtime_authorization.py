@@ -210,6 +210,10 @@ _CALLS = {
     ),
 }
 _EVERY_CALL = pytest.mark.parametrize("call", sorted(_CALLS))
+# Events sent soon after access ended are still taken: test_events_after_access_ended.py
+_EVERY_CALL_BUT_EVENTS = pytest.mark.parametrize(
+    "call", sorted(set(_CALLS) - {"events"})
+)
 _BOTH_LOGINS = pytest.mark.parametrize("auth_type", ["Agent", "User"])
 
 
@@ -314,7 +318,7 @@ def test_every_call_works_for_an_agent_token_and_for_a_persons_login(call):
 
 
 @pytest.mark.django_db
-@_EVERY_CALL
+@_EVERY_CALL_BUT_EVENTS
 @pytest.mark.parametrize("ended", [_delete_token, _expire_token])
 def test_every_call_refuses_an_agent_token_that_is_no_longer_active(call, ended):
     runtime = _runtime("token-ended", ["create", "read", "delete"])
@@ -328,7 +332,7 @@ def test_every_call_refuses_an_agent_token_that_is_no_longer_active(call, ended)
 
 
 @pytest.mark.django_db
-@_EVERY_CALL
+@_EVERY_CALL_BUT_EVENTS
 @_BOTH_LOGINS
 @pytest.mark.parametrize("ended", [_disable_agent, _delete_agent, _delete_workflow])
 def test_every_call_refuses_a_disabled_or_deleted_agent_and_a_deleted_workflow(

@@ -1006,6 +1006,30 @@ describe('AgentEventLog leak protection', () => {
     expect(line.className).toBe('text-2xs text-neutral-500')
   })
 
+  test('says beside its request that a row was received after access ended', async () => {
+    const late = { received_after_access_ended: true }
+    await renderLog([
+      { ...REQUEST, eventId: 'late', detail: late },
+      { ...REQUEST, eventId: 'late-repeated', ingestSeq: '5', detail: { ...late, repeats: 2 } },
+      { ...REQUEST, eventId: 'on-time', ingestSeq: '6', detail: {} },
+      {
+        ...BYPASS,
+        eventId: 'late-leak',
+        detail: { mode: 'censor', harness: 'codex', window_seconds: 40, ...late },
+      },
+    ])
+
+    const request = 'GET ssmmessages.eu-central-1.amazonaws.com:443/v1/data-channel'
+    expect(cells('late')[3]).toBe(`${request}No connection · Received after access ended`)
+    expect(cells('late-repeated')[3]).toBe(
+      `${request}No connection · +2 more like this · Received after access ended`
+    )
+    expect(cells('on-time')[3]).toBe(`${request}No connection`)
+    expect(cells('late-leak')[3]).toBe(
+      "Not reading chatgpt.com for 40 seconds: the tool refused Phase's certificateCodex · Received after access ended"
+    )
+  })
+
   test('expands to the words, with the placeholders as chips and no raw detail', async () => {
     await renderLog([CENSORED, BLOCKED, UNREAD, BYPASS])
     const panel = expand('censored')

@@ -35,6 +35,7 @@ import {
 import {
   agentEventKey,
   agentEventAuthority,
+  agentEventLateLabel,
   agentEventRepeatsLabel,
   blockedHostConnectionCandidate,
   blockedHostConnectionCandidates,
@@ -204,6 +205,7 @@ const requestLine = (event: AgentEventRow) =>
 /** The Request cell of a leak protection event: what happened, then the tool and how its request was captured. */
 function LeakProtectionRequest({ event, leak }: { event: AgentEventRow; leak: LeakProtection }) {
   const repeats = agentEventRepeatsLabel(event)
+  const late = agentEventLateLabel(event)
   return (
     <>
       <div className={LEAK_TONE_TEXT[leak.tone]} title={requestLine(event)}>
@@ -216,6 +218,7 @@ function LeakProtectionRequest({ event, leak }: { event: AgentEventRow; leak: Le
         <span>
           {[leak.tool, leak.capture].filter(Boolean).join(' · ') || 'Leak protection'}
           {repeats && ` · ${repeats}`}
+          {late && ` · ${late}`}
         </span>
       </div>
     </>
@@ -701,6 +704,7 @@ export function AgentEventLog({
                   const policy = policyDecisionDetail(event)
                   const leak = describeLeakProtection(event)
                   const repeats = agentEventRepeatsLabel(event)
+                  const late = agentEventLateLabel(event)
                   const pageIndex = pageStarts.indexOf(key)
                   return (
                     <Fragment key={key}>
@@ -768,6 +772,7 @@ export function AgentEventLog({
                                 {event.connection?.name ||
                                   (connection ? `Target: ${connection.name}` : 'No connection')}
                                 {repeats && ` · ${repeats}`}
+                                {late && ` · ${late}`}
                               </div>
                             </>
                           )}

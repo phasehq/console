@@ -135,6 +135,13 @@ export const agentEventRepeatsLabel = (event: Pick<AgentEventRow, 'detail'>) => 
 }
 
 /**
+ * For an event the Console took from the Agent's proxy after the Agent's access ended. Empty
+ * for any other event.
+ */
+export const agentEventLateLabel = (event: Pick<AgentEventRow, 'detail'>) =>
+  event.detail?.received_after_access_ended === true ? 'Received after access ended' : ''
+
+/**
  * Whether a member may add a host to Connections of this service from the log:
  * only a service whose host rules are an optional override takes one.
  */
