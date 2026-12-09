@@ -402,17 +402,25 @@ class RenewAccess(ActionHandler):
         current = None
         if connection is not None:
             grant = renewable_grant(request.workflow_id, connection.id)
+            # Ended before its expiry: a member's doing, not the clock's.
+            revoked = (
+                grant is not None
+                and grant.deleted_at is not None
+                and (grant.expires_at is None or grant.deleted_at < grant.expires_at)
+            )
             current = {
                 "name": name,
                 "state": (
                     "none"
                     if grant is None
-                    else "active" if grant.is_active else "expired"
-                    if grant.expires_at and grant.expires_at <= timezone.now()
-                    else "revoked"
+                    else "active" if grant.is_active else "revoked"
+                    if revoked
+                    else "expired"
                 ),
                 "expiresAt": iso_timestamp(grant.expires_at) if grant else None,
             }
+            if revoked:
+                current["revokedAt"] = iso_timestamp(grant.deleted_at)
             if is_app_service(connection.service_type):
                 # The app and environments the renewed access would reach.
                 current.update(_app_summary(connection, view))

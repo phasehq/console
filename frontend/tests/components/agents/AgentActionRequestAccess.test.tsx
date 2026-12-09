@@ -401,6 +401,26 @@ describe('reviewing requests for access, renewals and context', () => {
       expect(container.textContent).not.toContain('Environments')
     })
 
+    test('shows access a member revoked as revoked, with when it was revoked', async () => {
+      const request = renewRequest()
+      request.actionReview = {
+        ...request.actionReview!,
+        current: {
+          name: 'GitHub',
+          state: 'revoked',
+          expiresAt: '2026-11-13T10:00:00Z',
+          revokedAt: '2026-11-13T07:00:00Z',
+        },
+      }
+      await open(request)
+
+      expect(container.textContent).toContain('Revoked')
+      expect(container.textContent).not.toContain('Expired')
+      const times = Array.from(container.querySelectorAll('time')).map((time) => time.dateTime)
+      expect(times).toContain('2026-11-13T07:00:00.000Z')
+      expect(times).not.toContain('2026-11-13T10:00:00.000Z')
+    })
+
     test('shows the app and the environments the renewed access reaches', async () => {
       const request = renewRequest()
       request.actionReview = {

@@ -179,11 +179,25 @@ describe('requests for access, renewals and context', () => {
       connectionName: 'GitHub',
       state: 'expired',
       expiresAt: '2026-11-13T00:00:00Z',
+      revokedAt: null,
       durationSeconds: 86400,
       app: null,
       environments: [],
       visibility: { appRestricted: false, hiddenEnvironmentCount: 0 },
     })
+    // A grant a member ended before its expiry carries when that was.
+    expect(
+      readActionReview({
+        type: 'agent_grant.renew',
+        current: {
+          name: 'GitHub',
+          state: 'revoked',
+          expiresAt: '2026-11-13T00:00:00Z',
+          revokedAt: '2026-11-12T20:00:00Z',
+        },
+        requested: {},
+      })?.renew
+    ).toMatchObject({ state: 'revoked', revokedAt: '2026-11-12T20:00:00Z' })
     // On an app Connection the review carries what the renewed access reaches.
     const app = readActionReview({
       type: 'agent_grant.renew',

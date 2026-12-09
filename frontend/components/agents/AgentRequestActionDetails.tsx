@@ -157,6 +157,7 @@ const RENEW_STATE: Record<
 /** A renewal: the Connection, where its access stands, and for how long it is asked. */
 export function RenewDetails({ review }: { review: RenewReview }) {
   const state = RENEW_STATE[review.state]
+  const endsAt = review.state === 'revoked' ? review.revokedAt : review.expiresAt
   return (
     <div className="space-y-3">
       <p className="text-xs">
@@ -168,10 +169,9 @@ export function RenewDetails({ review }: { review: RenewReview }) {
         <Field label="Access now">
           <span className="inline-flex items-center gap-2">
             <AgentBadge tone={state.tone}>{state.label}</AgentBadge>
-            {review.expiresAt && (
+            {endsAt && (
               <span className="text-neutral-500">
-                {review.state === 'active' ? 'ends' : 'ended'}{' '}
-                <AgentTime value={review.expiresAt} />
+                {review.state === 'active' ? 'ends' : 'ended'} <AgentTime value={endsAt} />
               </span>
             )}
           </span>
