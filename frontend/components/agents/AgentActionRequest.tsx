@@ -384,7 +384,7 @@ export function AgentActionReview({ request }: { request: AgentActionRequest }) 
           <AgentAccessSummary request={request} />
         </>
       ) : review.allow ? (
-        <AllowDetails review={review.allow} />
+        <AllowDetails review={review.allow} serviceType={request.connection?.serviceType} />
       ) : review.renew ? (
         <RenewDetails review={review.renew} />
       ) : review.context ? (
@@ -805,6 +805,7 @@ export function AgentActionApproveDialog({
             <AllowDetails
               review={review.allow}
               target={allowChanged && editedAllow ? editedAllow : undefined}
+              serviceType={request.connection?.serviceType}
             />
           </section>
         )}

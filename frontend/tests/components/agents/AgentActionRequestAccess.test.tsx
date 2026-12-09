@@ -326,6 +326,63 @@ describe('reviewing requests for access, renewals and context', () => {
       expect(container.textContent).toContain('Allow DELETE /repos/acme/x')
       expect(container.textContent).toContain('This is temporary')
     })
+
+    describe('on an AWS Connection', () => {
+      const everyService = 'it applies to every AWS service this Connection reaches'
+      const awsRequest = (): AgentActionRequest => {
+        const request = allowRequest()
+        const refused = { method: 'POST', host: 'sts.amazonaws.com', path: '/', class: 'create' }
+        const allow = { match: { methods: ['POST'], path: '/' } }
+        const review = request.actionReview as Record<string, any>
+        return {
+          ...request,
+          connection: { id: 'connection-1', name: 'AWS', serviceType: 'aws' },
+          action: { ...(request.action as object), allow, blockedCall: refused },
+          actionReview: {
+            ...review,
+            current: { ...review.current, name: 'AWS' },
+            requested: { ...review.requested, allow, blockedCall: refused },
+          },
+        }
+      }
+
+      test('warns that the rule has no host and reaches every AWS service, as reviewed and while narrowing', async () => {
+        await open(awsRequest())
+        const review = container.querySelector('section[aria-label="Requested change"]')!
+        expect(review.textContent).toContain('POST sts.amazonaws.com')
+        expect(review.textContent).toContain('This rule names no host.')
+        expect(review.textContent).toContain(everyService)
+
+        // Said once, and still on screen for a narrower path or a whole class.
+        const warnings = () => container.textContent!.split(everyService).length - 1
+        await click(container, 'Narrow the rule')
+        expect(warnings()).toBe(1)
+        await choose(select('-allow-scope'), 'class')
+        expect(warnings()).toBe(1)
+      })
+
+      test('warns whatever the letter case of the service type', async () => {
+        const request = awsRequest()
+        await open({ ...request, connection: { ...request.connection!, serviceType: 'AWS' } })
+        expect(container.textContent).toContain(everyService)
+      })
+
+      test('the request list warns the same way', async () => {
+        await act(async () => root.render(<AgentActionReview request={awsRequest()} />))
+        expect(container.textContent).toContain(everyService)
+      })
+
+      test('another Connection gets no such warning', async () => {
+        const request = allowRequest()
+        await open({
+          ...request,
+          connection: { id: 'connection-1', name: 'GitHub', serviceType: 'github' },
+        })
+        expect(container.textContent).not.toContain('names no host')
+        await click(container, 'Narrow the rule')
+        expect(container.textContent).not.toContain(everyService)
+      })
+    })
   })
 
   describe('a renewal', () => {

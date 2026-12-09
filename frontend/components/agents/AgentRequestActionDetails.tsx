@@ -51,14 +51,30 @@ export function BlockedCallDetails({ call }: { call: NonNullable<AllowReview['bl
   )
 }
 
+/** An allow stores no host, so on an AWS Connection it reaches every AWS service. */
+export function AwsAllowWarning({ serviceType }: { serviceType?: string | null }) {
+  if (serviceType?.toLowerCase() !== 'aws') return null
+  return (
+    <Alert variant="warning" icon size="sm">
+      <span className="text-xs">
+        This rule names no host. Until it ends, it applies to every AWS service this Connection
+        reaches, not just the host of the refused call.
+      </span>
+    </Alert>
+  )
+}
+
 /** The rule an allow request would add, with what it does and does not do. */
 export function AllowDetails({
   review,
   target,
+  serviceType,
 }: {
   review: AllowReview
   /** The reviewer's narrowed rule, when it differs from the requested one. */
   target?: AllowTarget
+  /** The Connection's service type, when known. */
+  serviceType?: string | null
 }) {
   const shown = target ?? review.allow
   const summary =
@@ -115,6 +131,7 @@ export function AllowDetails({
           Allow <code className="break-all">{describeTarget(shown) || 'nothing'}</code>
         </p>
       </section>
+      <AwsAllowWarning serviceType={serviceType} />
       <p className="text-xs text-neutral-500">
         This is temporary
         {review.durationSeconds ? `: asked for ${describeDuration(review.durationSeconds)}` : ''}.
