@@ -18,6 +18,7 @@ from api.models import (
     AgentWorkflow,
     AgentWorkflowGrant,
     AgentWorkflowMembership,
+    AuditEvent,
 )
 from api.utils.agent_access import end_connection_access
 from api.utils.agents import (
@@ -103,6 +104,34 @@ def test_an_agent_update_writes_only_the_fields_it_was_given(monkeypatch):
     assert updated.name == "Renamed"
     agent = Agent.objects.get(id=space.agent.id)
     assert (agent.name, agent.status) == ("Renamed", Agent.DISABLED)
+
+
+@pytest.mark.django_db
+def test_disabling_or_enabling_an_agent_logs_its_old_and_new_status():
+    space = workspace("agent-status")
+    name = space.agent.name
+
+    def audited(**changes):
+        seen = list(AuditEvent.objects.values_list("id", flat=True))
+        UpdateAgentMutation.mutate(None, space.info, agent_id=space.agent.id, **changes)
+        [event] = AuditEvent.objects.exclude(id__in=seen).filter(
+            resource_type=AuditEvent.AGENT
+        )
+        return event
+
+    disabled = audited(status="disabled")
+    enabled = audited(status="active")
+    unchanged = audited(status="active", detect_credential_formats=True)
+
+    assert disabled.description == f"Disabled Agent '{name}'"
+    assert disabled.resource_metadata["previous_status"] == Agent.ACTIVE
+    assert disabled.resource_metadata["status"] == Agent.DISABLED
+    assert enabled.description == f"Enabled Agent '{name}'"
+    assert enabled.resource_metadata["previous_status"] == Agent.DISABLED
+    assert enabled.resource_metadata["status"] == Agent.ACTIVE
+    # A status that stays as it was is not a change of status.
+    assert unchanged.description == f"Updated Agent '{name}'"
+    assert "previous_status" not in unchanged.resource_metadata
 
 
 @pytest.mark.django_db

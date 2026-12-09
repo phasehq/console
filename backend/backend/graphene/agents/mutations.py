@@ -414,6 +414,7 @@ class UpdateAgentMutation(graphene.Mutation):
             # Locked and saved by field, so an Agent deleted since the check
             # above stays deleted.
             agent = _lock_active_agent(initial.id)
+            previous_status = agent.status
             for name, value in fields.items():
                 setattr(agent, name, value)
             _clean_save(agent, update_fields=[*fields, "updated_at"])
@@ -423,13 +424,17 @@ class UpdateAgentMutation(graphene.Mutation):
         changed = {}
         if "detect_credential_formats" in fields:
             changed["detect_credential_formats"] = agent.detect_credential_formats
+        action = "Updated"
+        if agent.status != previous_status:
+            changed.update(previous_status=previous_status, status=agent.status)
+            action = "Disabled" if agent.status == Agent.DISABLED else "Enabled"
         _audit(
             info,
             agent.organisation,
             AuditEvent.UPDATE,
             AuditEvent.AGENT,
             agent,
-            f"Updated Agent '{agent.name}'",
+            f"{action} Agent '{agent.name}'",
             name=agent.name,
             **changed,
         )
