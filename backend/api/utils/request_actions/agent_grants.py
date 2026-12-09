@@ -421,6 +421,9 @@ class RenewAccess(ActionHandler):
             }
             if revoked:
                 current["revokedAt"] = iso_timestamp(grant.deleted_at)
+            if connection_takes_policy(connection):
+                # The rules the renewed access runs under, as they are now.
+                current["policy"] = full_policy(connection.policy)
             if is_app_service(connection.service_type):
                 # The app and environments the renewed access would reach.
                 current.update(_app_summary(connection, view))

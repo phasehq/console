@@ -208,6 +208,19 @@ def test_a_renewals_review_names_the_app_and_environments_it_would_reach(lab, ag
     assert review["current"]["state"] == "expired"
 
 
+def test_a_renewals_review_shows_the_rules_the_renewed_access_runs_under(lab, agent):
+    writes = {"version": 1, "default": "allow", "rules": []}
+    connection = app_connection(lab, [lab.dev], policy=writes)
+    _lapsed(lab, connection)
+    agent_request = _app_renewal(agent, connection)
+
+    review = action_handler(agent_request.action).describe(
+        agent_request, agent_request.action, lab.approver
+    )
+
+    assert review["current"]["policy"] == {"version": 1, "default": "allow", "rules": []}
+
+
 def _renewal(space, connection, duration=3600):
     return filed(
         ask(

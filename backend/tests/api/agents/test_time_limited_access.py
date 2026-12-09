@@ -783,6 +783,7 @@ def test_renewing_an_expired_grant_gives_the_connection_back_with_its_policy(spa
     result = approve(space, agent_request)
 
     assert review["current"]["state"] == "expired"
+    assert review["current"]["policy"]["rules"] == BLOCK_DELETES["rules"]
     assert review["requested"] == {"durationSeconds": 3600}
     assert result.runtime_action == "restart_required"
     renewed = result.request.grant

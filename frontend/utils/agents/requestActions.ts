@@ -98,6 +98,8 @@ export type RenewReview = {
   expiresAt: string | null
   /** When a member ended the grant, for a revoked one. */
   revokedAt: string | null
+  /** The Connection's rules, which the renewed access runs under; null when it takes none. */
+  policy: AccessPolicy | null
   durationSeconds: number | null
   /** On an app Connection: the app and the environments the renewed access reaches. */
   app: AppRef | null
@@ -217,6 +219,7 @@ const readRenewReview = (value: Record<string, unknown>): RenewReview => {
       : 'none',
     expiresAt: current && typeof current.expiresAt === 'string' ? current.expiresAt : null,
     revokedAt: current && typeof current.revokedAt === 'string' ? current.revokedAt : null,
+    policy: current && isRecord(current.policy) ? readPolicy(current.policy) : null,
     durationSeconds: seconds(requested.durationSeconds),
     app: current ? readAppRef(current.app) : null,
     environments: current ? readEnvironmentRefs(current.environments) : [],

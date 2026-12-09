@@ -180,6 +180,7 @@ describe('requests for access, renewals and context', () => {
       state: 'expired',
       expiresAt: '2026-11-13T00:00:00Z',
       revokedAt: null,
+      policy: null,
       durationSeconds: 86400,
       app: null,
       environments: [],
@@ -214,6 +215,18 @@ describe('requests for access, renewals and context', () => {
     expect(app?.app).toEqual({ id: 'app-1', name: 'Orders' })
     expect(app?.environments.map((environment) => environment.name)).toEqual(['Production'])
     expect(app?.visibility).toEqual({ appRestricted: false, hiddenEnvironmentCount: 1 })
+    // The rules the renewed access runs under, when the Connection takes them.
+    expect(
+      readActionReview({
+        type: 'agent_grant.renew',
+        current: {
+          name: 'Orders secrets',
+          state: 'expired',
+          policy: { version: 1, default: 'allow', rules: [{ class: 'delete', effect: 'ask' }] },
+        },
+        requested: {},
+      })?.renew?.policy?.rules
+    ).toEqual([{ class: 'delete', effect: 'ask' }])
     expect(
       readActionReview({ type: 'agent_grant.renew', current: { state: 'weird' }, requested: {} })
         ?.renew?.state

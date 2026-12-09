@@ -7,7 +7,12 @@ import { AgentBadge, AgentTime } from '@/components/agents/AgentUI'
 import { describeDuration } from '@/utils/agents/accessDuration'
 import { describeTarget, policyRestricts } from '@/utils/agents/accessPolicy'
 import { diffLines, diffStats } from '@/utils/agents/textDiff'
-import { ACCESS_LEVEL_LABEL, describeClasses, policyWords } from '@/utils/agents/appAccess'
+import {
+  ACCESS_LEVEL_LABEL,
+  describeClasses,
+  policySummary,
+  policyWords,
+} from '@/utils/agents/appAccess'
 import { AppEnvironments, WithheldApp } from '@/components/agents/WithheldAsset'
 import type {
   AccessRecord,
@@ -190,6 +195,7 @@ export function RenewDetails({ review }: { review: RenewReview }) {
             </Field>
           </>
         )}
+        {review.policy && <Field label="Access">{policySummary(review.policy)}</Field>}
       </dl>
     </div>
   )

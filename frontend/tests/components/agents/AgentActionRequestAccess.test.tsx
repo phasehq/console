@@ -386,6 +386,9 @@ describe('reviewing requests for access, renewals and context', () => {
   })
 
   describe('a renewal', () => {
+    const accessRow = () =>
+      Array.from(container.querySelectorAll('dt')).find((term) => term.textContent === 'Access')
+
     test('shows the Connection, where its access stands and the duration asked for', async () => {
       await open(renewRequest())
 
@@ -444,6 +447,32 @@ describe('reviewing requests for access, renewals and context', () => {
       expect(text).toContain('Orders')
       expect(text).toContain('Development')
       expect(text).toContain('Production')
+    })
+
+    test('shows the access the renewed grant gives back', async () => {
+      const request = renewRequest()
+      request.actionReview = {
+        ...request.actionReview!,
+        current: {
+          name: 'Orders secrets',
+          state: 'expired',
+          expiresAt: '2026-11-13T10:00:00Z',
+          policy: { version: 1, default: 'allow', rules: [] },
+          app: { id: 'app-1', name: 'Orders' },
+          appRestricted: false,
+          environments: [{ id: 'env-1', name: 'Production', envType: 'PROD' }],
+          hiddenEnvironmentCount: 0,
+        },
+      }
+      await open(request)
+
+      expect(accessRow()?.nextElementSibling?.textContent).toBe('Reads and writes allowed')
+    })
+
+    test('shows no access rules for a Connection that takes none', async () => {
+      await open(renewRequest())
+
+      expect(accessRow()).toBeUndefined()
     })
 
     test('says so when the viewer cannot see the app a renewal is about', async () => {
