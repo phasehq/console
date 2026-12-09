@@ -475,6 +475,16 @@ def test_the_aws_guard_stops_grafana_service_account_and_gamelift_compute_tokens
         ("gamelift", "RequestUploadCredentials"),
         ("lightsail", "GetRelationalDatabaseMasterUserPassword"),
         ("lightsail", "CreateContainerServiceRegistryLogin"),
+        # An SSH key the caller holds, for instances it launches or one running.
+        ("ec2", "ImportKeyPair"),
+        ("ec2-instance-connect", "SendSSHPublicKey"),
+        ("ec2-instance-connect", "SendSerialConsoleSSHPublicKey"),
+        # A URL that signs its holder in to a SageMaker app.
+        ("sagemaker", "CreatePresignedDomainUrl"),
+        ("sagemaker", "CreatePresignedNotebookInstanceUrl"),
+        ("sagemaker", "CreatePresignedMlflowTrackingServerUrl"),
+        ("sagemaker", "CreatePresignedMlflowAppUrl"),
+        ("sagemaker", "CreatePartnerAppPresignedUrl"),
     ],
 )
 def test_an_aws_operation_that_hands_back_a_credential_is_guarded(service, operation):
@@ -524,6 +534,10 @@ _AWS_MINTING_CALLS = [
     ("iot", "POST", "/provisioning-templates/fleet/provisioning-claim", ()),
     ("iot", "POST", "/certificates", ("setAsActive",)),
     ("iot", "POST", "/keys-and-certificate", ()),
+    # Or a certificate the caller made itself.
+    ("iot", "POST", "/certificate/register", ()),
+    ("iot", "POST", "/certificate/register", ("setAsActive",)),
+    ("iot", "POST", "/certificate/register-no-ca", ()),
 ]
 _AWS_OTHER_CALLS = [
     ("appsync", "GET", "/v1/apis/abc123", ()),
@@ -533,6 +547,7 @@ _AWS_OTHER_CALLS = [
     ("apigateway", "GET", "/restapis", ("includeValues",)),
     ("iot", "GET", "/provisioning-templates/fleet", ()),
     ("iot", "GET", "/certificates", ()),
+    ("iot", "GET", "/certificates/abc123", ()),
     ("iot", "POST", "/provisioning-templates", ()),
 ]
 
