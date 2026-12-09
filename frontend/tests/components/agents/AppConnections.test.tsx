@@ -1,6 +1,6 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { useMutation, useQuery } from '@apollo/client'
+import { useApolloClient, useMutation, useQuery } from '@apollo/client'
 import AgentConnectionsPage from '@/app/[team]/agents/connections/page'
 import {
   CreateAppConnectionForm,
@@ -29,6 +29,7 @@ jest.mock('@/graphql/mutations/agents/manageAgents.gql', () => ({
 }))
 jest.mock('@apollo/client', () => ({
   ...jest.requireActual('@apollo/client'),
+  useApolloClient: jest.fn(() => ({ refetchQueries: jest.fn().mockResolvedValue([]) })),
   useMutation: jest.fn(),
   useQuery: jest.fn(),
 }))
@@ -467,6 +468,72 @@ describe('editing an app Connection', () => {
     expect(save.mock.calls[0][0].variables).toEqual({
       connectionId: 'app-connection',
       environmentIds: ['env-dev', 'env-stg', 'env-prd'],
+      expectedEnvironmentIds: ['env-dev', 'env-stg'],
+    })
+  })
+
+  test('a save refused because the environments changed starts again from the stored ones', async () => {
+    const save = jest
+      .fn()
+      .mockRejectedValueOnce(
+        new Error(
+          'The environments of this Connection changed since you opened it. Check them and save again.'
+        )
+      )
+      .mockResolvedValue({})
+    const refetchQueries = jest.fn().mockResolvedValue([])
+    ;(useApolloClient as jest.Mock).mockReturnValue({ refetchQueries })
+    ;(useMutation as jest.Mock).mockReturnValue([save, { loading: false }])
+    ;(useQuery as jest.Mock).mockReturnValue({
+      data: {
+        apps: [
+          {
+            id: 'app-1',
+            name: 'orders',
+            sseEnabled: true,
+            environments: [
+              { id: 'env-dev', name: 'Development' },
+              { id: 'env-stg', name: 'Staging' },
+              { id: 'env-prd', name: 'Production' },
+            ],
+          },
+        ],
+      },
+    })
+    const checkbox = (name: string) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')).find(
+        (box) => box.textContent === name
+      )!
+    await act(async () =>
+      root.render(<EditAppConnectionDialog connection={appConnection() as any} />)
+    )
+    await click(container, 'Edit')
+    await act(async () => checkbox('Production').click())
+    await click(container, 'Save Connection')
+    await settle(() => !!container.querySelector('[role="alert"]'))
+
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain(
+      'changed since you opened it'
+    )
+    expect(refetchQueries).toHaveBeenCalled()
+    // Another member had removed Staging; the refetch brings that in.
+    const refetched = appConnection({
+      environments: [{ id: 'env-dev', name: 'Development', envType: 'dev' }],
+    })
+    await act(async () => root.render(<EditAppConnectionDialog connection={refetched as any} />))
+
+    expect(checkbox('Development').getAttribute('aria-checked')).toBe('true')
+    expect(checkbox('Staging').getAttribute('aria-checked')).toBe('false')
+    expect(checkbox('Production').getAttribute('aria-checked')).toBe('false')
+    expect(buttonNamed(container, 'Save Connection')!.disabled).toBe(true)
+
+    await act(async () => checkbox('Production').click())
+    await click(container, 'Save Connection')
+    await settle(() => save.mock.calls.length > 1)
+    expect(save.mock.calls[1][0].variables).toEqual({
+      connectionId: 'app-connection',
+      environmentIds: ['env-dev', 'env-prd'],
+      expectedEnvironmentIds: ['env-dev'],
     })
   })
 

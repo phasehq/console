@@ -50,6 +50,7 @@ from api.utils.agent_app_access import (
     AppAccessError,
     check_app_connection,
     connection_environments,
+    environments_seen_by,
     released_classes,
     require_member_can_release,
     require_member_can_release_grant,
@@ -1323,11 +1324,21 @@ class UpdateAgentAppConnectionMutation(graphene.Mutation):
         connection_id = graphene.ID(required=True)
         name = graphene.String()
         environment_ids = graphene.List(graphene.NonNull(graphene.ID))
+        # Those the caller saw when they started: a save is refused once they changed.
+        expected_environment_ids = graphene.List(graphene.NonNull(graphene.ID))
 
     connection = graphene.Field(AgentConnectionType, required=True)
 
     @classmethod
-    def mutate(cls, root, info, connection_id, name=None, environment_ids=None):
+    def mutate(
+        cls,
+        root,
+        info,
+        connection_id,
+        name=None,
+        environment_ids=None,
+        expected_environment_ids=None,
+    ):
         try:
             initial = AgentConnection.objects.only("organisation_id").get(
                 id=connection_id,
@@ -1356,6 +1367,14 @@ class UpdateAgentAppConnectionMutation(graphene.Mutation):
                 if connection.app is None:
                     raise GraphQLError("The app this Connection covers no longer exists")
                 previous = connection_environments(connection)
+                seen = environments_seen_by(member, connection.app, previous)
+                if expected_environment_ids is not None and {
+                    str(value) for value in expected_environment_ids
+                } != {str(environment.id) for environment in seen}:
+                    raise GraphQLError(
+                        "The environments of this Connection changed since you "
+                        "opened it. Check them and save again."
+                    )
                 environments = resolve_environments(
                     connection.app, [str(value) for value in environment_ids]
                 )

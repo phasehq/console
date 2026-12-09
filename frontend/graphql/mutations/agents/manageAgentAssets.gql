@@ -330,11 +330,17 @@ mutation CreateAgentAppConnectionOp(
   }
 }
 
-mutation UpdateAgentAppConnectionOp($connectionId: ID!, $name: String, $environmentIds: [ID!]) {
+mutation UpdateAgentAppConnectionOp(
+  $connectionId: ID!
+  $name: String
+  $environmentIds: [ID!]
+  $expectedEnvironmentIds: [ID!]
+) {
   updateAgentAppConnection(
     connectionId: $connectionId
     name: $name
     environmentIds: $environmentIds
+    expectedEnvironmentIds: $expectedEnvironmentIds
   ) {
     connection {
       id

@@ -2400,7 +2400,7 @@ type Mutation {
   
   Each granted Workflow is held to the new environments from its next call.
   """
-  updateAgentAppConnection(connectionId: ID!, environmentIds: [ID!], name: String): UpdateAgentAppConnectionMutation
+  updateAgentAppConnection(connectionId: ID!, environmentIds: [ID!], expectedEnvironmentIds: [ID!], name: String): UpdateAgentAppConnectionMutation
 
   """
   Rename a custom Connection, change its definition, replace its secret, or any of these.

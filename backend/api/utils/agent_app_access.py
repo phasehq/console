@@ -572,6 +572,17 @@ def require_member_can_release(member, app, environments, classes):
             )
 
 
+def environments_seen_by(member, app, environments):
+    """Those of ``environments`` the member may see, as the Console lists them."""
+
+    visibility = asset_visibility(member)
+    return [
+        environment
+        for environment in environments
+        if visibility.can_see_environment(app.id, environment.id)
+    ]
+
+
 def require_member_can_release_grant(member, connection, temporary_classes=()):
     """``require_member_can_release`` for granting an app Connection as its
     policy stands, plus any temporary allows the grant will carry."""
