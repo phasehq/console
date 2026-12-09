@@ -158,6 +158,19 @@ def _refuse_contested_names(workflow, connection, now):
             )
 
 
+def refuse_contested_names_on_grants(connection):
+    """Refuse the variables a Connection now exports on every Workflow that holds it."""
+
+    now = timezone.now()
+    workflow_ids = set(
+        AgentWorkflowGrant.objects.active(now)
+        .filter(connection=connection)
+        .values_list("workflow_id", flat=True)
+    )
+    for workflow_id in sorted(workflow_ids, key=str):
+        _refuse_contested_names(workflow_id, connection, now)
+
+
 def grant_connection_access(
     workflow, connection, member, *, expires_at=None, extend=False
 ):

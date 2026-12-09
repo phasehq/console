@@ -1106,6 +1106,26 @@ def test_a_connection_whose_stored_definition_is_now_refused_can_be_updated_by_r
     assert connection.value_revision == 2
 
 
+def test_an_update_cannot_export_a_variable_another_connection_of_its_workflow_exports(
+    space,
+):
+    # Exports EXAMPLE_API_KEY and EXAMPLE_USER.
+    grant(space, custom_connection(space, name="Exporting API"))
+    connection = _granted_connection(space)
+    clashing = bearer_definition(path="/v1/*")
+    clashing["fields"][0]["env"] = "EXAMPLE_API_KEY"
+    agent_request = _filed(
+        _ask(space, action=_action("update", connection, definition=clashing))
+    )
+
+    with pytest.raises(GraphQLError, match="both export the variable EXAMPLE_API_KEY"):
+        _approve(space, agent_request)
+
+    assert _pending(agent_request)
+    connection.refresh_from_db()
+    assert connection.config == bearer_definition(path="/v1/*")
+
+
 def test_an_update_that_keeps_every_secret_where_it_was_needs_no_secret(space):
     connection = _granted_connection(space)
     same = bearer_definition(path="/v1/*")

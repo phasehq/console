@@ -748,6 +748,33 @@ def test_a_stored_definition_the_validator_now_refuses_can_be_edited_into_a_vali
     assert _stored_value(connection)["fields"]["token"] == "second-token"
 
 
+def test_an_edit_cannot_export_a_variable_another_connection_of_its_workflow_exports(
+    space,
+):
+    # Exports EXAMPLE_API_KEY and EXAMPLE_USER.
+    exporting = _create(space)
+    other = _create(space, bearer_definition(host="api.other.example"), name="Other API")
+    grant(space, exporting)
+    grant(space, other)
+    clashing = bearer_definition(host="api.other.example")
+    clashing["fields"][0]["env"] = "EXAMPLE_API_KEY"
+
+    with pytest.raises(GraphQLError, match="both export the variable EXAMPLE_API_KEY"):
+        UpdateCustomAgentConnectionMutation.mutate(
+            None, space.info, connection_id=other.id, definition=clashing
+        )
+    other.refresh_from_db()
+    assert other.config == bearer_definition(host="api.other.example")
+
+    # Once the other Connection leaves the Workflow, the name is free.
+    end_connection_access(AgentWorkflowGrant.objects.filter(connection=exporting))
+    UpdateCustomAgentConnectionMutation.mutate(
+        None, space.info, connection_id=other.id, definition=clashing
+    )
+    other.refresh_from_db()
+    assert other.config == clashing
+
+
 def test_an_update_with_nothing_to_change_is_refused(space):
     connection = _create(space)
 

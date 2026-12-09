@@ -435,9 +435,17 @@ def update_custom_connection(
         connection.config = requested
     if name is not None:
         connection.name = name
+    if _exported_names(requested) != _exported_names(current):
+        from api.utils.agent_access import refuse_contested_names_on_grants
+
+        refuse_contested_names_on_grants(connection)
     _save(connection, member)
     move_config_generation(connection_workflow_ids([connection.id]))
     return changes
+
+
+def _exported_names(definition):
+    return {field["env"] for field in definition["fields"] if field.get("env")}
 
 
 def _agent_view(definition):
