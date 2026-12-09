@@ -6,6 +6,7 @@ import { Alert } from '@/components/common/Alert'
 import { AgentBadge, AgentTime } from '@/components/agents/AgentUI'
 import { describeDuration } from '@/utils/agents/accessDuration'
 import { describeTarget, policyRestricts } from '@/utils/agents/accessPolicy'
+import { describeHttpHost } from '@/utils/agents/httpDefinition'
 import { diffLines, diffStats } from '@/utils/agents/textDiff'
 import {
   ACCESS_LEVEL_LABEL,
@@ -16,6 +17,7 @@ import {
 import { AppEnvironments, WithheldApp } from '@/components/agents/WithheldAsset'
 import type {
   AccessRecord,
+  AllowHost,
   AllowReview,
   AllowTarget,
   AppAccessReview,
@@ -65,6 +67,34 @@ export function AwsAllowWarning({ serviceType }: { serviceType?: string | null }
         This rule names no host. Until it ends, it applies to every AWS service this Connection
         reaches, not just the host of the refused call.
       </span>
+    </Alert>
+  )
+}
+
+const describeAllowHost = (rule: AllowHost) => {
+  if (rule.match === 'exact') return describeHttpHost(rule)
+  // The proxy matches a suffix rule's own name as well as the names below it.
+  const own = describeHttpHost({ ...rule, match: 'exact', value: rule.value.replace(/^\./, '') })
+  return `${describeHttpHost(rule)} and ${own}`
+}
+
+/** An allow stores no host, so on a custom Connection it applies on each of its hosts. */
+export function AllowHostsWarning({ hosts }: { hosts: AllowReview['hosts'] }) {
+  if (!hosts || (hosts.length < 2 && !hosts.some((rule) => rule.match === 'suffix'))) return null
+  return (
+    <Alert variant="warning" icon size="sm">
+      <div className="min-w-0 space-y-1 text-xs">
+        <p>
+          This rule names no host. Until it ends, it applies on every host this Connection covers:
+        </p>
+        <ul>
+          {hosts.map((rule) => (
+            <li key={describeAllowHost(rule)}>
+              <code className="break-all">{describeAllowHost(rule)}</code>
+            </li>
+          ))}
+        </ul>
+      </div>
     </Alert>
   )
 }
@@ -123,9 +153,17 @@ export function AllowDetails({
       {review.blockedCall && (
         <section aria-label="Blocked call" className="space-y-1.5">
           <h4 className="text-2xs font-semibold uppercase tracking-wider text-neutral-500">
-            The call that was refused
+            The refused call, as the Agent reports it
           </h4>
           <BlockedCallDetails call={review.blockedCall} />
+          {review.blockedCallCovered === false && (
+            <Alert variant="warning" icon size="sm">
+              <span className="text-xs">
+                The Agent named a host this Connection does not cover. The rule below does not
+                depend on it.
+              </span>
+            </Alert>
+          )}
         </section>
       )}
       <section aria-label="Rule that would be added" className="space-y-1.5">
@@ -137,6 +175,7 @@ export function AllowDetails({
         </p>
       </section>
       <AwsAllowWarning serviceType={serviceType} />
+      <AllowHostsWarning hosts={review.hosts} />
       <p className="text-xs text-neutral-500">
         This is temporary
         {review.durationSeconds ? `: asked for ${describeDuration(review.durationSeconds)}` : ''}.

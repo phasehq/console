@@ -28,7 +28,12 @@ from api.utils.agent_app_access import (
     ordered_classes,
     require_member_can_release,
 )
-from api.utils.agent_config import is_app_service, is_custom_service
+from api.utils.agent_config import (
+    ConfigRegistryError,
+    is_app_service,
+    is_custom_service,
+    upgrade_definition,
+)
 from api.utils.agent_config.access_policy import (
     CREDENTIAL_MINTING,
     USER_CLASSES,
@@ -38,6 +43,8 @@ from api.utils.agent_config.access_policy import (
     live_temporary_allows,
     validate_allow,
 )
+from api.utils.agent_config.http_definition import bound_hosts
+from api.utils.agent_config.registry import host_rules_overlap
 from api.utils.agent_runtime import move_config_generation
 
 from . import ActionError, ActionHandler, AppliedAction, fit_title, register
@@ -192,6 +199,25 @@ def _describe_allow(allow, connection=None):
     )
 
 
+def _allow_hosts(connection):
+    """The hosts a custom Connection's allow applies on, or None when its
+    stored definition cannot be read."""
+
+    try:
+        return bound_hosts(upgrade_definition(connection.config))
+    except (ConfigRegistryError, KeyError, TypeError):
+        return None
+
+
+def _host_covered(hosts, host):
+    name = host.strip().lower().rstrip(".")
+    if name.startswith("[") and name.endswith("]"):
+        name = name[1:-1]
+    return any(
+        host_rules_overlap({"match": "exact", "value": name}, rule) for rule in hosts
+    )
+
+
 def _app_summary(connection, view):
     if view is None:
         from api.utils.agent_app_access import connection_environments
@@ -279,6 +305,14 @@ class AllowCall(ActionHandler):
             }
             if is_app_service(connection.service_type):
                 current.update(_app_summary(connection, view))
+            elif is_custom_service(connection.service_type):
+                # The allow names no host, so it applies on every one of these.
+                hosts = _allow_hosts(connection)
+                named = (action.get("blockedCall") or {}).get("host")
+                current["hosts"] = hosts
+                current["blockedCallCovered"] = (
+                    _host_covered(hosts, named) if hosts and named else None
+                )
         return {
             "type": self.type,
             "title": fit_title(

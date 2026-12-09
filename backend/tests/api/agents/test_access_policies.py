@@ -18,6 +18,7 @@ from api.models import (
     AuditEvent,
 )
 from api.utils.agent_access import iso_timestamp
+from api.utils.agent_config import ConfigRegistryError, validate_definition
 from api.utils.agents import create_agent_workflow
 from backend.graphene.agents.mutations import (
     ApproveAgentRequestActionMutation,
@@ -705,6 +706,82 @@ def test_an_allow_that_leaves_the_methods_or_the_path_out_says_it_covers_them_al
     assert review["title"] == by_path.title
 
 
+API_HOST = {"match": "exact", "value": "api.example.com", "port": 443}
+EXAMPLE_SUFFIX = {"match": "suffix", "value": ".example.com", "port": 443}
+PUBLIC_SUFFIX = {"match": "suffix", "value": ".vercel.app", "port": 443}
+
+
+def _allow_on_hosts(space, hosts, blocked_call=None):
+    """File an allow on a custom Connection with these host rules."""
+
+    connection = custom_connection(space, {**bearer_definition(), "hosts": hosts})
+    grant(space, connection)
+    _set_policy(space, ASK_DELETES, connection)
+    members = {} if blocked_call is None else {"blockedCall": blocked_call}
+    action = {**_allow_action(space, **members), "connectionId": str(connection.id)}
+    return filed(ask(space.client, action=action))
+
+
+def _review(space, agent_request):
+    return action_handler(agent_request.action).describe(
+        agent_request, agent_request.action, space.member
+    )
+
+
+def test_the_review_of_an_allow_lists_the_hosts_of_a_custom_connection(space):
+    admin = {"match": "exact", "value": "admin.example.com", "port": 443}
+    agent_request = _allow_on_hosts(space, [API_HOST, {**admin, "path": "/v1/*"}])
+
+    current = _review(space, agent_request)["current"]
+
+    assert current["hosts"] == [admin, API_HOST]
+    assert current["blockedCallCovered"] is None
+
+
+@pytest.mark.parametrize(
+    "rule, host, covered",
+    [
+        (API_HOST, "sandbox.unrelated-host.test", False),
+        (API_HOST, "API.EXAMPLE.COM.", True),
+        (EXAMPLE_SUFFIX, "sandbox.example.com", True),
+        (EXAMPLE_SUFFIX, "example.com", True),
+        (EXAMPLE_SUFFIX, "badexample.com", False),
+    ],
+)
+def test_the_review_of_an_allow_says_whether_the_connection_covers_the_named_host(
+    space, rule, host, covered
+):
+    # The host comes from the Agent: it is checked for the reviewer, never refused.
+    agent_request = _allow_on_hosts(space, [rule], {**BLOCKED_CALL, "host": host})
+
+    assert _review(space, agent_request)["current"]["blockedCallCovered"] is covered
+
+
+@pytest.mark.parametrize(
+    "stored, hosts",
+    [
+        ({"specVersion": 99}, None),
+        ({**bearer_definition(), "hosts": "api.example.com"}, None),
+        ({**bearer_definition(), "hosts": [{"match": "exact"}]}, None),
+        ({**bearer_definition(), "hosts": [PUBLIC_SUFFIX]}, [PUBLIC_SUFFIX]),
+    ],
+)
+def test_an_allow_on_a_stored_definition_the_console_now_refuses_is_still_reviewed(
+    space, stored, hosts
+):
+    with pytest.raises(ConfigRegistryError):
+        validate_definition(stored)
+    agent_request = _allow_on_hosts(space, [API_HOST], BLOCKED_CALL)
+    AgentConnection.objects.filter(id=agent_request.connection_id).update(config=stored)
+    agent_request = AgentRequest.objects.get(id=agent_request.id)
+
+    review = _review(space, agent_request)
+
+    assert review["title"] == agent_request.title
+    assert review["current"]["hosts"] == hosts
+    assert review["current"]["blockedCallCovered"] is (None if hosts is None else False)
+
+
 def test_approving_adds_a_temporary_allow_to_that_grant(space):
     _set_policy(space, ASK_DELETES)
     agent_request = filed(
@@ -1354,6 +1431,17 @@ def test_an_agent_asks_to_be_allowed_an_aws_call_by_its_method_and_path(aws):
     # The other Connection of the same Workflow is not opened by it.
     other = _connection(refreshed, aws.http)
     assert other["policy"]["temporaryAllows"] == []
+
+
+def test_the_review_of_an_aws_allow_lists_no_hosts(aws):
+    _set_policy(aws, {"version": 1, "rules": [{"class": "create", "effect": "ask"}]})
+    agent_request = filed(
+        ask(aws.client, action=_allow_action(aws, AWS_POST, blockedCall=BLOCKED_AWS_CALL))
+    )
+
+    current = _review(aws, agent_request)["current"]
+
+    assert not {"hosts", "blockedCallCovered"} & set(current)
 
 
 def test_an_allow_for_an_aws_post_is_refused_when_creates_are_blocked(aws):

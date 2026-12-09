@@ -179,7 +179,7 @@ describe('reviewing requests for access, renewals and context', () => {
       await open(allowRequest())
 
       const text = container.textContent!
-      expect(text).toContain('The call that was refused')
+      expect(text).toContain('The refused call, as the Agent reports it')
       expect(text).toContain('DELETE api.github.com')
       expect(text).toContain('/repos/acme/x')
       expect(text).toContain('Rule that would be added')
@@ -381,6 +381,73 @@ describe('reviewing requests for access, renewals and context', () => {
         expect(container.textContent).not.toContain('names no host')
         await click(container, 'Narrow the rule')
         expect(container.textContent).not.toContain(everyService)
+      })
+    })
+
+    describe('on a custom Connection', () => {
+      const everyHost = 'it applies on every host this Connection covers'
+      const twoHosts = [
+        { match: 'exact', value: 'admin.example.com', port: 443 },
+        { match: 'exact', value: 'api.example.com', port: 8443 },
+      ]
+      const customRequest = (
+        hosts: unknown[],
+        blockedCallCovered: boolean | null = true
+      ): AgentActionRequest => {
+        const request = allowRequest()
+        const review = request.actionReview as Record<string, any>
+        return {
+          ...request,
+          connection: { id: 'connection-1', name: 'Example API', serviceType: 'http' },
+          actionReview: {
+            ...review,
+            current: { ...review.current, name: 'Example API', hosts, blockedCallCovered },
+          },
+        }
+      }
+
+      test('warns that the rule applies on every host it lists, as reviewed and while narrowing', async () => {
+        await open(customRequest(twoHosts))
+        const review = container.querySelector('section[aria-label="Requested change"]')!
+        expect(review.textContent).toContain('This rule names no host.')
+        expect(review.textContent).toContain(everyHost)
+        expect(review.textContent).toContain('admin.example.com:443')
+        expect(review.textContent).toContain('api.example.com:8443')
+
+        const warnings = () => container.textContent!.split(everyHost).length - 1
+        expect(warnings()).toBe(1)
+        await click(container, 'Narrow the rule')
+        expect(warnings()).toBe(1)
+        await choose(select('-allow-scope'), 'class')
+        expect(warnings()).toBe(1)
+      })
+
+      test('lists a suffix rule with the name it covers itself', async () => {
+        await open(customRequest([{ match: 'suffix', value: '.example.com', port: 443 }]))
+        expect(container.textContent).toContain(everyHost)
+        expect(container.textContent).toContain('*.example.com:443 and example.com:443')
+      })
+
+      test('the request list warns the same way', async () => {
+        await act(async () => root.render(<AgentActionReview request={customRequest(twoHosts)} />))
+        expect(container.textContent).toContain(everyHost)
+        expect(container.textContent).toContain('api.example.com:8443')
+      })
+
+      test('a Connection on one exact host gets no such warning', async () => {
+        await open(customRequest([{ match: 'exact', value: 'api.example.com', port: 443 }]))
+        expect(container.textContent).not.toContain('names no host')
+      })
+
+      test('says when the Connection does not cover the host the Agent named', async () => {
+        const notCovered = 'The Agent named a host this Connection does not cover.'
+        await open(customRequest([{ match: 'exact', value: 'api.example.com', port: 443 }]))
+        expect(container.textContent).not.toContain(notCovered)
+
+        await act(async () => root.unmount())
+        root = createRoot(container)
+        await open(customRequest([{ match: 'exact', value: 'api.example.com', port: 443 }], false))
+        expect(container.textContent).toContain(notCovered)
       })
     })
   })

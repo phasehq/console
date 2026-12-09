@@ -66,12 +66,19 @@ export type BlockedCall = {
   class: string
 }
 
+/** A host an allow applies on: a host rule without its path. */
+export type AllowHost = { match: 'exact' | 'suffix'; value: string; port?: number }
+
 export type AllowReview = {
   connectionName: string
   policy: AccessPolicy | null
   temporaryAllows: TemporaryAllow[]
   allow: AllowTarget
   blockedCall: BlockedCall | null
+  /** On a custom Connection: every host the allow applies on; null when not known. */
+  hosts: AllowHost[] | null
+  /** Whether the Connection covers the host the Agent named; null when that cannot be told. */
+  blockedCallCovered: boolean | null
   durationSeconds: number | null
   /** On an app Connection: the app, its environments and the classes asked for. */
   app: AppRef | null
@@ -187,6 +194,23 @@ export const readAppClasses = (allow: unknown): AppClass[] => {
   return APP_CLASSES.filter((name) => names.includes(name))
 }
 
+const readAllowHosts = (value: unknown): AllowHost[] | null =>
+  Array.isArray(value)
+    ? value.flatMap((rule): AllowHost[] =>
+        isRecord(rule) &&
+        (rule.match === 'exact' || rule.match === 'suffix') &&
+        typeof rule.value === 'string'
+          ? [
+              {
+                match: rule.match,
+                value: rule.value,
+                ...(typeof rule.port === 'number' ? { port: rule.port } : {}),
+              },
+            ]
+          : []
+      )
+    : null
+
 const readAllowReview = (value: Record<string, unknown>): AllowReview => {
   const current = isRecord(value.current) ? value.current : null
   const requested = isRecord(value.requested) ? value.requested : {}
@@ -202,6 +226,9 @@ const readAllowReview = (value: Record<string, unknown>): AllowReview => {
     temporaryAllows: current ? readTemporaryAllows(current.temporaryAllows) : [],
     allow: readAllowTarget(requested.allow),
     blockedCall: readBlockedCall(requested.blockedCall),
+    hosts: current ? readAllowHosts(current.hosts) : null,
+    blockedCallCovered:
+      typeof current?.blockedCallCovered === 'boolean' ? current.blockedCallCovered : null,
     durationSeconds: seconds(requested.durationSeconds),
   }
 }
