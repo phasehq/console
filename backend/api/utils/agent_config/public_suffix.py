@@ -13,6 +13,40 @@ from pathlib import Path
 
 PUBLIC_SUFFIX_LIST = Path(__file__).with_name("public_suffix_list.txt")
 
+# Tunnel and wildcard DNS domains the list leaves out, where anyone can get a name.
+SHARED_HOST_DOMAINS = frozenset(
+    {
+        "loca.lt",
+        "lhr.life",
+        "localhost.run",
+        "serveo.net",
+        "serveousercontent.com",
+        "a.pinggy.link",
+        "free.pinggy.link",
+        "pinggy.link",
+        "pinggy.online",
+        "share.zrok.io",
+        "devtunnels.ms",
+        "app.github.dev",
+        "gitpod.io",
+        "oast.fun",
+        "oast.live",
+        "oast.me",
+        "oast.online",
+        "oast.pro",
+        "oast.site",
+        "interact.sh",
+        "webhook.site",
+        "requestbin.net",
+        "m.pipedream.net",
+        "nip.io",
+        "sslip.io",
+        "traefik.me",
+        "lvh.me",
+        "localtest.me",
+    }
+)
+
 
 @lru_cache(maxsize=1)
 def public_suffix_rules() -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
@@ -44,7 +78,7 @@ def is_public_suffix(name: str) -> bool:
     plain, wildcards, exceptions = public_suffix_rules()
     if name in exceptions:
         return False
-    if name in plain:
+    if name in plain or name in SHARED_HOST_DOMAINS:
         return True
     _, dot, parent = name.partition(".")
     if not dot:
@@ -56,12 +90,13 @@ def is_public_suffix(name: str) -> bool:
 
 @lru_cache(maxsize=1)
 def _names_above_rules() -> frozenset[str]:
-    """Every name that some rule of the list lies below, at any depth."""
+    """Every name that some rule of the list, or a shared host domain, lies
+    below, at any depth."""
 
     plain, wildcards, exceptions = public_suffix_rules()
     # ``*.ck`` puts its public suffixes one label below ``ck`` itself.
     names: set[str] = set(wildcards)
-    for rule in plain | wildcards | exceptions:
+    for rule in plain | wildcards | exceptions | SHARED_HOST_DOMAINS:
         labels = rule.split(".")
         names.update(".".join(labels[index:]) for index in range(1, len(labels)))
     return frozenset(names)

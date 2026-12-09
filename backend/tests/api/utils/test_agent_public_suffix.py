@@ -16,6 +16,7 @@ from api.utils.agent_config import (
 from api.utils.agent_config.http_definition import DefinitionError, validate_definition
 from api.utils.agent_config.public_suffix import (
     PUBLIC_SUFFIX_LIST,
+    SHARED_HOST_DOMAINS,
     is_public_suffix,
     public_suffix_rules,
 )
@@ -282,3 +283,100 @@ def test_a_custom_connection_can_take_one_name_under_a_public_suffix_or_its_doma
     ]
 
     assert validate_definition(_definition(hosts))["hosts"] == hosts
+
+
+# Tunnel and wildcard DNS domains outside the list
+
+
+def test_the_shared_host_domains_are_the_ones_chosen():
+    assert SHARED_HOST_DOMAINS == {
+        "loca.lt",
+        "lhr.life",
+        "localhost.run",
+        "serveo.net",
+        "serveousercontent.com",
+        "a.pinggy.link",
+        "free.pinggy.link",
+        "pinggy.link",
+        "pinggy.online",
+        "share.zrok.io",
+        "devtunnels.ms",
+        "app.github.dev",
+        "gitpod.io",
+        "oast.fun",
+        "oast.live",
+        "oast.me",
+        "oast.online",
+        "oast.pro",
+        "oast.site",
+        "interact.sh",
+        "webhook.site",
+        "requestbin.net",
+        "m.pipedream.net",
+        "nip.io",
+        "sslip.io",
+        "traefik.me",
+        "lvh.me",
+        "localtest.me",
+    }
+
+
+def test_the_shared_host_domains_stay_out_of_the_vendored_list():
+    plain, wildcards, exceptions = public_suffix_rules()
+
+    assert not SHARED_HOST_DOMAINS & (plain | wildcards | exceptions)
+
+
+@pytest.mark.parametrize("name", sorted(SHARED_HOST_DOMAINS))
+def test_a_shared_host_domain_counts_as_a_public_suffix(name):
+    assert is_public_suffix(name)
+    assert not is_public_suffix(f"abc.{name}")
+
+
+@pytest.mark.parametrize("name", sorted(SHARED_HOST_DOMAINS))
+def test_a_custom_connection_cannot_take_every_name_under_a_shared_host_domain(name):
+    with pytest.raises(DefinitionError) as refusal:
+        validate_definition(_definition(_suffix(f".{name}")))
+
+    assert str(refusal.value) == (
+        "definition.hosts[0].value: suffix host rules must name a domain you "
+        f"control: '.{name}' is a public suffix that anyone can register "
+        "names under"
+    )
+
+
+@pytest.mark.parametrize("value", [".github.dev", ".zrok.io", ".pipedream.net"])
+def test_a_custom_connection_cannot_take_a_domain_with_a_shared_host_domain_below_it(
+    value,
+):
+    with pytest.raises(DefinitionError) as refusal:
+        validate_definition(_definition(_suffix(value)))
+
+    assert str(refusal.value) == (
+        "definition.hosts[0].value: suffix host rules must name a domain you "
+        f"control: some names below '{value}' are public suffixes that anyone "
+        "can register names under"
+    )
+
+
+@pytest.mark.parametrize("name", sorted(SHARED_HOST_DOMAINS))
+def test_a_custom_connection_can_take_one_name_under_a_shared_host_domain(name):
+    hosts = [
+        {"match": "exact", "value": f"abc.{name}"},
+        {"match": "suffix", "value": f".abc.{name}"},
+    ]
+
+    assert validate_definition(_definition(hosts))["hosts"] == hosts
+
+
+@pytest.mark.parametrize(
+    "value", [".example.com", ".corp.example", ".github.com", ".myloca.lt"]
+)
+def test_a_custom_connection_can_take_a_domain_beside_the_shared_host_domains(value):
+    assert validate_definition(_definition(_suffix(value)))["hosts"] == _suffix(value)
+
+
+def test_a_signed_service_may_be_held_to_a_shared_host_domain():
+    rules = _suffix(".nip.io")
+
+    assert validate_host_rules(rules, protocol="http", carries_secret=False) == rules
