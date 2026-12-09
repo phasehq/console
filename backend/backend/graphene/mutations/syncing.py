@@ -592,6 +592,14 @@ class UpdateProviderCredentials(graphene.Mutation):
             # Sealed values never reach the client, so omitting one keeps the
             # stored value. Moving an endpoint requires re-entering them, or an
             # editor could point a stored secret at a server they control.
+            omitted = [
+                key
+                for key in provider_config["expected_credentials"]
+                + provider_config["optional_credentials"]
+                if key not in provider_config["non_sensitive_credentials"]
+                and key in credential.credentials
+                and key not in credentials
+            ]
             kept = [
                 key
                 for key in get_sealed_credential_keys(credential)
@@ -617,10 +625,10 @@ class UpdateProviderCredentials(graphene.Mutation):
                         f"Re-enter {_credential_labels(kept)} to change "
                         f"{_credential_labels(moved_endpoints)}"
                     )
-                credentials = {
-                    **{key: credential.credentials[key] for key in kept},
-                    **credentials,
-                }
+            credentials = {
+                **{key: credential.credentials[key] for key in omitted},
+                **credentials,
+            }
 
             connection_config = validate_credential_values(
                 credential.provider, credentials, credential.organisation_id
