@@ -79,6 +79,7 @@ from api.views.agents.runtime import (
     client_can_enforce,
     negotiate_client,
     prepare_workflow,
+    record_releases,
     resolve_runtime_capabilities,
     resolve_workflow_config,
 )
@@ -544,6 +545,8 @@ class AgentRuntimeConfigView(AgentRuntimeAPIView):
             return resolve_workflow_config(caller, prepared)
 
         generation, config = _confirmed_config(caller, build)
+        # Not caught: a value whose release cannot be recorded is not sent.
+        record_releases(request, caller, config)
         return Response(
             {
                 "schema_version": SCHEMA_VERSION,

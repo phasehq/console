@@ -54,7 +54,11 @@ _ID_PATTERN = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
 # Event types only the Console writes, which a proxy may not report.
-_CONSOLE_EVENT_TYPES = frozenset({"app_secrets", "credential_resolution_error"})
+_CONSOLE_EVENT_TYPES = frozenset(
+    {"app_secrets", "credential_release", "credential_resolution_error"}
+)
+# So a proxy cannot take an id the Console derives for its own events first.
+_CONSOLE_EVENT_ID_PREFIX = "console-"
 # The detail members the CLI sends, as the parser spells them, by the kind of
 # value each holds. ``rule`` is checked on its own. Any other member is
 # dropped, so an event stores nothing the Console does not know how to read.
@@ -410,6 +414,12 @@ def _validate_event(event, index):
         required=True,
         identifier=True,
     )
+    if event_id.startswith(_CONSOLE_EVENT_ID_PREFIX):
+        _invalid(
+            "event_id uses a prefix only the Console writes.",
+            index=index,
+            field="event_id",
+        )
     grant_id = event.get("grant_id")
     if grant_id is not None:
         grant_id = _string(

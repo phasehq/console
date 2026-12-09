@@ -232,6 +232,17 @@ def test_cli_events_are_stored_once_and_listed_in_the_console(runtime):
 
     assert result.errors is None, result.errors
     assert result.data["agentEvents"]["events"] == [
+        # The Console's own record of the credential the config released.
+        {
+            "method": "",
+            "host": "",
+            "path": "",
+            "statusCode": None,
+            "proxyDecision": "ALLOW",
+            "credentialAction": "aws",
+            "connection": {"name": "AWS connection"},
+            "run": "",
+        },
         {
             "method": "POST",
             "host": "sts.us-east-2.amazonaws.com",
@@ -321,7 +332,9 @@ def test_a_path_is_stored_without_its_query_string():
     assert events[0]["detail"] == {"path": "/x"}
 
 
-@pytest.mark.parametrize("event_type", ["app_secrets", "credential_resolution_error"])
+@pytest.mark.parametrize(
+    "event_type", ["app_secrets", "credential_release", "credential_resolution_error"]
+)
 def test_an_event_type_only_the_console_records_is_refused(event_type):
     with pytest.raises(AgentRuntimeError) as refused:
         validate_event_batch(_parsed_batch(_sts_event(eventType=event_type)))
