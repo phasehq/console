@@ -4,13 +4,15 @@ changes what they saw, and nothing else."""
 import pytest
 from graphql import GraphQLError
 
-from api.utils.agent_app_access import connection_environments
+from api.models import Organisation
+from api.utils.agent_app_access import MAX_ENVIRONMENTS, connection_environments
 from backend.graphene.agents.mutations import UpdateAgentAppConnectionMutation
 
 from .app_secrets import (
     app_connection,
     lab,  # noqa: F401
     member,
+    sse_app,
 )
 from .custom_connections import graphql, info
 
@@ -71,9 +73,46 @@ def test_the_environments_a_save_started_from_are_those_the_member_sees(lab):
 
     _save(editor, connection, [lab.dev, lab.staging], expected=[lab.dev])
 
-    assert {str(lab.dev.id), str(lab.staging.id)} <= set(
-        _ids(connection_environments(connection))
+    assert _ids(connection_environments(connection)) == _ids(
+        [lab.dev, lab.staging, lab.prod]
     )
+
+
+def test_a_save_keeps_the_environments_the_member_cannot_see(lab):
+    connection = app_connection(lab, [lab.dev, lab.staging, lab.prod])
+    editor = member(lab, "dev-staging", app=lab.app, environments=[lab.dev, lab.staging])
+
+    _save(editor, connection, [lab.dev])
+
+    assert _ids(connection_environments(connection)) == _ids([lab.dev, lab.prod])
+
+
+def test_a_member_who_cannot_see_the_app_changes_none_of_its_environments(lab):
+    connection = app_connection(lab, [lab.dev, lab.staging])
+
+    _save(member(lab, "no-app"), connection, [lab.dev])
+
+    assert _ids(connection_environments(connection)) == _ids([lab.dev, lab.staging])
+
+
+def test_the_environments_kept_count_towards_the_limit(lab):
+    lab.organisation.plan = Organisation.ENTERPRISE_PLAN
+    lab.organisation.save(update_fields=["plan"])
+    app, environments = sse_app(
+        lab,
+        name="billing-service",
+        environments=tuple(
+            f"Region {number}" for number in range(MAX_ENVIRONMENTS + 1)
+        ),
+    )
+    seen, unseen = environments[:MAX_ENVIRONMENTS], environments[MAX_ENVIRONMENTS]
+    connection = app_connection(lab, [seen[0], unseen], app=app)
+    editor = member(lab, "regions", app=app, environments=seen)
+
+    with pytest.raises(GraphQLError, match=f"at most {MAX_ENVIRONMENTS}"):
+        _save(editor, connection, seen)
+
+    assert _ids(connection_environments(connection)) == _ids([seen[0], unseen])
 
 
 def test_the_environments_a_save_started_from_can_be_sent_over_graphql(lab):

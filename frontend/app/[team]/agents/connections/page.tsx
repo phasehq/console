@@ -380,7 +380,7 @@ export default function AgentConnectionsPage() {
                                 onOpen={() => refetch()}
                               />
                             )}
-                            {/* Saving its environments would drop the ones the viewer cannot see. */}
+                            {/* The editor cannot show the environments the viewer cannot see. */}
                             {canUpdate &&
                               appSecrets &&
                               !appGone &&

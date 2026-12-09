@@ -47,6 +47,7 @@ from api.utils.agent_access import (
 )
 from api.utils.agent_app_access import (
     DEFAULT_POLICY as DEFAULT_APP_POLICY,
+    MAX_ENVIRONMENTS,
     AppAccessError,
     check_app_connection,
     connection_environments,
@@ -1375,9 +1376,26 @@ class UpdateAgentAppConnectionMutation(graphene.Mutation):
                         "The environments of this Connection changed since you "
                         "opened it. Check them and save again."
                     )
-                environments = resolve_environments(
+                listed = resolve_environments(
                     connection.app, [str(value) for value in environment_ids]
                 )
+                # The list changes only what the member sees; the rest stays covered.
+                environments = sorted(
+                    [
+                        *listed,
+                        *(
+                            environment
+                            for environment in previous
+                            if environment not in seen and environment not in listed
+                        ),
+                    ],
+                    key=lambda environment: (environment.index, environment.name),
+                )
+                if len(environments) > MAX_ENVIRONMENTS:
+                    raise GraphQLError(
+                        f"A Connection can cover at most {MAX_ENVIRONMENTS} "
+                        "environments, including ones you can't access."
+                    )
                 added = [
                     environment
                     for environment in environments

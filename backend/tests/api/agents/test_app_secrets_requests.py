@@ -767,9 +767,16 @@ def test_adding_an_environment_needs_access_to_it(lab):
     put_secret(lab.staging, "K", "v")
     client = token_client(lab)
     assert client.get(secrets_url(lab.app, "Staging")).status_code == 200
-    # Removing an environment needs no access to it.
+    # Removing an environment needs no Secrets permission, only to see it.
     UpdateAgentAppConnectionMutation.mutate(
-        None, info(member(lab, "no-app-removes")), connection_id=connection.id,
+        None,
+        info(
+            member(
+                lab, "no-secrets-removes", app=lab.app,
+                environments=[lab.dev, lab.staging], secrets=(),
+            )
+        ),
+        connection_id=connection.id,
         environment_ids=[lab.dev.id],
     )
     assert client.get(secrets_url(lab.app, "Staging")).status_code == 403
