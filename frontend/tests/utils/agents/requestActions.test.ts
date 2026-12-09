@@ -10,6 +10,7 @@ import {
   editedAllowAction,
   editedContextAction,
   editedRequestAction,
+  overrideLines,
   readAccessRecord,
   readActionReview,
   readActionSnapshot,
@@ -54,6 +55,7 @@ describe('request actions', () => {
       // It carried a definition, but one that cannot be read.
       requested: { name: 'Example', definition: null, definitionUnreadable: true },
       grantedWorkflows: null,
+      overrides: [],
     })
     expect(
       readActionReview({ type: 'agent_connection.remove', title: 'Remove', current: null })
@@ -375,5 +377,206 @@ describe('requests for access, renewals and context', () => {
       })
     ).toEqual({ requestedSeconds: 3600, grantedSeconds: null, expiresAt: null })
     expect(readAccessRecord(null)).toBeNull()
+  })
+})
+
+describe("rules on the Workflow's other Connections that approving overrides", () => {
+  const billing = {
+    connectionId: 'c-2',
+    name: 'Billing API (read-only)',
+    effect: 'block',
+    rule: { class: 'delete' },
+    hosts: [{ match: 'exact', value: 'api.example.com' }],
+  }
+  const satcom = {
+    connectionId: 'c-3',
+    name: 'Satcom production',
+    effect: 'block',
+    classes: ['create', 'update', 'delete'],
+    environments: [{ id: 'env-prd', name: 'Production', envType: 'prod' }],
+    hiddenEnvironmentCount: 0,
+  }
+  const create = (overrides: unknown) =>
+    readActionReview({
+      type: 'agent_connection.create',
+      title: 'Add Connection: Example API',
+      current: null,
+      requested: { name: 'Example API', definition },
+      overrides,
+    })!
+  const appAccess = (overrides: unknown, access = 'read_write', reuses: unknown = null) =>
+    readActionReview({
+      type: 'agent_connection.app_access',
+      title: 'Read and write secrets in orders (Production)',
+      current: reuses,
+      requested: {
+        app: { id: 'app-1', name: 'orders' },
+        environments: [{ id: 'env-prd', name: 'Production', envType: 'prod' }],
+        access,
+      },
+      overrides,
+    })!
+
+  test('reads each rule, and drops what it cannot read', () => {
+    expect(
+      create([
+        billing,
+        satcom,
+        { connectionId: null, name: null },
+        'not an entry',
+        { ...billing, effect: 'allow' },
+        { ...billing, name: '' },
+        { ...billing, rule: { operation: 'ec2:TerminateInstances' } },
+        { ...billing, hosts: [{ match: 'glob', value: '*' }] },
+        { ...satcom, classes: ['admin'] },
+      ]).overrides
+    ).toEqual([
+      {
+        name: 'Billing API (read-only)',
+        effect: 'block',
+        classes: [],
+        environments: [],
+        hiddenEnvironmentCount: 0,
+        rule: { class: 'delete' },
+        hosts: [{ match: 'exact', value: 'api.example.com' }],
+      },
+      {
+        name: 'Satcom production',
+        effect: 'block',
+        classes: ['create', 'update', 'delete'],
+        environments: [{ id: 'env-prd', name: 'Production', envType: 'prod' }],
+        hiddenEnvironmentCount: 0,
+        rule: null,
+        hosts: [],
+      },
+      {
+        name: null,
+        effect: 'block',
+        classes: [],
+        environments: [],
+        hiddenEnvironmentCount: 0,
+        rule: null,
+        hosts: [],
+      },
+    ])
+    expect(create(undefined).overrides).toEqual([])
+    expect(create('nothing').overrides).toEqual([])
+    expect(
+      readActionReview({ type: 'agent_connection.remove', current: null, overrides: [billing] })
+    ).not.toHaveProperty('overrides')
+  })
+
+  test('says what a new Connection gets around, and nothing when there is nothing', () => {
+    expect(overrideLines(create([billing]))).toEqual([
+      'Approving this overrides a block: Billing API (read-only) blocks delete calls on api.example.com. The new Connection has no access rules.',
+    ])
+    expect(
+      overrideLines(
+        create([
+          {
+            ...billing,
+            effect: 'ask',
+            rule: { match: { methods: ['POST', 'PUT'], path: '/admin/*' } },
+            hosts: [{ match: 'suffix', value: '.example.com' }],
+          },
+          { ...billing, rule: null },
+        ])
+      )
+    ).toEqual([
+      'Approving this overrides an ask: Billing API (read-only) asks before POST and PUT calls to /admin/* on *.example.com. The new Connection has no access rules.',
+      'Approving this overrides a block: Billing API (read-only) blocks every call by default on api.example.com. The new Connection has no access rules.',
+    ])
+    expect(overrideLines(create([]))).toEqual([])
+  })
+
+  test('an update says its own rules are all that apply to calls through it', () => {
+    const review = readActionReview({
+      type: 'agent_connection.update',
+      current: { name: 'Example API', definition },
+      requested: { name: 'Example API', definition },
+      overrides: [billing],
+    })!
+    expect(overrideLines(review)).toEqual([
+      'Approving this overrides a block: Billing API (read-only) blocks delete calls on api.example.com. Calls through Example API follow only its own access rules.',
+    ])
+  })
+
+  test('a Connection the viewer may not see is mentioned once, and not named', () => {
+    expect(
+      overrideLines(
+        create([
+          { connectionId: null, name: null },
+          { connectionId: null, name: null },
+        ])
+      )
+    ).toEqual(["Approving this overrides a restriction on a Connection you can't access."])
+  })
+
+  test('app access is set against the level, and only an Ask that the level allows counts', () => {
+    expect(overrideLines(appAccess([satcom]))).toEqual([
+      'Approving this overrides a block: Satcom production blocks writes on Production. The new Connection allows them.',
+    ])
+    expect(overrideLines(appAccess([satcom], 'read'))).toEqual([
+      'Approving this overrides a block: Satcom production blocks writes on Production. The new Connection asks before them.',
+    ])
+    const asking = { ...satcom, effect: 'ask' }
+    expect(overrideLines(appAccess([asking], 'read'))).toEqual([])
+    expect(overrideLines(appAccess([asking]))).toEqual([
+      'Approving this overrides an ask: Satcom production asks before writes on Production. The new Connection allows them.',
+    ])
+    const everything = { ...satcom, classes: ['read', 'create', 'update', 'delete'] }
+    expect(overrideLines(appAccess([everything], 'read'))).toEqual([
+      'Approving this overrides a block: Satcom production blocks reads on Production. The new Connection allows them.',
+      'Approving this overrides a block: Satcom production blocks writes on Production. The new Connection asks before them.',
+    ])
+    expect(overrideLines(appAccess([{ ...satcom, classes: ['create', 'delete'] }]))).toEqual([
+      'Approving this overrides a block: Satcom production blocks creates and deletes on Production. The new Connection allows them.',
+    ])
+  })
+
+  test('app access names the Connection it reuses, and counts environments the viewer cannot see', () => {
+    const hidden = {
+      ...satcom,
+      environments: [{ id: 'env-dev', name: 'Development', envType: 'dev' }],
+      hiddenEnvironmentCount: 2,
+    }
+    const reuses = { connectionId: 'c-1', name: 'orders secrets', policy: {} }
+    expect(overrideLines(appAccess([hidden], 'read_write', reuses))).toEqual([
+      "Approving this overrides a block: Satcom production blocks writes on Development and 2 more you can't access. orders secrets allows them.",
+    ])
+    expect(
+      overrideLines(appAccess([{ ...hidden, environments: [], hiddenEnvironmentCount: 1 }]))
+    ).toEqual([
+      "Approving this overrides a block: Satcom production blocks writes on 1 environment you can't access. The new Connection allows them.",
+    ])
+  })
+
+  test("the reviewer's choice decides the level and which environments count", () => {
+    const review = appAccess([satcom], 'read', {
+      connectionId: 'c-1',
+      name: 'orders secrets',
+      policy: {},
+    })
+    expect(
+      overrideLines(review, { access: 'read_write', environmentIds: ['env-prd'], narrowed: false })
+    ).toEqual([
+      'Approving this overrides a block: Satcom production blocks writes on Production. orders secrets allows them.',
+    ])
+    expect(
+      overrideLines(review, { access: 'read_write', environmentIds: ['env-prd'], narrowed: true })
+    ).toEqual([
+      'Approving this overrides a block: Satcom production blocks writes on Production. The new Connection allows them.',
+    ])
+    expect(
+      overrideLines(review, { access: 'read_write', environmentIds: ['env-dev'], narrowed: true })
+    ).toEqual([])
+    // Approving covers only the environments the reviewer can see.
+    expect(
+      overrideLines(appAccess([{ ...satcom, environments: [], hiddenEnvironmentCount: 1 }]), {
+        access: 'read_write',
+        environmentIds: ['env-prd'],
+        narrowed: false,
+      })
+    ).toEqual([])
   })
 })

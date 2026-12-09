@@ -4,6 +4,7 @@
  */
 
 import {
+  describeHttpHost,
   isCustomConnection,
   parseHttpDefinition,
   type HttpDefinition,
@@ -21,7 +22,9 @@ import {
 } from '@/utils/agents/accessPolicy'
 import {
   APP_CLASSES,
+  WRITE_CLASSES,
   isAppConnection,
+  listWords,
   readAppRef,
   readAppVisibility,
   readEnvironmentRefs,
@@ -123,6 +126,17 @@ export type GrantedWorkflows = {
   hiddenCount: number
 }
 
+/** `name` is null when the viewer may not see that Connection. */
+export type OverriddenRule = {
+  name: string | null
+  effect: 'block' | 'ask'
+  classes: AppClass[]
+  environments: EnvironmentRef[]
+  hiddenEnvironmentCount: number
+  rule: AllowTarget | null
+  hosts: AllowHost[]
+}
+
 export type ActionReview = {
   type: RequestActionType
   title: string
@@ -131,6 +145,7 @@ export type ActionReview = {
   requested: ReviewSnapshot | null
   /** On an update: every Workflow the change reaches; null when not shown to the viewer. */
   grantedWorkflows?: GrantedWorkflows | null
+  overrides?: OverriddenRule[]
   allow?: AllowReview
   renew?: RenewReview
   context?: ContextReview
@@ -293,6 +308,31 @@ const readGrantedWorkflows = (current: unknown): GrantedWorkflows | null =>
       }
     : null
 
+const readOverrides = (value: unknown): OverriddenRule[] =>
+  Array.isArray(value)
+    ? value.flatMap((entry): OverriddenRule[] => {
+        if (!isRecord(entry)) return []
+        const withheld = entry.name === null
+        if (!withheld && (typeof entry.name !== 'string' || !entry.name)) return []
+        const rule = isRecord(entry.rule) ? readAllowTarget(entry.rule) : null
+        const read: OverriddenRule = {
+          name: withheld ? null : (entry.name as string),
+          effect: entry.effect === 'ask' ? 'ask' : 'block',
+          classes: readAppClasses(entry),
+          environments: readEnvironmentRefs(entry.environments),
+          hiddenEnvironmentCount: readAppVisibility(entry).hiddenEnvironmentCount,
+          rule,
+          hosts: readAllowHosts(entry.hosts) ?? [],
+        }
+        if (withheld) return [read]
+        const known =
+          (entry.effect === 'block' || entry.effect === 'ask') &&
+          (read.classes.length > 0 || read.hosts.length > 0) &&
+          (!rule || !!rule.class || !!rule.match)
+        return known ? [read] : []
+      })
+    : []
+
 const readContextReview = (value: Record<string, unknown>): ContextReview => {
   const text = (side: unknown) =>
     isRecord(side) && typeof side.markdown === 'string' ? side.markdown : ''
@@ -329,11 +369,110 @@ export const readActionReview = (value: unknown): ActionReview | null => {
     ...(type === REQUEST_ACTION_TYPES.update
       ? { grantedWorkflows: readGrantedWorkflows(value.current) }
       : {}),
+    ...(type === REQUEST_ACTION_TYPES.create ||
+    type === REQUEST_ACTION_TYPES.update ||
+    type === REQUEST_ACTION_TYPES.appAccess
+      ? { overrides: readOverrides(value.overrides) }
+      : {}),
     ...(type === REQUEST_ACTION_TYPES.allow ? { allow: readAllowReview(value) } : {}),
     ...(type === REQUEST_ACTION_TYPES.renew ? { renew: readRenewReview(value) } : {}),
     ...(type === REQUEST_ACTION_TYPES.contextUpdate ? { context: readContextReview(value) } : {}),
     ...(type === REQUEST_ACTION_TYPES.appAccess ? { appAccess: readAppAccessReview(value) } : {}),
   }
+}
+
+const CLASS_NOUNS: Record<AppClass, string> = {
+  read: 'reads',
+  create: 'creates',
+  update: 'updates',
+  delete: 'deletes',
+}
+
+const classNouns = (classes: readonly AppClass[]): string => {
+  const writes = WRITE_CLASSES.every((name) => classes.includes(name))
+  return listWords([
+    ...APP_CLASSES.filter(
+      (name) => classes.includes(name) && !(writes && WRITE_CLASSES.includes(name))
+    ).map((name) => CLASS_NOUNS[name]),
+    ...(writes ? ['writes'] : []),
+  ])
+}
+
+/** "delete calls", "POST calls to /admin/*", and the default as "every call by default". */
+const ruleCalls = (rule: AllowTarget | null): string => {
+  if (!rule) return 'every call by default'
+  if (rule.class) return `${rule.class} calls`
+  const methods = rule.match?.methods?.length ? `${listWords(rule.match.methods)} calls` : 'calls'
+  return rule.match?.path ? `${methods} to ${rule.match.path}` : methods
+}
+
+const withHiddenEnvironments = (names: string[], hidden: number): string =>
+  listWords(
+    hidden > 0
+      ? [
+          ...names,
+          names.length
+            ? `${hidden} more you can't access`
+            : `${hidden} environment${hidden === 1 ? '' : 's'} you can't access`,
+        ]
+      : names
+  )
+
+export type AppAccessChoice = {
+  access: AppAccessLevel
+  environmentIds: string[]
+  /** Whether fewer environments are approved than asked for: the Connection reused may differ. */
+  narrowed: boolean
+}
+
+/** With a `choice`, only the level picked and the environments still ticked count. */
+export const overrideLines = (review: ActionReview, choice?: AppAccessChoice): string[] => {
+  const lines = new Set<string>()
+  const access = choice?.access ?? review.appAccess?.access ?? 'read'
+  // What the approved grant does with each class: it allows reads, and writes at Read and write.
+  const granted = (name: AppClass) => (name === 'read' || access === 'read_write' ? 'allow' : 'ask')
+  const target = (!choice?.narrowed && review.appAccess?.reuses?.name) || 'The new Connection'
+  for (const entry of review.overrides ?? []) {
+    if (entry.name === null) {
+      lines.add("Approving this overrides a restriction on a Connection you can't access.")
+      continue
+    }
+    const lead = `Approving this overrides ${entry.effect === 'block' ? 'a block' : 'an ask'}: ${
+      entry.name
+    } ${entry.effect === 'block' ? 'blocks' : 'asks before'}`
+    if (entry.classes.length) {
+      const environments = choice
+        ? entry.environments.filter((environment) => choice.environmentIds.includes(environment.id))
+        : entry.environments
+      // Approving covers only the environments the reviewer can access.
+      const hidden = choice ? 0 : entry.hiddenEnvironmentCount
+      if (environments.length === 0 && hidden === 0) continue
+      const where = withHiddenEnvironments(
+        environments.map((environment) => environment.name),
+        hidden
+      )
+      for (const effect of ['allow', 'ask'] as const) {
+        const classes = entry.classes.filter(
+          (name) => granted(name) === effect && (entry.effect === 'block' || effect === 'allow')
+        )
+        if (classes.length)
+          lines.add(
+            `${lead} ${classNouns(classes)} on ${where}. ${target} ${
+              effect === 'allow' ? 'allows them' : 'asks before them'
+            }.`
+          )
+      }
+    } else {
+      const after =
+        review.type === REQUEST_ACTION_TYPES.update
+          ? `Calls through ${review.current?.name || 'this Connection'} follow only its own access rules.`
+          : 'The new Connection has no access rules.'
+      lines.add(
+        `${lead} ${ruleCalls(entry.rule)} on ${listWords(entry.hosts.map(describeHttpHost))}. ${after}`
+      )
+    }
+  }
+  return Array.from(lines)
 }
 
 /** What an action as filed or as applied asks for, for a summary. */

@@ -99,6 +99,20 @@ export function AllowHostsWarning({ hosts }: { hosts: AllowReview['hosts'] }) {
   )
 }
 
+/** Rules on the Workflow's other Connections that approving gets around, one sentence each. */
+export function OverrideWarning({ lines }: { lines: string[] }) {
+  if (lines.length === 0) return null
+  return (
+    <Alert variant="warning" icon size="sm">
+      <div className="min-w-0 space-y-1 text-xs">
+        {lines.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+      </div>
+    </Alert>
+  )
+}
+
 /** The rule an allow request would add, with what it does and does not do. */
 export function AllowDetails({
   review,

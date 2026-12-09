@@ -1752,6 +1752,7 @@ def test_the_queue_holds_the_pending_requests_of_every_agent(space):
             "name": "Example API",
             "definition": bearer_definition(host="api.other.example"),
         },
+        "overrides": [],
     }
     assert reviewed["connection"]["definition"] == bearer_definition(path="/v1/*")
     # A request without an action still gets a title to list it under.

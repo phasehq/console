@@ -4,6 +4,7 @@ A request can only name a Connection its Workflow is granted, and never carries 
 the approver enters one where needed.
 """
 
+from collections.abc import Mapping
 from contextlib import contextmanager
 import hashlib
 import json
@@ -25,16 +26,20 @@ from api.utils.agent_access import (
     granted_duration,
 )
 from api.utils.agent_config import (
+    APP_SERVICE_TYPE,
     HTTP_SERVICE_TYPE,
     ConfigRegistryError,
     PresetError,
     expand_preset,
+    get_config_registry,
     is_app_service,
     is_custom_service,
     upgrade_definition,
     validate_definition,
 )
+from api.utils.agent_config.access_policy import full_policy
 from api.utils.agent_config.http_definition import bound_hosts, secret_field_names
+from api.utils.agent_config.registry import host_rules_overlap
 from api.utils.agent_connection_values import (
     SealedValueError,
     activate_custom_connection,
@@ -268,6 +273,120 @@ def _granted_workflows(connection, member):
     return {"workflows": shown, "hiddenWorkflowCount": len(grants) - len(shown)}
 
 
+# What a viewer who may not read Connections is told of a rule approving gets around.
+_WITHHELD_OVERRIDE = {"connectionId": None, "name": None}
+
+
+def _may_read_connections(member):
+    return member is not None and role_has_permission(
+        member.role, "read", "AgentConnections"
+    )
+
+
+def _host_rules(hosts):
+    """Read for shape only, so a rule a newer check refuses still counts."""
+
+    if not isinstance(hosts, list):
+        return []
+    return [
+        {"match": rule["match"], "value": rule["value"].lower().rstrip(".")}
+        for rule in hosts
+        if isinstance(rule, Mapping)
+        and rule.get("match") in ("exact", "suffix")
+        and isinstance(rule.get("value"), str)
+        and rule["value"]
+    ]
+
+
+def _stored_hosts(connection):
+    config = connection.config if isinstance(connection.config, Mapping) else {}
+    if "hosts" in config or is_custom_service(connection.service_type):
+        return _host_rules(config.get("hosts"))
+    try:
+        service = get_config_registry().get_service(connection.service_type)
+    except ConfigRegistryError:
+        return []
+    return _host_rules(service["hosts"])
+
+
+def _shared_host(left, right):
+    """The names two overlapping host rules both take in, as the narrower rule."""
+
+    if left["match"] == "exact":
+        return left
+    if right["match"] == "exact":
+        return right
+    return left if len(left["value"]) >= len(right["value"]) else right
+
+
+def _restrictions(policy):
+    """Block and Ask rules as ``(rule, effect)``; rule None is the default."""
+
+    policy = full_policy(policy if isinstance(policy, Mapping) else None)
+    found = [
+        (
+            {key: rule[key] for key in ("class", "match") if key in rule},
+            rule["effect"],
+        )
+        for rule in policy["rules"]
+        if isinstance(rule, Mapping)
+        and rule.get("effect") in ("block", "ask")
+        and ("class" in rule or "match" in rule)
+    ]
+    if policy["default"] in ("block", "ask"):
+        found.append((None, policy["default"]))
+    return found
+
+
+def _http_overrides(request, hosts, member, exclude=None):
+    """The Agent picks a call's Connection, so another's rules are not met."""
+
+    hosts = _host_rules(hosts)
+    if not hosts or request.status != AgentRequest.PENDING:
+        return []
+    grants = (
+        AgentWorkflowGrant.objects.active()
+        .filter(
+            workflow_id=request.workflow_id,
+            organisation_id=request.organisation_id,
+            connection__deleted_at__isnull=True,
+            connection__state=AgentConnection.ACTIVE,
+        )
+        .exclude(connection__service_type=APP_SERVICE_TYPE)
+        .select_related("connection")
+        .order_by("connection__name", "connection_id")
+    )
+    if exclude is not None:
+        grants = grants.exclude(connection_id=exclude.id)
+    found = []
+    for grant in grants:
+        connection = grant.connection
+        restrictions = _restrictions(connection.policy)
+        if not restrictions:
+            continue
+        shared = []
+        for own in _stored_hosts(connection):
+            for asked in hosts:
+                where = _shared_host(asked, own)
+                if host_rules_overlap(asked, own) and where not in shared:
+                    shared.append(where)
+        if not shared:
+            continue
+        found.extend(
+            {
+                "connectionId": str(connection.id),
+                "name": connection.name,
+                "effect": effect,
+                "rule": rule,
+                "hosts": list(shared),
+            }
+            for rule, effect in restrictions
+        )
+    if found and not _may_read_connections(member):
+        return [dict(_WITHHELD_OVERRIDE)]
+    return found
+
+
 def _require(member, action, resource="AgentConnections"):
     if member is None or not role_has_permission(member.role, action, resource):
         raise ActionError(
@@ -485,6 +604,10 @@ class CreateConnection(ActionHandler):
                 "definition": action["definition"],
                 "durationSeconds": request.duration_seconds,
             },
+            # A new Connection starts with no access rules.
+            "overrides": _http_overrides(
+                request, (action.get("definition") or {}).get("hosts"), member
+            ),
         }
 
     def current(self, request):
@@ -570,6 +693,7 @@ class UpdateConnection(ActionHandler):
                 "requiresSecret": False,
                 "current": None,
                 "requested": None,
+                "overrides": [],
             }
         requested = self._requested(action, current)
         before, after = current.get("definition"), requested["definition"]
@@ -599,12 +723,26 @@ class UpdateConnection(ActionHandler):
             title = f"Rename {current['name']}"
         # The change reaches every Workflow granted the Connection, not only this one.
         current.update(_granted_workflows(request.connection, member))
+        added = []
+        if action.get("definition") is not None:
+            reached = {
+                (rule["match"], rule["value"])
+                for rule in _stored_hosts(request.connection)
+            }
+            added = [
+                rule
+                for rule in _host_rules(action["definition"].get("hosts"))
+                if (rule["match"], rule["value"]) not in reached
+            ]
         return {
             "type": self.type,
             "title": fit_title(title),
             "requiresSecret": rebound,
             "current": current,
             "requested": requested,
+            "overrides": _http_overrides(
+                request, added, member, exclude=request.connection
+            ),
         }
 
     def current(self, request):

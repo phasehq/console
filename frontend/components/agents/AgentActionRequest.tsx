@@ -30,6 +30,7 @@ import {
   AllowDetails,
   AppAccessDetails,
   ContextDetails,
+  OverrideWarning,
   RenewDetails,
 } from '@/components/agents/AgentRequestActionDetails'
 import { EnvironmentChecklist, environmentsProblem } from '@/components/agents/EnvironmentChecklist'
@@ -91,6 +92,7 @@ import {
   editedAppAccessAction,
   editedContextAction,
   editedRequestAction,
+  overrideLines,
   readAccessRecord,
   readAllowTarget,
   readActionReview,
@@ -427,6 +429,7 @@ export function AgentActionReview({ request }: { request: AgentActionRequest }) 
           Approving this asks you for the secret. Agents never set one.
         </p>
       )}
+      {review && <OverrideWarning lines={overrideLines(review)} />}
     </section>
   )
 }
@@ -679,6 +682,19 @@ export function AgentActionApproveDialog({
     !!review?.appAccess &&
     (accessLevel !== review.appAccess.access ||
       environmentIds.length !== requestedEnvironmentIds.length)
+  const overrides = review
+    ? overrideLines(
+        review,
+        isAppAccess
+          ? {
+              access: accessLevel,
+              environmentIds,
+              narrowed:
+                partialAppAccess || environmentIds.length !== requestedEnvironmentIds.length,
+            }
+          : undefined
+      )
+    : []
   const missingTarget =
     !review ||
     ((isUpdate || isSecretUpdate) && !current) ||
@@ -1165,6 +1181,7 @@ export function AgentActionApproveDialog({
           </div>
         )}
         {partialAppAccess && <p className="text-xs text-neutral-500">{PARTIAL_APPROVAL_LINE}</p>}
+        <OverrideWarning lines={overrides} />
         <div className="flex justify-end">
           <Button
             type="button"

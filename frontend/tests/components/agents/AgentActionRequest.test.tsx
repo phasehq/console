@@ -174,6 +174,21 @@ describe('reviewing a request that carries an action', () => {
     { name: 'Default', agentName: 'Deploy Agent' },
     { name: 'Nightly', agentName: 'Ops Agent' },
   ]
+  const overriding = (request: AgentActionRequest, overrides: unknown[]): AgentActionRequest => ({
+    ...request,
+    actionReview: { ...(request.actionReview as object), overrides },
+  })
+  const billing = {
+    connectionId: 'connection-2',
+    name: 'Billing API (read-only)',
+    effect: 'block',
+    rule: { class: 'delete' },
+    hosts: [{ match: 'exact', value: 'api.example.com' }],
+  }
+  const OVERRIDES_BLOCK =
+    'Approving this overrides a block: Billing API (read-only) blocks delete calls on api.example.com. The new Connection has no access rules.'
+  const paragraph = (text: string) =>
+    Array.from(container.querySelectorAll('p')).find((element) => element.textContent === text)
   const targetRequest = (type: string, requiresSecret: boolean): AgentActionRequest => ({
     ...base,
     title: type.endsWith('remove') ? 'Remove Example API from Default' : 'Update the secret',
@@ -398,6 +413,42 @@ describe('reviewing a request that carries an action', () => {
     await open(updateRequest(noPath, false))
 
     expect(container.textContent).not.toContain('This change applies to every Workflow')
+  })
+
+  test('a new Connection that gets around a rule on another says so above Approve', async () => {
+    await open(overriding(createRequest(), [billing]))
+
+    const warning = paragraph(OVERRIDES_BLOCK)!
+    expect(warning).toBeDefined()
+    expect(
+      warning.compareDocumentPosition(buttonNamed(container, 'Approve and create')!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    // It warns; approving stays possible once the secret is entered.
+    await type(secretInputs()[0], SECRET)
+    expect(buttonNamed(container, 'Approve and create')!.disabled).toBe(false)
+  })
+
+  test('an update that gets around a rule on another says calls through it follow its own', async () => {
+    await open(overriding(updateRequest(otherHost, true), [{ ...billing, effect: 'ask' }]))
+
+    expect(container.textContent).toContain(
+      'Approving this overrides an ask: Billing API (read-only) asks before delete calls on api.example.com. Calls through Example API follow only its own access rules.'
+    )
+  })
+
+  test('a rule on a Connection the viewer cannot see is mentioned without its name', async () => {
+    await open(overriding(createRequest(), [{ connectionId: null, name: null }]))
+
+    expect(container.textContent).toContain(
+      "Approving this overrides a restriction on a Connection you can't access."
+    )
+  })
+
+  test('nothing to override, no warning', async () => {
+    await open(overriding(createRequest(), []))
+
+    expect(container.textContent).not.toContain('Approving this overrides')
   })
 
   test('a new path asks for the secret, since the Agent reads it, and says so', async () => {
@@ -654,6 +705,14 @@ describe('reviewing a request that carries an action', () => {
       expect(hosts).toContain('+Added: api.example.org/v1/*')
       expect(hosts).toContain('−Removed: api.example.com/v1/*')
       expect(container.textContent).toContain('Approving this asks you for the secret.')
+    })
+
+    test('a pending request that gets around a rule on another Connection warns', async () => {
+      await show(overriding(createRequest(), [billing]))
+
+      expect(container.querySelector('section')!.textContent).toContain(OVERRIDES_BLOCK)
+      await show(createRequest())
+      expect(container.textContent).not.toContain('Approving this overrides')
     })
 
     test('a pending change names the Workflows it reaches', async () => {
