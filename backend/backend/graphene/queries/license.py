@@ -1,11 +1,11 @@
-from django.conf import settings
 from api.models import ActivatedPhaseLicense
 from graphql import GraphQLError
 from api.utils.access.permissions import user_is_org_member
+from ee.licensing.utils import get_instance_license
 
 
 def resolve_license(root, info):
-    return settings.PHASE_LICENSE
+    return get_instance_license()
 
 
 def resolve_organisation_license(root, info, organisation_id):

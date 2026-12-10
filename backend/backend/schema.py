@@ -151,6 +151,7 @@ from ee.billing.graphene.mutations.stripe import (
     SetDefaultPaymentMethodMutation,
     MigratePricingMutation,
 )
+from ee.licensing.graphene.mutations import ActivateLicenseMutation
 from .graphene.mutations.lockbox import CreateLockboxMutation
 from .graphene.queries.syncing import (
     resolve_aws_secret_manager_secrets,
@@ -1673,6 +1674,7 @@ class Mutation(graphene.ObjectType):
     create_setup_intent = CreateSetupIntentMutation.Field()
     set_default_payment_method = SetDefaultPaymentMethodMutation.Field()
     migrate_pricing = MigratePricingMutation.Field()
+    activate_license = ActivateLicenseMutation.Field()
 
     # Dynamic Secrets
     create_aws_dynamic_secret = CreateAWSDynamicSecretMutation.Field()

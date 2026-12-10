@@ -50,6 +50,22 @@ def verify_signature(public_key_hex, license_str):
     return None
 
 
+def verify_license(license_str):
+    """Check a license against every key. Returns (is_valid, license), where
+    an expired license is not valid, or None if no key signed it."""
+    try:
+        parse_license_format(license_str)
+    except ValueError:
+        return None
+
+    for key in VERIFIER_KEYS:
+        result = verify_signature(key, license_str)
+        if result is not None:
+            return result
+
+    return None
+
+
 def check_license(license_str):
     if license_str is None:
         return None

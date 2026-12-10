@@ -1,0 +1,14 @@
+mutation ActivateLicenseOp($organisationId: ID!, $license: String!) {
+  activateLicense(organisationId: $organisationId, license: $license) {
+    license {
+      id
+      customerName
+      issuedAt
+      expiresAt
+      activatedAt
+      plan
+      seats
+      tokens
+    }
+  }
+}
