@@ -73,7 +73,7 @@ type Query {
   testVaultCreds(credentialId: ID): Boolean
   testNomadCreds(credentialId: ID): Boolean
   validateAwsAssumeRoleAuth: AWSValidationResultType
-  validateAwsAssumeRoleCredentials(roleArn: String!, region: String, externalId: String): AWSValidationResultType
+  validateAwsAssumeRoleCredentials(organisationId: ID!, roleArn: String!, externalId: String!, region: String): AWSValidationResultType
   stripeCheckoutDetails(stripeSessionId: String!, organisationId: ID!): StripeCheckoutDetails
   stripeSubscriptionDetails(organisationId: ID): StripeSubscriptionDetails
   organisationHasPendingInvoices(organisationId: ID!): Boolean
@@ -1319,6 +1319,7 @@ type GCPSecretType {
 type AWSValidationResultType {
   valid: Boolean!
   message: String!
+  warning: String
   method: String
   error: String
   assumedRoleArn: String
@@ -1945,6 +1946,14 @@ type Mutation {
   createVercelSync(credentialId: ID, envId: ID, environment: String, path: String, projectId: String, projectName: String, secretType: String, teamId: String, teamName: String): CreateVercelSync
   createRenderSync(credentialId: ID, envId: ID, path: String, resourceId: String, resourceName: String, resourceType: RenderResourceType, secretFileName: String): CreateRenderSync
   createAzureKeyVaultSync(credentialId: ID, envId: ID, path: String, secretName: String, syncMode: String, vaultUri: String): CreateAzureKeyVaultSync
+
+  """
+  Mint the external ID for a new AWS assume-role credential, or a new one
+  for an existing credential. Nothing is stored here: the ID comes back with
+  createProviderCredentials or updateProviderCredentials, which only accept
+  one made here for the same organisation.
+  """
+  generateAwsExternalId(organisationId: ID!): GenerateAWSExternalId
 
   """
   Mint the signing identity for a new Google Cloud credential.
@@ -2641,6 +2650,16 @@ enum RenderResourceType {
 
 type CreateAzureKeyVaultSync {
   sync: EnvironmentSyncType
+}
+
+"""
+Mint the external ID for a new AWS assume-role credential, or a new one
+for an existing credential. Nothing is stored here: the ID comes back with
+createProviderCredentials or updateProviderCredentials, which only accept
+one made here for the same organisation.
+"""
+type GenerateAWSExternalId {
+  externalId: String
 }
 
 """

@@ -1,7 +1,9 @@
 import pytest
 from unittest.mock import patch, MagicMock
 from api.tasks.syncing import (
+    perform_aws_sm_sync,
     perform_gitlab_sync,
+    sync_aws_secrets,
     sync_gitlab_secrets,
     trigger_syncs_for_referencing_envs,
     detect_and_trigger_referencing_syncs,
@@ -571,3 +573,62 @@ def test_batch_job_does_nothing_when_none_is_live(mock_get_model, mock_trigger):
     detect_and_trigger_referencing_syncs_for(["env-1"])
 
     mock_trigger.assert_not_called()
+
+
+# --- AWS Secrets Manager sync job ---
+
+
+@patch("api.tasks.syncing.handle_sync_event")
+@patch("api.tasks.syncing.get_aws_assume_role_credentials")
+def test_aws_sync_assumes_the_stored_role_with_its_external_id(
+    mock_read_stored_role, mock_handle
+):
+    sync = MagicMock()
+    sync.options = {"secret_name": "app/prod"}
+    sync.authentication.provider = "aws_assume_role"
+    mock_read_stored_role.return_value = {
+        "role_arn": "arn:aws:iam::123456789012:role/phase-integration",
+        "region": "eu-west-1",
+        "external_id": "stored-external-id",
+    }
+
+    perform_aws_sm_sync(sync)
+
+    mock_read_stored_role.assert_called_once_with(sync.authentication)
+    mock_handle.assert_called_once_with(
+        sync,
+        sync_aws_secrets,
+        "eu-west-1",
+        "app/prod",
+        None,
+        None,
+        None,
+        None,
+        "arn:aws:iam::123456789012:role/phase-integration",
+        "stored-external-id",
+    )
+
+
+@patch("api.tasks.syncing.handle_sync_event")
+@patch("api.tasks.syncing.get_aws_secrets_manager_credentials")
+@patch("api.tasks.syncing.get_aws_assume_role_credentials")
+def test_aws_sync_only_assumes_a_role_for_an_assume_role_credential(
+    mock_read_stored_role, mock_read_access_keys, mock_handle
+):
+    """Which fields a credential holds is up to the client: a role ARN saved
+    under another provider is never assumed."""
+    sync = MagicMock()
+    sync.options = {"secret_name": "app/prod"}
+    sync.authentication.provider = "aws"
+    sync.authentication.credentials = {"role_arn": "enc", "external_id": "enc"}
+    mock_read_access_keys.return_value = {
+        "access_key_id": "AKIAEXAMPLE",
+        "secret_access_key": "secret",
+        "region": "eu-west-1",
+    }
+
+    perform_aws_sm_sync(sync)
+
+    mock_read_stored_role.assert_not_called()
+    assert mock_handle.call_args.args[-2:] == (None, None)
+

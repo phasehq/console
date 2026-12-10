@@ -42,8 +42,8 @@ class Providers:
     AWS_ASSUME_ROLE = {
         "id": "aws_assume_role",
         "name": "AWS Assume Role",
-        "expected_credentials": ["role_arn", "region"],
-        "optional_credentials": ["external_id"],
+        "expected_credentials": ["role_arn", "region", "external_id"],
+        "optional_credentials": [],
         "auth_scheme": "token",
     }
 

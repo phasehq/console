@@ -3,7 +3,8 @@ import GetSavedCredentials from '@/graphql/queries/syncing/getSavedCredentials.g
 import SaveNewProviderCreds from '@/graphql/mutations/syncing/saveNewProviderCreds.gql'
 import ValidateAWSAssumeRoleAuth from '@/graphql/queries/syncing/aws/validateAssumeRoleAuth.gql'
 import ValidateAWSAssumeRoleCredentials from '@/graphql/queries/syncing/aws/validateAssumeRoleCredentials.gql'
-import { useState, useEffect, useContext, Fragment, useCallback } from 'react'
+import GenerateAwsExternalId from '@/graphql/mutations/syncing/aws/generateAwsExternalId.gql'
+import { useState, useEffect, useContext, Fragment } from 'react'
 import { Button } from '../../common/Button'
 import { useMutation, useLazyQuery } from '@apollo/client'
 import { Input } from '../../common/Input'
@@ -12,12 +13,13 @@ import { toast } from 'react-toastify'
 import { encryptProviderCredentials } from '@/utils/syncing/general'
 import { ProviderIcon } from '../ProviderIcon'
 import { AWSRegionPicker } from './AWSRegionPicker'
+import { AWSExternalIdField } from './AWSExternalIdField'
+import { isCloudHosted } from '@/utils/appConfig'
 import { awsRegions } from '@/utils/syncing/aws'
 import Link from 'next/link'
 import { Tab } from '@headlessui/react'
 import clsx from 'clsx'
 import { Alert } from '../../common/Alert'
-import _sodium from 'libsodium-wrappers-sumo'
 import { MdMenuBook } from 'react-icons/md'
 
 interface CredentialState {
@@ -27,9 +29,10 @@ interface CredentialState {
 interface ValidationResult {
   valid: boolean
   message: string
+  warning?: string | null
   method?: string
   error?: string
-  assumedRoleArn?: string
+  assumedRoleArn?: string | null
 }
 
 export const SetupAWSAuth = (props: {
@@ -46,42 +49,51 @@ export const SetupAWSAuth = (props: {
   const [authValidation, setAuthValidation] = useState<ValidationResult | null>(null)
   const [credentialsValidation, setCredentialsValidation] = useState<ValidationResult | null>(null)
 
+  // null until Phase has generated one
+  const [externalId, setExternalId] = useState<string | null>(null)
+  const [generationError, setGenerationError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
   const [saveNewCreds] = useMutation(SaveNewProviderCreds)
+  const [generateExternalId] = useMutation(GenerateAwsExternalId)
   const [validateAuth] = useLazyQuery(ValidateAWSAssumeRoleAuth)
   const [validateCredentials] = useLazyQuery(ValidateAWSAssumeRoleCredentials)
 
-  const validateAssumeRoleCredentials = useCallback(async () => {
-    if (!credentials['role_arn'] || credentials['role_arn'].trim() === '') {
-      setCredentialsValidation(null)
-      return
-    }
+  useEffect(() => {
+    if (!organisation) return
+    generateExternalId({ variables: { organisationId: organisation.id } })
+      .then(({ data }) => setExternalId(data?.generateAwsExternalId?.externalId ?? null))
+      .catch((error) => setGenerationError(error.message))
+    // One ID per visit to this form: it has to go into the role's trust
+    // policy before the credential is saved.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [organisation?.id])
 
+  const validateAssumeRoleCredentials = async (): Promise<ValidationResult> => {
     try {
-      const { data } = await validateCredentials({
+      const { data, error } = await validateCredentials({
         variables: {
-          roleArn: credentials['role_arn'],
+          organisationId: organisation!.id,
+          roleArn: (credentials['role_arn'] || '').trim(),
+          externalId,
           region: credentials['region'],
-          externalId: credentials['external_id'] || null
         },
-        fetchPolicy: 'network-only'
+        fetchPolicy: 'network-only',
       })
-      if (data?.validateAwsAssumeRoleCredentials) {
-        setCredentialsValidation(data.validateAwsAssumeRoleCredentials)
-      } else {
-        setCredentialsValidation({
+      if (error) throw error
+      return (
+        data?.validateAwsAssumeRoleCredentials ?? {
           valid: false,
-          message: 'Validation query did not return expected data.',
-          error: 'Empty or malformed response from validateAwsAssumeRoleCredentials query'
-        });
-      }
+          message: 'Could not check this role.',
+        }
+      )
     } catch (error) {
-      setCredentialsValidation({
+      return {
         valid: false,
-        message: 'Failed to validate role credentials',
-        error: error instanceof Error ? error.message : String(error)
-      })
+        message: error instanceof Error ? error.message : 'Could not check this role.',
+      }
     }
-  }, [credentials, validateCredentials, setCredentialsValidation]);
+  }
 
   useEffect(() => {
     const initialCredentials: CredentialState = {}
@@ -92,7 +104,6 @@ export const SetupAWSAuth = (props: {
     if (tabIndex === 0) {
       // Assume Role tab - initialize assume role fields
       initialCredentials['role_arn'] = ''
-      initialCredentials['external_id'] = ''
       setName('AWS Assume Role credentials')
       
       // Validate assume role authentication when switching to assume role tab
@@ -108,15 +119,6 @@ export const SetupAWSAuth = (props: {
     
     setCredentials(initialCredentials)
   }, [tabIndex])
-
-  // Validate credentials when role ARN changes (for assume role tab)
-  useEffect(() => {
-    if (tabIndex === 0 && credentials['role_arn'] && credentials['role_arn'].trim() !== '') {
-      validateAssumeRoleCredentials()
-    } else {
-      setCredentialsValidation(null)
-    }
-  }, [tabIndex, credentials, validateAssumeRoleCredentials, setCredentialsValidation])
 
   const validateAssumeRoleAuth = async () => {
     try {
@@ -134,32 +136,37 @@ export const SetupAWSAuth = (props: {
   }
 
   const handleCredentialChange = (key: string, value: string) => {
+    setCredentialsValidation(null)
     setCredentials({ ...credentials, [key]: value })
   }
 
-  const handleSubmit = async (e: { preventDefault: () => void }) => {
-    e.preventDefault()
-
+  const save = async () => {
     // Determine the provider ID based on the selected tab
     const providerId = tabIndex === 0 ? 'aws_assume_role' : 'aws'
 
     // Create the appropriate provider object for encryption
-    const providerForEncryption = tabIndex === 0 ? {
-      // AWS Assume Role provider  
-      id: 'aws_assume_role',
-      name: 'AWS Assume Role',
-      expectedCredentials: ['role_arn', 'region'],
-      optionalCredentials: ['external_id']
-    } : {
-      // AWS Access Keys provider
-      id: 'aws',
-      name: 'AWS',
-      expectedCredentials: ['access_key_id', 'secret_access_key', 'region'],
-      optionalCredentials: []
-    }
+    const providerForEncryption =
+      tabIndex === 0
+        ? {
+            id: 'aws_assume_role',
+            name: 'AWS Assume Role',
+            expectedCredentials: ['role_arn', 'region', 'external_id'],
+            optionalCredentials: [],
+          }
+        : {
+            id: 'aws',
+            name: 'AWS',
+            expectedCredentials: ['access_key_id', 'secret_access_key', 'region'],
+            optionalCredentials: [],
+          }
+
+    const values =
+      tabIndex === 0
+        ? { ...credentials, role_arn: (credentials['role_arn'] || '').trim(), external_id: externalId }
+        : credentials
 
     const encryptedCredentials = JSON.stringify(
-      await encryptProviderCredentials(providerForEncryption, credentials, props.serverPublicKey)
+      await encryptProviderCredentials(providerForEncryption, values, props.serverPublicKey)
     )
 
     await saveNewCreds({
@@ -183,15 +190,49 @@ export const SetupAWSAuth = (props: {
     props.onComplete()
   }
 
+  const saveAndReport = async () => {
+    try {
+      await save()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to save credentials'
+      if (tabIndex === 0) setCredentialsValidation({ valid: false, message })
+      else toast.error(message)
+    }
+  }
+
+  const handleSubmit = async (e: { preventDefault: () => void }) => {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      // Phase Cloud makes the same check when it saves, and refuses a role
+      // that fails it.
+      if (tabIndex === 0 && !isCloudHosted()) {
+        const result = await validateAssumeRoleCredentials()
+        setCredentialsValidation(result)
+        if (!result.valid || result.warning) return
+      }
+      await saveAndReport()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSaveAnyway = async () => {
+    setBusy(true)
+    try {
+      await saveAndReport()
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const docsLink = 'https://docs.phase.dev/integrations/platforms/aws-secrets-manager'
 
-  const generateExternalId = async () => {
-    await _sodium.ready
-    const sodium = _sodium
-    const key = sodium.crypto_kdf_keygen()
-    const externalId = sodium.to_hex(key)
-    handleCredentialChange('external_id', externalId)
-  }
+  const canSaveAnyway =
+    tabIndex === 0 &&
+    !!credentialsValidation &&
+    (!credentialsValidation.valid || !!credentialsValidation.warning) &&
+    !isCloudHosted()
 
   return (
     <form className="space-y-6" onSubmit={handleSubmit}>
@@ -265,24 +306,17 @@ export const SetupAWSAuth = (props: {
       {tabIndex === 0 ? (
         // Assume Role fields
         <>
-          {/* Credential validation alerts */}
-          {credentialsValidation && !credentialsValidation.valid && (
+          {generationError && (
             <Alert variant="danger" icon={true} size="sm">
-              <div className="space-y-1">
-                <div className="font-medium">Role Validation Failed</div>
-                <div className="text-xs">{credentialsValidation.message}</div>
-              </div>
+              {generationError}
             </Alert>
           )}
-          
-          {credentialsValidation && credentialsValidation.valid && (
-            <Alert variant="success" icon={true} size="sm">
-              <div className="text-xs">
-                Successfully validated role: <span className="font-mono">{credentialsValidation.assumedRoleArn}</span>
-              </div>
-            </Alert>
-          )}
-          
+
+          <AWSExternalIdField externalId={generationError ? '' : externalId}>
+            Phase generated this ID for this credential. Add it to your role&apos;s trust policy
+            as the <code>sts:ExternalId</code> condition before you save.
+          </AWSExternalIdField>
+
           <Input
             value={credentials['role_arn'] || ''}
             setValue={(value) => handleCredentialChange('role_arn', value)}
@@ -291,27 +325,29 @@ export const SetupAWSAuth = (props: {
             required
             secret={false}
           />
-          <div className="space-y-2 w-full">
-            <label className="block text-neutral-500 text-sm mb-2">
-              EXTERNAL ID (Optional)
-            </label>
-            <div className="flex justify-between w-full bg-zinc-100 dark:bg-zinc-800 ring-1 ring-inset ring-neutral-500/40 focus-within:ring-1 focus-within:ring-inset focus-within:ring-emerald-500 rounded-md p-px">
-              <input
-                type="text"
-                value={credentials['external_id'] || ''}
-                onChange={(e) => handleCredentialChange('external_id', e.target.value)}
-                placeholder="Optional"
-                className="custom w-full text-zinc-800 dark:text-white bg-zinc-100 dark:bg-zinc-800 rounded-md"
-              />
-              <Button
-                variant="ghost"
-                type="button"
-                onClick={generateExternalId}
-              >
-                Generate
-              </Button>
-            </div>
-          </div>
+
+          {credentialsValidation && !credentialsValidation.valid && (
+            <Alert variant="danger" icon={true} size="sm">
+              <div className="space-y-1">
+                <div className="font-medium">Role Validation Failed</div>
+                <div className="text-xs">{credentialsValidation.message}</div>
+              </div>
+            </Alert>
+          )}
+
+          {credentialsValidation && credentialsValidation.valid && (
+            <Alert variant={credentialsValidation.warning ? 'warning' : 'success'} icon={true} size="sm">
+              <div className="space-y-1">
+                <div className="text-xs">
+                  Successfully validated role:{' '}
+                  <span className="font-mono">{credentialsValidation.assumedRoleArn}</span>
+                </div>
+                {credentialsValidation.warning && (
+                  <div className="text-xs">{credentialsValidation.warning}</div>
+                )}
+              </div>
+            </Alert>
+          )}
         </>
       ) : (
         // Access Keys fields
@@ -347,9 +383,21 @@ export const SetupAWSAuth = (props: {
           Back
         </Button>
 
-        <Button variant="primary" type="submit">
-          Save
-        </Button>
+        <div className="flex gap-2">
+          {canSaveAnyway && (
+            <Button variant="outline" type="button" onClick={handleSaveAnyway} disabled={busy}>
+              Save anyway
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            type="submit"
+            isLoading={busy}
+            disabled={tabIndex === 0 && !externalId}
+          >
+            {tabIndex === 0 ? 'Verify and save' : 'Save'}
+          </Button>
+        </div>
       </div>
     </form>
   )
