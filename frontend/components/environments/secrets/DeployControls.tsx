@@ -1092,8 +1092,9 @@ export const DeployControls = ({
             {line ?? lastLine.current}
           </div>
         </Transition>
-        {/* A fixed slot, so the count beside the resizing button stays put */}
-        <div className="flex min-w-[8.625rem] shrink-0 justify-end max-md:min-w-0 lg:min-w-[8.75rem]">
+        {/* Sized to the button, beside the count: as the button resizes, its width eases and the
+            count slides with it */}
+        <div className="flex shrink-0 justify-end">
           <Pill tone={pending ? 'primary' : 'quiet'}>{face}</Pill>
         </div>
       </div>
