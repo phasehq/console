@@ -3,12 +3,14 @@
 import { Fragment } from 'react'
 import { Popover, PopoverButton, PopoverPanel, Transition } from '@headlessui/react'
 import clsx from 'clsx'
-import { FaChevronDown } from 'react-icons/fa'
+import { FaChevronDown, FaPlus } from 'react-icons/fa'
 import { FaCircle } from 'react-icons/fa6'
-import { EnvironmentType } from '@/apollo/graphql'
-import { Checkbox } from '@/components/common/Checkbox'
+import { ApiOrganisationPlanChoices, EnvironmentType } from '@/apollo/graphql'
+import { ToggleSwitch } from '@/components/common/ToggleSwitch'
 import { MENU_LIT_ON_HOVER, MENU_SURFACE } from '@/components/common/menuStyles'
+import { PlanLabel } from '@/components/settings/organisation/PlanLabel'
 import { envColor } from '@/utils/environment'
+import { NameWithMark } from './EnvTabs'
 
 export const EnvironmentsMenu = ({
   id,
@@ -19,16 +21,23 @@ export const EnvironmentsMenu = ({
   onToggle,
   onSolo,
   onShowAll,
+  onNewEnvironment,
+  newEnvironmentPlan,
 }: {
   id?: string
   title: string
   /** Every env, in column order */
   environments: EnvironmentType[]
   checkedEnvIds: ReadonlySet<string>
+  /** Envs holding undeployed changes, which a mark beside their names shows */
   dirtyEnvIds: ReadonlySet<string>
   onToggle: (envId: string) => void
   onSolo: (envId: string) => void
   onShowAll: () => void
+  /** Ends the list with New environment; left out for those who can't create one */
+  onNewEnvironment?: () => void
+  /** Once the plan's env limit is reached: the plan to upgrade to, labelled beside it */
+  newEnvironmentPlan?: ApiOrganisationPlanChoices
 }) => {
   const checkedCount = environments.filter((env) => checkedEnvIds.has(env.id)).length
   const allShown = checkedCount === environments.length
@@ -69,57 +78,91 @@ export const EnvironmentsMenu = ({
               Show all
             </button>
           </div>
+          {/* A name shows only that env; its switch shows or hides it beside the others. Each
+              lights up on its own, so a row never reads as one target. Taller on a phone, for
+              a finger */}
           <ul>
             {environments.map((env) => {
               const checked = checkedEnvIds.has(env.id)
               const isOnlyShown = checked && checkedCount === 1
-              const lockReason = isOnlyShown
-                ? 'At least one environment stays shown'
-                : checked && dirtyEnvIds.has(env.id)
-                  ? `Deploy or discard the changes in ${env.name} before hiding it`
-                  : undefined
-              const toggle = () => {
-                if (!lockReason) onToggle(env.id)
-              }
+              const lockReason = isOnlyShown ? 'At least one environment stays shown' : undefined
               return (
-                // The whole row toggles; its checkbox is the keyboard control
                 <li
                   key={env.id}
-                  title={lockReason ?? `${checked ? 'Hide' : 'Show'} ${env.name}`}
-                  onClick={toggle}
-                  className={clsx(
-                    'group/row flex items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors',
-                    MENU_LIT_ON_HOVER,
-                    lockReason ? 'cursor-not-allowed' : 'cursor-pointer'
-                  )}
+                  className="flex items-center justify-between gap-2 py-px text-xs max-md:min-h-[42px]"
                 >
-                  <Checkbox
-                    size="sm"
-                    checked={checked}
-                    onChange={toggle}
-                    disabled={Boolean(lockReason)}
-                  />
-                  <FaCircle className="shrink-0 text-[7px]" style={{ color: envColor(env) }} />
-                  <span className={clsx('min-w-0 flex-1 truncate', !checked && 'text-neutral-500')}>
-                    {env.name}
+                  <PopoverButton
+                    as="button"
+                    type="button"
+                    onClick={() => {
+                      if (!isOnlyShown) onSolo(env.id)
+                    }}
+                    title={
+                      isOnlyShown
+                        ? `${env.name} is the only environment shown`
+                        : `Show only ${env.name}`
+                    }
+                    className={clsx(
+                      'flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left transition-colors focus:outline-none max-md:self-stretch',
+                      isOnlyShown
+                        ? 'cursor-default'
+                        : clsx(
+                            MENU_LIT_ON_HOVER,
+                            'data-[focus]:bg-zinc-100 dark:data-[focus]:bg-zinc-700'
+                          )
+                    )}
+                  >
+                    <FaCircle className="shrink-0 text-[7px]" style={{ color: envColor(env) }} />
+                    <NameWithMark
+                      name={env.name}
+                      dirty={dirtyEnvIds.has(env.id)}
+                      className={clsx(!checked && 'text-neutral-500')}
+                    />
+                  </PopoverButton>
+                  {/* A ring of its own on hover; its padding toggles too */}
+                  <span
+                    title={lockReason ?? `${checked ? 'Hide' : 'Show'} ${env.name}`}
+                    onClick={() => {
+                      if (!lockReason) onToggle(env.id)
+                    }}
+                    className={clsx(
+                      'mr-0.5 flex shrink-0 rounded-full p-1 transition-colors max-md:p-2',
+                      lockReason ? 'cursor-not-allowed' : clsx('cursor-pointer', MENU_LIT_ON_HOVER)
+                    )}
+                  >
+                    <ToggleSwitch
+                      size="sm"
+                      value={checked}
+                      onToggle={() => onToggle(env.id)}
+                      disabled={Boolean(lockReason)}
+                    />
                   </span>
-                  {!isOnlyShown && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onSolo(env.id)
-                      }}
-                      title={`Show only ${env.name}`}
-                      className="shrink-0 rounded px-1.5 py-0.5 text-3xs text-neutral-500 opacity-0 transition-opacity hover:bg-zinc-200 hover:text-zinc-900 focus:opacity-100 group-hover/row:opacity-100 dark:hover:bg-zinc-600 dark:hover:text-zinc-100"
-                    >
-                      Only
-                    </button>
-                  )}
                 </li>
               )
             })}
           </ul>
+          {onNewEnvironment && (
+            <>
+              <div role="separator" className="mx-1 my-1 border-t border-neutral-500/20" />
+              <PopoverButton
+                as="button"
+                type="button"
+                onClick={onNewEnvironment}
+                className={clsx(
+                  'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-emerald-700 transition-colors focus:outline-none max-md:py-3 dark:text-emerald-400',
+                  MENU_LIT_ON_HOVER,
+                  'data-[focus]:bg-zinc-100 dark:data-[focus]:bg-zinc-700'
+                )}
+              >
+                {/* As wide as the dots above, so its label lines up with the names */}
+                <span aria-hidden className="flex w-[7px] shrink-0 justify-center">
+                  <FaPlus className="shrink-0 text-[9px]" />
+                </span>
+                New environment
+                {newEnvironmentPlan && <PlanLabel plan={newEnvironmentPlan} size="sm" />}
+              </PopoverButton>
+            </>
+          )}
         </PopoverPanel>
       </Transition>
     </Popover>

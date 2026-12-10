@@ -11,7 +11,6 @@ import {
   FaPlus,
   FaTrashAlt,
 } from 'react-icons/fa'
-import { FaCircle } from 'react-icons/fa6'
 import Link from 'next/link'
 import { EnvironmentSyncType, EnvironmentType } from '@/apollo/graphql'
 import { SyncProviderIcons } from '@/components/syncing/EnvSyncsMenu'
@@ -25,15 +24,15 @@ import {
   NEW_ENV_CELL,
   GridColumn,
 } from './gridColumns'
-import { envColor } from '@/utils/environment'
 import { DeletedEnvCell } from './DeletedEnvCell'
+import { LoadingEnvCell } from './LoadingEnvCell'
 
 const HOVER_BG = 'group-hover:bg-zinc-50 dark:group-hover:bg-zinc-700/80'
 
 // A 24px target; four of them and their padding still sit inside the row
 const ACTION_BOX =
   'flex h-6 w-6 items-center justify-center rounded text-[11px] text-neutral-600 dark:text-neutral-400'
-// Lit a step lighter than the menu under the pointer, as the field hover menus' controls are
+// Lit a step lighter than the row under the pointer, as the fields' buttons are
 const ACTION = clsx(
   ACTION_BOX,
   'hover:bg-white/60 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-zinc-100'
@@ -49,7 +48,6 @@ type AppFolderRowProps = {
   /** In-app link that opens the folder as the grid's root, carrying the env selection */
   href: string
   columns: GridColumn[]
-  showEnv: (envId: string) => void
   /** Creates the folder in an env that's missing it; absent without permission */
   addFolderIn?: (folder: AppFolder, env: EnvironmentType) => void
   /** Adds a new secret inside the folder; absent without permission */
@@ -75,7 +73,6 @@ const AppFolderRowBase = ({
   onToggle,
   href,
   columns,
-  showEnv,
   addFolderIn,
   addSecretIn,
   editFolder,
@@ -158,24 +155,8 @@ const AppFolderRowBase = ({
         if (column.deleted) return <DeletedEnvCell key={env.id} column={column} />
         const folder = folderByEnv.get(env.id) ?? null
 
-        if (!column.checked) {
-          return (
-            <td key={env.id} className={clsx(GRID_CELL_BASE, 'text-center align-middle')}>
-              <button
-                type="button"
-                onClick={() => showEnv(env.id)}
-                title={`${folder ? 'In' : 'Missing in'} ${env.name} — click to show ${env.name}`}
-                className="flex h-full min-h-8 w-full items-center justify-center"
-              >
-                {folder ? (
-                  <FaCircle className="text-[7px]" style={{ color: envColor(env) }} />
-                ) : (
-                  <span className="h-1.5 w-1.5 rounded-full ring-1 ring-inset ring-neutral-500/60" />
-                )}
-              </button>
-            </td>
-          )
-        }
+        // A shown env still decrypting
+        if (!column.checked) return <LoadingEnvCell key={env.id} envName={env.name} />
 
         if (!folder) {
           return (
@@ -239,7 +220,6 @@ const areAppFolderRowsEqual = (prev: AppFolderRowProps, next: AppFolderRowProps)
     prev.onToggle !== next.onToggle ||
     prev.href !== next.href ||
     prev.columns !== next.columns ||
-    prev.showEnv !== next.showEnv ||
     prev.addFolderIn !== next.addFolderIn ||
     prev.addSecretIn !== next.addSecretIn ||
     prev.editFolder !== next.editFolder ||

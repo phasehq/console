@@ -30,6 +30,29 @@ export const camelCaseToSpaces = (str: string): string => {
   return str.replace(/([a-z])([A-Z])/g, '$1 $2')
 }
 
+/** "Development", "Development and Staging", "Development, Staging and Production" */
+export const listNames = (names: string[]) =>
+  names.length <= 1 ? names[0] ?? '' : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+
+/** The envs a change applies to: named when there are a few, counted when there are many */
+export const envScope = (names: string[], othersHidden = false) =>
+  names.length <= 3
+    ? listNames(names)
+    : othersHidden
+      ? `the ${names.length} environments shown`
+      : `all ${names.length} environments`
+
+/** That the envs not shown keep their own, or nothing when none are hidden */
+export const keptOwn = (hiddenNames: string[]) => {
+  if (hiddenNames.length === 0) return ''
+  if (hiddenNames.length === 1) return `${hiddenNames[0]} keeps its own.`
+  const names =
+    hiddenNames.length <= 3
+      ? listNames(hiddenNames)
+      : `The other ${hiddenNames.length} environments`
+  return `${names} keep their own.`
+}
+
 /**
  * Generates a hex color code from a given string.
  * The same string will always return the same color.

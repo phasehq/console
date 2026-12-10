@@ -2,20 +2,23 @@ import { ApiSecretTypeChoices, EnvironmentType, SecretTagType } from '@/apollo/g
 import clsx from 'clsx'
 import {
   FaCheckSquare,
+  FaCopy,
+  FaEllipsisH,
   FaExclamationTriangle,
   FaRegSquare,
   FaTrashAlt,
   FaUndo,
 } from 'react-icons/fa'
+import { toast } from 'react-toastify'
 import { FaCircle, FaHashtag } from 'react-icons/fa6'
 import { AppSecret } from '../types'
-import { organisationContext } from '@/contexts/organisationContext'
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, memo } from 'react'
+import { useEffect, useMemo, useRef, useState, memo } from 'react'
 import { Button } from '@/components/common/Button'
-import { TypeSelector } from '@/components/environments/secrets/TypeSelector'
 import { TagsDialog } from '@/components/environments/secrets/TagsDialog'
 import { CommentDialog } from '@/components/environments/secrets/CommentDialog'
+import { LabelFrom } from '@/components/environments/secrets/menuLabels'
 import { areTagsAreSame } from '@/utils/tags'
+import { TagAcross, tagsAcross } from '@/utils/appSecrets'
 import { EnvEntry, EnvValueCell, SecretWithFlags, focusNextGridField } from './EnvValueCell'
 import {
   GRID_CELL_BASE,
@@ -23,16 +26,25 @@ import {
   GRID_KEY_ROW_HOVER,
   GRID_ROW_BG,
   GRID_TRAILING_CELL,
-  GRID_TRAY,
   NEW_ENV_CELL,
   GROUP_ACCENT,
   GridColumn,
   ROW_GUTTER_WIDTH,
 } from './gridColumns'
 import { tintFade } from './cellStatus'
-import { envColor } from '@/utils/environment'
-import { GroupSetUpContext, SetUpCell } from './GroupSetUp'
 import { DeletedEnvCell } from './DeletedEnvCell'
+import {
+  CellMenu,
+  CellMenuDivider,
+  CellMenuItem,
+  LONG_PRESS_FIELD,
+  PAGING_INPUT,
+  focusOnTap,
+  useCellMenu,
+  useContextMenuOpener,
+  useWidthVar,
+} from './CellActions'
+import { LoadingEnvCell } from './LoadingEnvCell'
 
 // Transparent and square: the key's part of the cell is the field (it lights up on hover/focus)
 const KEY_INPUT_STYLE =
@@ -49,7 +61,7 @@ interface AppSecretRowProps {
   depth: number
   clientAppSecret: AppSecretWithFlags
   serverAppSecret?: AppSecret
-  /** Every env column (checked and slim), in header order */
+  /** The shown env columns (and any scheduled for deletion), in header order */
   columns: GridColumn[]
   /** Another row has the same key in one of this row's envs */
   isDuplicate: boolean
@@ -58,9 +70,10 @@ interface AppSecretRowProps {
   selecting: boolean
   /** Shift extends the selection from the row toggled last */
   toggleSelected: (id: string, range: boolean) => void
-  revealOnHover: boolean
   /** Envs whose values are shown, from their header menus or "Reveal all" */
   revealedEnvIds: ReadonlySet<string>
+  /** Its values are shown, from the selection's reveal */
+  revealed: boolean
   /** Env whose value cell should flash (deep links) */
   highlightedEnvId: string | null
   /** Base app-level permissions, computed once by the grid */
@@ -68,15 +81,15 @@ interface AppSecretRowProps {
   canDeleteSecrets: boolean
   canCreateLockbox: boolean
   updateKey: (id: string, key: string) => void
-  updateType: (id: string, type: ApiSecretTypeChoices) => void
-  updateTags: (id: string, tags: SecretTagType[]) => void
-  updateComment: (id: string, comment: string) => void
+  /** One env's value type: values of one key can differ in type */
+  updateValueType: (id: string, envId: string, type: ApiSecretTypeChoices) => void
+  /** Tags and comments by env id: each env's value has its own */
+  updateTags: (id: string, byEnv: Record<string, SecretTagType[]>) => void
+  updateComment: (id: string, byEnv: Record<string, string>) => void
   updateValue: (id: string, envId: string, value: string) => void
   addEnvValue: (id: string, env: EnvironmentType) => void
   deleteEnvValue: (id: string, env: EnvironmentType) => void
   deleteKey: (id: string) => void
-  /** Checks a slim (hidden) env column */
-  showEnv: (envId: string) => void
   /** Logs reveals of saved values */
   logReads: (ids: string[]) => void
 }
@@ -91,27 +104,24 @@ const AppSecretRowComponent = ({
   selected,
   selecting,
   toggleSelected,
-  revealOnHover,
   revealedEnvIds,
+  revealed,
   highlightedEnvId,
   canUpdateSecrets,
   canDeleteSecrets,
   canCreateLockbox,
   updateKey,
-  updateType,
+  updateValueType,
   updateTags,
   updateComment,
   updateValue,
   addEnvValue,
   deleteEnvValue,
   deleteKey,
-  showEnv,
   logReads,
 }: AppSecretRowProps) => {
-  const { activeOrganisation: organisation } = useContext(organisationContext)
-  const groupSetUp = useContext(GroupSetUpContext)
-  // The key menu (type, tags and comment dialogs) mounts on first hover/focus, like the value menus
-  const [keyTrayMounted, setKeyTrayMounted] = useState(false)
+  // The key's buttons (tags and comment dialogs) mount on first hover/focus, like the values'
+  const [keyRailMounted, setKeyRailMounted] = useState(false)
 
   const clientByEnv = useMemo(
     () => new Map(clientAppSecret.envs.map((entry) => [entry.env.id!, entry])),
@@ -130,23 +140,19 @@ const AppSecretRowComponent = ({
   const secretIsNew = !serverAppSecret
   const isRotating = checkedEntries.some((entry) => Boolean(entry.secret!.rotatingSecretId))
 
-  // Type, tags and comment are edited for every checked env at once, shown from the first one
-  const leadSecret = checkedEntries[0]?.secret
-  const secretType = leadSecret?.type ?? ApiSecretTypeChoices.Secret
-  const secretTags = leadSecret?.tags ?? []
-  const secretComment = leadSecret?.comment ?? ''
-
-  // Saved sealed values can't change type; the selector locks once every checked value is sealed
-  const checkedServerSecrets = checkedColumns
-    .map((column) => serverByEnv.get(column.env.id)?.secret)
-    .filter(Boolean)
-  const isSealedAndSaved =
-    checkedServerSecrets.length > 0 &&
-    checkedServerSecrets.every((secret) => secret!.type === ApiSecretTypeChoices.Sealed)
-
   const stagedForDelete =
     checkedEntries.length > 0 &&
     checkedEntries.every((entry) => (entry.secret as SecretWithFlags).stagedForDelete)
+
+  // Each value has its own tags and comment. The key's marks and dialogs cover the values shown,
+  // less those staged for delete (all of them, read-only, once the whole key is)
+  const annotatedEntries = stagedForDelete
+    ? checkedEntries
+    : checkedEntries.filter((entry) => !(entry.secret as SecretWithFlags).stagedForDelete)
+  const keyTags = tagsAcross(
+    annotatedEntries.map((entry) => ({ envId: entry.env.id!, tags: entry.secret!.tags ?? [] }))
+  )
+  const hasComment = annotatedEntries.some((entry) => (entry.secret!.comment ?? '') !== '')
 
   const modified =
     !secretIsNew &&
@@ -165,16 +171,21 @@ const AppSecretRowComponent = ({
         )
       }))
 
-  // A rename touches the envs shown when it is made; a value elsewhere keeps the old name, shown or not
+  // A rename touches the envs shown when it is made; a value elsewhere keeps the old name. Read
+  // from the row's own envs: a hidden env has no column
   const renameSkipsEnvs =
     !secretIsNew && serverAppSecret!.key !== clientAppSecret.key
-      ? columns
-          .filter((column) => {
-            const kept = clientByEnv.get(column.env.id)?.secret
-            return kept && kept.key !== clientAppSecret.key
-          })
-          .map((column) => column.env.name)
+      ? clientAppSecret.envs
+          .filter((entry) => entry.secret && entry.secret.key !== clientAppSecret.key)
+          .map((entry) => entry.env.name!)
       : []
+  const hiddenEnvNames = clientAppSecret.envs
+    .filter(
+      (entry) =>
+        entry.secret && !columns.some((column) => column.checked && column.env.id === entry.env.id)
+    )
+    .map((entry) => entry.env.name!)
+  const inHiddenEnvs = hiddenEnvNames.length > 0
 
   const userCanUpdateSecrets = canUpdateSecrets || secretIsNew
   // Rotating values belong to the engine; delete them through its manage dialog
@@ -193,6 +204,17 @@ const AppSecretRowComponent = ({
     entry.secret!.value === prodEntry!.secret!.value
 
   const keyInputRef = useRef<HTMLInputElement>(null)
+  const keyMenu = useCellMenu()
+  const keyMoreRef = useRef<HTMLButtonElement>(null)
+  const keyContextMenu = useContextMenuOpener(keyMenu, keyInputRef, keyMoreRef)
+  const keyFieldRef = useRef<HTMLDivElement>(null)
+  // Inside the key field, its marks and buttons sit over the key's end, by their measured widths:
+  // at rest a long key fades out under the marks, and while editing it stops short of the buttons
+  const keyMarksRef = useRef<HTMLDivElement>(null)
+  const keyRailRef = useRef<HTMLDivElement>(null)
+  const keyRailButtonsRef = useRef<HTMLSpanElement>(null)
+  useWidthVar('--marks', keyMarksRef, keyFieldRef, true)
+  useWidthVar('--rail', keyRailRef, keyFieldRef, keyRailMounted)
 
   // Focus new keys right away (imports arrive in bulk, so they don't steal focus)
   useEffect(() => {
@@ -211,14 +233,49 @@ const AppSecretRowComponent = ({
     })
   }
 
-  // Adapter for the shared Tags/Comment dialogs, which report handlePropertyChange(id, property, value)
-  const handleKeyLevelPropertyChange = useCallback(
-    (secretId: string, property: string, value: any) => {
-      if (property === 'tags') updateTags(secretId, value)
-      else if (property === 'comment') updateComment(secretId, value)
-    },
-    [updateTags, updateComment]
-  )
+  // Tags and comment across the values shown, in the key's buttons and its menu. Each value's own
+  // are in its menu
+  const keyActions = (labelFrom: LabelFrom) =>
+    annotatedEntries.length > 0 && (
+      <>
+        <TagsDialog
+          secretName={clientAppSecret.key}
+          values={annotatedEntries.map((entry) => ({
+            env: entry.env,
+            tags: entry.secret!.tags ?? [],
+          }))}
+          onChange={(byEnv) => updateTags(clientAppSecret.id, byEnv)}
+          disabled={stagedForDelete || !userCanUpdateSecrets}
+          keptEnvNames={hiddenEnvNames}
+          labelFrom={labelFrom}
+          size="sm"
+        />
+        {/* Offered to read-only roles too: the dialog is where a comment is read */}
+        {!stagedForDelete && (
+          <CommentDialog
+            secretName={clientAppSecret.key}
+            values={annotatedEntries.map((entry) => ({
+              env: entry.env,
+              comment: entry.secret!.comment ?? '',
+            }))}
+            onChange={(byEnv) => updateComment(clientAppSecret.id, byEnv)}
+            userCanUpdateSecrets={userCanUpdateSecrets}
+            keptEnvNames={hiddenEnvNames}
+            labelFrom={labelFrom}
+            size="sm"
+          />
+        )}
+      </>
+    )
+
+  // A tag on every value shown is solid, one on only some is fainter: a small ring renders badly
+  // on low-resolution screens
+  const tagMark = ({ tag, envIds }: TagAcross, className: string) =>
+    envIds.length === annotatedEntries.length ? (
+      <FaCircle key={tag.id} className={className} color={tag.color} />
+    ) : (
+      <FaCircle key={tag.id} className={clsx(className, 'opacity-40')} color={tag.color} />
+    )
 
   const rowTint = stagedForDelete
     ? 'bg-red-400/20 dark:bg-red-400/10'
@@ -287,106 +344,148 @@ const AppSecretRowComponent = ({
           {/* group/key: the row is an unnamed `group`, so the key menu is scoped to this area */}
           <div
             className={clsx(
-              'group/key relative min-w-0 flex-1 self-stretch py-0.5 ring-inset transition-colors',
+              'group/key relative min-w-0 flex-1 self-stretch py-0.5 ring-inset transition-colors focus:outline-none',
               KEY_FIELD_FILL,
               clientAppSecret.key === ''
-                ? 'ring-1 ring-red-500'
+                ? // Red only once the grid marks empty keys: after a deploy was refused for one
+                  'ring-zinc-500 focus-within:ring-1 [[data-mark-empty-keys]_&]:ring-1 [[data-mark-empty-keys]_&]:ring-red-500'
                 : isDuplicate
                   ? 'ring-1 ring-amber-500'
                   : 'ring-zinc-500 focus-within:ring-1'
             )}
-            onMouseEnter={() => setKeyTrayMounted(true)}
-            onFocus={() => setKeyTrayMounted(true)}
+            ref={keyFieldRef}
+            onMouseEnter={() => setKeyRailMounted(true)}
+            onFocus={() => setKeyRailMounted(true)}
+            onClick={focusOnTap(keyInputRef)}
+            {...keyContextMenu}
           >
             <input
               ref={keyInputRef}
               disabled={stagedForDelete || !userCanUpdateSecrets}
               className={clsx(
                 KEY_INPUT_STYLE,
+                LONG_PRESS_FIELD,
+                PAGING_INPUT,
                 tintFade(stagedForDelete || secretIsNew || modified),
                 keyTextColor,
                 // Medium weight + slight tracking keep JetBrains Mono legible at 12px
-                'font-medium tracking-wide'
+                'font-medium tracking-wide',
+                'pr-1 group-focus-within/key:pr-[calc(var(--rail,0px)+0.25rem)]',
+                // A mask, not a fill behind the marks: a tinted row keeps its tint under them.
+                // Editing, none: moving right brings the key's end into view
+                '[mask-image:linear-gradient(to_right,#000_calc(100%_-_var(--marks,0px)_-_1.25rem),transparent_calc(100%_-_var(--marks,0px)_-_0.5rem))] group-focus-within/key:[mask-image:none]'
               )}
               value={clientAppSecret.key}
               onChange={handleUpdateKey}
+              onBlur={() => {
+                // Back to the key's start once editing ends
+                if (keyInputRef.current) keyInputRef.current.scrollLeft = 0
+              }}
               onKeyDown={(e) => {
-                // Skip the hover menu's controls, like the single-env key field
+                // Skip the key's buttons, like the single-env key field
                 if (e.key === 'Tab' && !e.shiftKey && focusNextGridField(e.currentTarget))
                   e.preventDefault()
               }}
               title={isDuplicate ? 'Another secret uses this key in the same environment' : undefined}
             />
 
-            <div className="pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 text-2xs opacity-100 group-focus-within/key:opacity-0 group-hover/key:opacity-0">
+            {/* On the key's line, however tall the row */}
+            <div
+              ref={keyMarksRef}
+              className="pointer-events-none absolute right-1 top-0 flex h-9 items-center gap-1 text-2xs opacity-100 group-focus-within/key:opacity-0 group-hover/key:opacity-0"
+            >
               <div className="flex items-center gap-0.5">
-                {secretTags.map((tag) => (
-                  <FaCircle key={`tag-indicator-${tag.id}`} className="text-[8px]" color={tag.color} />
-                ))}
+                {keyTags.map((across) => tagMark(across, 'text-[8px]'))}
               </div>
-              {secretComment.length > 0 && <FaHashtag className="text-emerald-500" />}
+              {hasComment && <FaHashtag className="text-emerald-500" />}
             </div>
 
-            {/* Rises above the row on hover so it never covers the key. The key column
-                hugs its content, so the menu may overhang into the first env column */}
-            {keyTrayMounted && (
-            <div
-              className={clsx(
-                'absolute bottom-full left-0 flex w-max min-w-full items-center gap-1 font-sans',
-                GRID_TRAY,
-                // Hidden, it sits over the key — it must not take clicks meant for the field
-                'pointer-events-none translate-y-full opacity-0 transition ease group-focus-within/key:pointer-events-auto group-focus-within/key:translate-y-0 group-focus-within/key:opacity-100 group-hover/key:pointer-events-auto group-hover/key:translate-y-0 group-hover/key:opacity-100'
-              )}
-            >
-              {!stagedForDelete && userCanUpdateSecrets && (
-                <TypeSelector
-                  currentType={secretType}
-                  onChange={(type) => updateType(clientAppSecret.id, type)}
-                  disabled={isSealedAndSaved}
-                  condensed
-                />
-              )}
-              {organisation && (
-                <TagsDialog
-                  orgId={organisation.id}
-                  secretName={clientAppSecret.key}
-                  secretId={clientAppSecret.id}
-                  tags={secretTags}
-                  handlePropertyChange={handleKeyLevelPropertyChange}
-                  disabled={stagedForDelete || !userCanUpdateSecrets}
-                  compact
-                />
-              )}
-              {/* Offered to read-only roles too: the dialog is where a comment is read */}
-              {!stagedForDelete && (
-                <CommentDialog
-                  secretName={clientAppSecret.key}
-                  secretId={clientAppSecret.id}
-                  comment={secretComment}
-                  handlePropertyChange={handleKeyLevelPropertyChange}
-                  userCanUpdateSecrets={userCanUpdateSecrets}
-                  compact
-                />
-              )}
-              {userCanDeleteSecrets && (
-                <Button
-                  title={
-                    stagedForDelete
-                      ? 'Restore this secret'
-                      : columns.some((column) => !column.checked && !column.deleted)
-                        ? 'Delete this secret from the shown environments'
-                        : 'Delete this secret'
-                  }
-                  variant="danger"
-                  onClick={() => deleteKey(clientAppSecret.id)}
+            {/* Inside the key field, where its tag and comment marks sit; the rest in its menu. As
+                wide as the field, it measures it: a narrow key column keeps only ⋯ */}
+            {keyRailMounted && (
+              <div className="pointer-events-none absolute inset-x-1 top-0 flex h-9 items-center justify-end font-sans [container-type:inline-size]">
+                <div
+                  ref={keyRailRef}
+                  className={clsx(
+                    'flex items-center gap-px pl-3 [&_button]:px-1.5',
+                    'bg-gradient-to-r from-transparent to-zinc-200 to-[0.75rem] dark:to-zinc-700',
+                    // Only the buttons take clicks: the faded edge passes them to the key
+                    keyMenu.place
+                      ? 'opacity-100 [&_button]:pointer-events-auto'
+                      : 'opacity-0 transition-opacity group-focus-within/key:opacity-100 group-hover/key:opacity-100 group-focus-within/key:[&_button]:pointer-events-auto group-hover/key:[&_button]:pointer-events-auto'
+                  )}
                 >
-                  <span className="flex h-6 items-center px-1">
-                    {stagedForDelete ? <FaUndo /> : <FaTrashAlt />}
+                  <span
+                    ref={keyRailButtonsRef}
+                    className="hidden items-center gap-px [@container_(min-width:12rem)]:flex"
+                  >
+                    {keyActions('never')}
                   </span>
-                </Button>
-              )}
-            </div>
+                  {/* Too narrow for tags and comment: their marks stay, beside ⋯ */}
+                  {(keyTags.length > 0 || hasComment) && (
+                    <span
+                      aria-hidden
+                      className="flex items-center gap-1 px-1 text-2xs [@container_(min-width:12rem)]:hidden"
+                    >
+                      <span className="flex items-center gap-0.5">
+                        {keyTags.slice(0, 4).map((across) => tagMark(across, 'text-[7px]'))}
+                      </span>
+                      {hasComment && <FaHashtag className="text-emerald-500" />}
+                    </span>
+                  )}
+                  <Button
+                    ref={keyMoreRef}
+                    variant="menu"
+                    size="sm"
+                    tabIndex={-1}
+                    title="More actions · or right-click the key"
+                    aria-haspopup="menu"
+                    aria-expanded={Boolean(keyMenu.place)}
+                    onClick={() =>
+                      keyMenu.place
+                        ? keyMenu.close()
+                        : keyMenu.openFrom(keyMoreRef.current!, keyRailButtonsRef.current)
+                    }
+                  >
+                    <span className="flex h-5 items-center">
+                      <FaEllipsisH />
+                    </span>
+                  </Button>
+                </div>
+              </div>
             )}
+            <CellMenu menu={keyMenu} label={clientAppSecret.key || 'Key'} anchorRef={keyMoreRef}>
+              <CellMenuItem
+                icon={FaCopy}
+                label="Copy key"
+                onClick={() =>
+                  navigator.clipboard
+                    .writeText(clientAppSecret.key)
+                    .then(() => toast.info('Copied', { autoClose: 1500 }))
+                }
+              />
+              {/* For a key column too narrow to show them beside ⋯, or a right-click */}
+              {!keyMenu.place?.railShown && keyActions('always')}
+              {userCanDeleteSecrets && (
+                <>
+                  <CellMenuDivider />
+                  <CellMenuItem
+                    icon={stagedForDelete ? FaUndo : FaTrashAlt}
+                    label={
+                      stagedForDelete
+                        ? 'Restore secret'
+                        : !inHiddenEnvs
+                          ? 'Delete secret'
+                          : checkedColumns.length === 1
+                            ? `Delete from ${checkedColumns[0].env.name}`
+                            : 'Delete from shown environments'
+                    }
+                    onClick={() => deleteKey(clientAppSecret.id)}
+                    danger
+                  />
+                </>
+              )}
+            </CellMenu>
 
             {renameSkipsEnvs.length > 0 && (
               <div
@@ -409,41 +508,8 @@ const AppSecretRowComponent = ({
         const clientEntry = clientByEnv.get(env.id) ?? { env, secret: null }
         const serverEntry = serverByEnv.get(env.id)
 
-        if (!column.checked) {
-          const present = Boolean(clientEntry.secret ?? serverEntry?.secret)
-          if (!present && !column.pending && groupSetUp?.envIds.has(env.id))
-            return (
-              <td key={env.id} className={clsx(GRID_CELL_BASE, 'align-middle')}>
-                <SetUpCell setUp={groupSetUp} envId={env.id} envName={env.name} slim />
-              </td>
-            )
-          const hiddenKey = clientEntry.secret?.key
-          const title = column.pending
-            ? `Loading ${env.name}…`
-            : present
-              ? hiddenKey && hiddenKey !== clientAppSecret.key
-                ? `${env.name} has this as ${hiddenKey} — click to show ${env.name}`
-                : `Set in ${env.name} — click to show ${env.name}`
-              : `Missing in ${env.name} — click to show ${env.name}`
-          return (
-            <td key={env.id} className={clsx(GRID_CELL_BASE, 'text-center align-middle')}>
-              <button
-                type="button"
-                onClick={() => showEnv(env.id)}
-                title={title}
-                className="flex h-full min-h-9 w-full items-center justify-center transition-colors hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60"
-              >
-                {column.pending ? (
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-neutral-500/40" />
-                ) : present ? (
-                  <FaCircle className="text-[7px]" style={{ color: envColor(env) }} />
-                ) : (
-                  <span className="h-1.5 w-1.5 rounded-full ring-1 ring-inset ring-neutral-500/60" />
-                )}
-              </button>
-            </td>
-          )
-        }
+        // A shown env still decrypting: what it holds isn't known yet
+        if (!column.checked) return <LoadingEnvCell key={env.id} envName={env.name} />
 
         return (
           <td key={env.id} className={clsx(GRID_CELL_BASE, 'align-top')}>
@@ -453,10 +519,12 @@ const AppSecretRowComponent = ({
               serverEntry={serverEntry}
               rowKey={clientAppSecret.key}
               keyIsStagedForDelete={stagedForDelete}
+              updateType={updateValueType}
+              updateTags={updateTags}
+              updateComment={updateComment}
               sameAsProd={repeatsProd(clientEntry) ? (prodEntry!.env as EnvironmentType) : null}
               inRotatingGroup={isRotating}
-              envRevealed={revealedEnvIds.has(env.id)}
-              revealOnHover={revealOnHover}
+              envRevealed={revealed || revealedEnvIds.has(env.id)}
               highlighted={highlightedEnvId === env.id}
               canUpdateSecrets={canUpdateSecrets}
               canDeleteSecrets={canDeleteSecrets}
@@ -511,8 +579,8 @@ const areAppSecretRowsEqual = (prev: AppSecretRowProps, next: AppSecretRowProps)
   prev.selected === next.selected &&
   prev.selecting === next.selecting &&
   prev.toggleSelected === next.toggleSelected &&
-  prev.revealOnHover === next.revealOnHover &&
   prev.revealedEnvIds === next.revealedEnvIds &&
+  prev.revealed === next.revealed &&
   prev.highlightedEnvId === next.highlightedEnvId &&
   prev.canUpdateSecrets === next.canUpdateSecrets &&
   prev.canDeleteSecrets === next.canDeleteSecrets &&
@@ -520,19 +588,18 @@ const areAppSecretRowsEqual = (prev: AppSecretRowProps, next: AppSecretRowProps)
   // Content-keyed by the grid, so a reference compare is enough
   prev.columns === next.columns &&
   prev.updateKey === next.updateKey &&
-  prev.updateType === next.updateType &&
+  prev.updateValueType === next.updateValueType &&
   prev.updateTags === next.updateTags &&
   prev.updateComment === next.updateComment &&
   prev.updateValue === next.updateValue &&
   prev.addEnvValue === next.addEnvValue &&
   prev.deleteEnvValue === next.deleteEnvValue &&
   prev.deleteKey === next.deleteKey &&
-  prev.showEnv === next.showEnv &&
   prev.logReads === next.logReads &&
   prev.clientAppSecret.id === next.clientAppSecret.id &&
   prev.clientAppSecret.key === next.clientAppSecret.key &&
   rowEntriesEqual(prev.clientAppSecret.envs, next.clientAppSecret.envs) &&
-  // The server copy drives isSealedAndSaved, new/modified tints and the rename hint
+  // The server copy drives the values' sealed lock, new/modified tints and the rename hint
   (prev.serverAppSecret?.key ?? null) === (next.serverAppSecret?.key ?? null) &&
   rowEntriesEqual(prev.serverAppSecret?.envs, next.serverAppSecret?.envs)
 

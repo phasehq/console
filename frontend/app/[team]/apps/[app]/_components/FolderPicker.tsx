@@ -22,10 +22,12 @@ type FolderPickerProps = {
   folders: string[]
   value: string | null
   onChange: (path: string) => void
+  /** The folder that what is being moved is in now: shown as such, and not to be picked */
+  current?: string | null
 }
 
 /** One of an App's folders, or its root, picked from the tree */
-export const FolderPicker = ({ folders, value, onChange }: FolderPickerProps) => {
+export const FolderPicker = ({ folders, value, onChange, current }: FolderPickerProps) => {
   const [query, setQuery] = useState('')
   const options = useMemo(() => ['/', ...[...folders].sort(byTreeOrder)], [folders])
   const search = query.trim().toLowerCase()
@@ -59,11 +61,13 @@ export const FolderPicker = ({ folders, value, onChange }: FolderPickerProps) =>
               type="button"
               role="radio"
               aria-checked={selected}
+              disabled={option === current}
               onClick={() => onChange(option)}
               title={option}
               className={clsx(
                 'flex w-full items-center gap-2 px-2 py-1.5 text-left text-sm text-zinc-900 transition ease dark:text-zinc-100',
-                selected ? 'bg-emerald-400/10' : 'hover:bg-zinc-500/10'
+                selected ? 'bg-emerald-400/10' : 'enabled:hover:bg-zinc-500/10',
+                'disabled:cursor-default disabled:text-neutral-500'
               )}
               // Searching flattens the tree, so each match shows its whole path instead
               style={search ? undefined : { paddingLeft: `${0.5 + Math.max(parts.length - 1, 0)}rem` }}
@@ -80,6 +84,7 @@ export const FolderPicker = ({ folders, value, onChange }: FolderPickerProps) =>
                 {option === '/' ? 'root' : search ? option : parts.at(-1)}
               </span>
               {selected && <FaCheckCircle className="shrink-0 text-emerald-500" />}
+              {option === current && <span className="shrink-0 text-2xs">Now here</span>}
             </button>
           )
         })}

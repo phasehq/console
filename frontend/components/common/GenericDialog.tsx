@@ -5,11 +5,17 @@ import {
   ReactNode,
   Fragment,
   MutableRefObject,
+  AriaRole,
+  createContext,
+  useContext,
 } from 'react'
 import { Dialog, Transition } from '@headlessui/react'
 import { FaTimes } from 'react-icons/fa'
 import { Button, ButtonProps, ButtonVariant } from './Button'
 import clsx from 'clsx'
+
+/** The trigger's role from where it sits: in a menu, it is one of the menu's items */
+export const DialogTriggerRole = createContext<AriaRole | undefined>(undefined)
 
 interface GenericDialogProps {
   title: string
@@ -53,6 +59,7 @@ const GenericDialog = forwardRef(
     ref
   ) => {
     const [isOpen, setIsOpen] = useState<boolean>(false)
+    const triggerRole = useContext(DialogTriggerRole)
 
     const closeModal = () => {
       if (canClose && canClose() === false) return
@@ -88,6 +95,7 @@ const GenericDialog = forwardRef(
               onClick={openModal}
               title={title}
               type="button"
+              role={triggerRole}
               {...buttonProps}
             >
               {buttonContent}
@@ -145,7 +153,10 @@ const GenericDialog = forwardRef(
                         <FaTimes className="text-zinc-900 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300" />
                       </Button>
                     </Dialog.Title>
-                    <div>{children}</div>
+                    {/* Opened from a menu, its own dialogs' triggers aren't that menu's items */}
+                    <DialogTriggerRole.Provider value={undefined}>
+                      <div>{children}</div>
+                    </DialogTriggerRole.Provider>
                   </Dialog.Panel>
                 </Transition.Child>
               </div>

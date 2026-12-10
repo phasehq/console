@@ -15,6 +15,7 @@ import {
   NEW_ENV_CELL,
 } from './gridColumns'
 import { DeletedEnvCell } from './DeletedEnvCell'
+import { LoadingEnvCell } from './LoadingEnvCell'
 
 export const GROUP_HEADER_BG = 'bg-zinc-200 dark:bg-zinc-900'
 
@@ -45,6 +46,8 @@ interface AppSecretGroupProps {
   environments: EnvironmentType[]
   /** The group's instance id in each env it's set up in */
   sourceByEnvId: ReadonlyMap<string, string>
+  /** Envs holding another of its name and folder, which set-up there would clash with */
+  takenEnvIds?: readonly string[]
   depth: number
   canSetUp: boolean
   /** Stable across renders: the set-up context reaches every row in the group */
@@ -64,6 +67,7 @@ export const AppSecretGroup = ({
   columns,
   environments,
   sourceByEnvId,
+  takenEnvIds,
   depth,
   canSetUp,
   onSetUp,
@@ -74,7 +78,10 @@ export const AppSecretGroup = ({
   // An env that is still loading may turn out to have it: no gap to set up until that is known
   const loadingEnvIds = new Set(columns.filter((c) => c.pending).map((c) => c.env.id))
   const missingEnvIds = environments
-    .filter((env) => !sourceByEnvId.has(env.id) && !loadingEnvIds.has(env.id))
+    .filter(
+      (env) =>
+        !sourceByEnvId.has(env.id) && !loadingEnvIds.has(env.id) && !takenEnvIds?.includes(env.id)
+    )
     .map((env) => env.id)
   const missingKey = canSetUp && sourceId ? missingEnvIds.join(',') : ''
 
@@ -116,14 +123,16 @@ export const AppSecretGroup = ({
           </div>
         </td>
         {columns.map((column) => {
-          const { env, checked } = column
+          const { env } = column
           if (column.deleted) return <DeletedEnvCell key={env.id} column={column} />
+          // A shown env still decrypting
+          if (!column.checked) return <LoadingEnvCell key={env.id} envName={env.name} />
           return (
             <td key={env.id} className={clsx(GRID_CELL_BASE, 'align-middle')}>
               {sourceByEnvId.has(env.id) ? (
-                checked && renderPresent?.(env.id)
+                renderPresent?.(env.id)
               ) : setUp.envIds.has(env.id) ? (
-                <SetUpCell setUp={setUp} envId={env.id} envName={env.name} header slim={!checked} />
+                <SetUpCell setUp={setUp} envId={env.id} envName={env.name} header />
               ) : null}
             </td>
           )

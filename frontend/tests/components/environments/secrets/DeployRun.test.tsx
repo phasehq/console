@@ -111,7 +111,7 @@ describe('useDeployRun', () => {
 
   it('says the changes are deployed, not pending, while a saved deploy is read back', async () => {
     await act(async () => root.render(<Probe syncs={[]} changes={one} dirty deploying />))
-    expect(buttons()).toEqual(['1 undeployed change', 'Deploying'])
+    expect(buttons()).toEqual(['1 change', 'Deploying'])
 
     await act(async () => root.render(<Probe syncs={[]} changes={one} dirty deploying unread />))
     expect(buttons()).toEqual(['Loading'])
@@ -268,5 +268,59 @@ describe('useDeployRun', () => {
       await render([makeSync('s1', [ended(EventStatus.Failed)], Status.Failed)])
       expect(face()).toBe('1 sync failed')
     })
+  })
+})
+
+describe('DeployControls with nothing to deploy', () => {
+  let container: HTMLDivElement
+  let root: Root
+
+  const Controls = ({ dirty = false, updatedAt }: { dirty?: boolean; updatedAt: string[] }) => (
+    <DeployControls
+      changes={NO_CHANGES}
+      dirty={dirty}
+      deploying={false}
+      run={useDeployRun([])}
+      syncs={[]}
+      syncsByEnvId={new Map()}
+      environments={updatedAt.map((at, index) => ({ id: `env-${index}`, updatedAt: at }) as never)}
+      manageSyncsHref="/acme/apps/app/syncing"
+      onReview={() => {}}
+      onDiscard={() => {}}
+      onDeploy={() => {}}
+    />
+  )
+  const text = () => container.textContent?.replace(/\s+/g, ' ').trim()
+
+  beforeEach(() => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-06-01T12:00:00Z'))
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    container.remove()
+    jest.useRealTimers()
+  })
+
+  it('says when the latest change to any env was, and keeps saying it as time passes', async () => {
+    const updatedAt = ['2026-06-01T09:00:00Z', '2026-06-01T11:55:00Z']
+    await act(async () => root.render(<Controls updatedAt={updatedAt} />))
+    expect(text()).toContain('Updated 5 minutes ago')
+
+    await act(async () => jest.advanceTimersByTime(30 * 60_000))
+    expect(text()).toContain('Updated 35 minutes ago')
+  })
+
+  it('says "just now" for the last minute', async () => {
+    await act(async () => root.render(<Controls updatedAt={['2026-06-01T11:59:30Z']} />))
+    expect(text()).toContain('Updated just now')
+  })
+
+  it('gives way to the changes waiting to be deployed', async () => {
+    await act(async () => root.render(<Controls dirty updatedAt={['2026-06-01T11:55:00Z']} />))
+    expect(text()).not.toContain('Updated')
   })
 })

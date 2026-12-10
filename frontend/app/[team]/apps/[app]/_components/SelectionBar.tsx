@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, ReactNode } from 'react'
+import { Fragment, ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@apollo/client'
 import { Menu, Popover, Transition } from '@headlessui/react'
 import clsx from 'clsx'
@@ -8,6 +8,8 @@ import {
   FaCheck,
   FaCheckSquare,
   FaDownload,
+  FaEye,
+  FaEyeSlash,
   FaFolderOpen,
   FaMinusSquare,
   FaRegSquare,
@@ -149,7 +151,34 @@ type SelectionBarProps = {
   exportTo?: { environments: EnvironmentType[]; onExport: (envId: string) => void }
   onNewEnvironment?: () => void
   onDelete?: () => void
+  /** Reveals or masks the selected rows' values; it takes Reveal all's place while rows are selected */
+  reveal?: { revealed: boolean; onToggle: () => void }
   onClear: () => void
+}
+
+/** Eases its width to what it holds, as the Deploy pill does: what takes another's place slides in */
+export const SmoothWidth = ({ children }: { children: ReactNode }) => {
+  const innerRef = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState<number>()
+  useLayoutEffect(() => {
+    const inner = innerRef.current
+    if (!inner) return
+    const fit = () => setWidth(Math.ceil(inner.getBoundingClientRect().width))
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(inner)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div
+      className="flex shrink-0 justify-end overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none"
+      style={{ width }}
+    >
+      <div ref={innerRef} className="flex w-max shrink-0">
+        {children}
+      </div>
+    </div>
+  )
 }
 
 /** What can be done with the selected secrets; sits in the grid's toolbar, beside the New menu */
@@ -161,6 +190,7 @@ export const SelectionBar = ({
   exportTo,
   onNewEnvironment,
   onDelete,
+  reveal,
   onClear,
 }: SelectionBarProps) => (
   <div
@@ -259,6 +289,17 @@ export const SelectionBar = ({
         classString="!text-red-600 dark:!text-red-400"
       >
         <span className={LABEL}>Delete</span>
+      </Button>
+    )}
+    {reveal && (
+      <Button
+        variant="ghost"
+        icon={reveal.revealed ? FaEyeSlash : FaEye}
+        title={reveal.revealed ? 'Mask the selected values' : 'Reveal the selected values'}
+        aria-label={reveal.revealed ? 'Mask the selected values' : 'Reveal the selected values'}
+        onClick={reveal.onToggle}
+      >
+        <span className={LABEL}>{reveal.revealed ? 'Mask' : 'Reveal'}</span>
       </Button>
     )}
     <Button

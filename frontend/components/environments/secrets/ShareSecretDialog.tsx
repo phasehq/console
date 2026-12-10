@@ -1,6 +1,7 @@
 import { SecretType } from '@/apollo/graphql'
-import { Button } from '@/components/common/Button'
+import { Button, ButtonSize } from '@/components/common/Button'
 import GenericDialog from '@/components/common/GenericDialog'
+import { LabelFrom, iconBoxClass, labelClass } from './menuLabels'
 import { CreateSharedSecret } from '@/graphql/mutations/environments/shareSecret.gql'
 import { LogSecretReads } from '@/graphql/mutations/environments/readSecret.gql'
 import { useMutation } from '@apollo/client'
@@ -55,9 +56,14 @@ const compareExpiryOptions = (a: ExpiryOptionT, b: ExpiryOptionT) => {
 export const ShareSecretDialog = ({
   secret,
   userCanCreateLockbox,
+  labelFrom = 'never',
+  size,
 }: {
   secret: SecretType
   userCanCreateLockbox: boolean
+  /** Breakpoint from which the button shows its text label */
+  labelFrom?: LabelFrom
+  size?: ButtonSize
 }) => {
   const { activeOrganisation: organisation } = useContext(organisationContext)
 
@@ -138,11 +144,14 @@ export const ShareSecretDialog = ({
       title={box ? 'Share this link' : `Share ${secret.key}`}
       buttonVariant="menu"
       buttonContent={
-        <span className="flex h-6 items-center">
-          <FaShareAlt />
-        </span>
+        <>
+          <span className={iconBoxClass(size)}>
+            <FaShareAlt />
+          </span>
+          <span className={labelClass(labelFrom, size)}>Share</span>
+        </>
       }
-      buttonProps={{ tabIndex: -1 }}
+      buttonProps={{ tabIndex: -1, size }}
       onClose={reset}
     >
       <div className="pt-4">

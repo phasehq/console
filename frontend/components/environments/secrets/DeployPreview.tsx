@@ -34,6 +34,7 @@ import { Tag } from '../Tag'
 import { Button } from '@/components/common/Button'
 import GenericDialog from '@/components/common/GenericDialog'
 import { SECRET_TYPES } from './TypeSelector'
+import { EnvChip } from './EnvLabel'
 
 export type ChangeKind = 'Created' | 'Updated' | 'Deleted'
 
@@ -591,14 +592,6 @@ const EnvHeader = ({
   )
 }
 
-const EnvChip = ({ environment }: { environment?: Partial<EnvironmentType> }) =>
-  environment ? (
-    <span className="flex min-w-0 items-center gap-1 rounded-full bg-zinc-500/10 px-1.5 py-0.5 font-sans text-3xs font-medium text-zinc-700 dark:text-zinc-300">
-      <FaCircle className="shrink-0 text-[6px]" style={{ color: envColor(environment) }} />
-      <span className="truncate">{environment.name}</span>
-    </span>
-  ) : null
-
 const BADGE_GAP = <span className="w-16 shrink-0" />
 
 /** A key's changes across envs: each distinct change once, with the envs it's made in */
@@ -615,7 +608,7 @@ const KeyItem = ({ group, onDiscard }: { group: KeyGroup; onDiscard?: () => void
           change={first}
           tone={sameKind && first.kind === 'Deleted' ? 'deleted' : undefined}
         />
-        {one && <EnvChip environment={first.environment} />}
+        {one && <EnvChip env={first.environment} />}
         <span className="ml-auto shrink-0">
           <DiscardMany
             count={group.changes.length}
@@ -640,14 +633,14 @@ const KeyItem = ({ group, onDiscard }: { group: KeyGroup; onDiscard?: () => void
                 // A change made in one env reads on one line: the env, then what changes there
                 <>
                   <span className="flex w-36 shrink-0">
-                    <EnvChip environment={variant[0].environment} />
+                    <EnvChip env={variant[0].environment} />
                   </span>
                   <ChangeDetails change={variant[0]} className="min-w-0 flex-1" />
                 </>
               ) : (
                 <span className="flex min-w-0 flex-wrap gap-x-2 gap-y-1">
                   {variant.map((change) => (
-                    <EnvChip key={change.id} environment={change.environment} />
+                    <EnvChip key={change.id} env={change.environment} />
                   ))}
                 </span>
               )}

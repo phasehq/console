@@ -129,9 +129,14 @@ export const sortSecrets = (secrets: SecretType[], sort: SortOption): SecretType
 
 /**
  * Sorts AppSecret[] for the cross-env editor.
- * For date-based sorts, uses the earliest createdAt or latest updatedAt across envs.
+ * For date-based sorts, uses the earliest createdAt or latest updatedAt across every env, so a
+ * key keeps its place whichever envs are shown. A value sort reads the first shown env's value.
  */
-export const sortAppSecrets = (secrets: AppSecret[], sort: SortOption): AppSecret[] => {
+export const sortAppSecrets = (
+  secrets: AppSecret[],
+  sort: SortOption,
+  shownEnvIds?: ReadonlySet<string>
+): AppSecret[] => {
   const desc = sort.startsWith('-')
   const field = desc ? sort.slice(1) : sort
   const keyOf = (s: AppSecret): string | number => {
@@ -139,7 +144,9 @@ export const sortAppSecrets = (secrets: AppSecret[], sort: SortOption): AppSecre
       case 'key':
         return s.key
       case 'value':
-        return s.envs.find((e) => e.secret)?.secret?.value ?? ''
+        return (
+          s.envs.find((e) => e.secret && (shownEnvIds?.has(e.env.id!) ?? true))?.secret?.value ?? ''
+        )
       case 'created': {
         const times = s.envs
           .filter((e) => e.secret?.createdAt)

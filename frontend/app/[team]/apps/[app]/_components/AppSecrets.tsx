@@ -56,13 +56,11 @@ import {
   FaFolderPlus,
   FaLink,
   FaPlus,
-  FaRegEye,
   FaSearch,
   FaTimesCircle,
 } from 'react-icons/fa'
 import { FaArrowsRotate, FaBolt, FaCircle, FaXmark } from 'react-icons/fa6'
 import { TbColumnInsertRight, TbDownload } from 'react-icons/tb'
-import { Switch } from '@headlessui/react'
 import clsx from 'clsx'
 import { toast } from 'react-toastify'
 import { Button } from '@/components/common/Button'
@@ -138,7 +136,6 @@ import {
   referenceKeysOf,
   dirtyEnvIds,
   duplicateKeyRowIds,
-  dynamicKeyNames,
   flattenAppSecrets,
   folderFullPath,
   groupRotatingRows,
@@ -152,6 +149,9 @@ import {
   searchedFolders,
   selectionExport,
   selectionTraits,
+  sharedComment,
+  sharedTags,
+  sharedValueType,
   restoreAppSecretEntries,
   revertAppSecretEntries,
   rotationSourceByEnv,
@@ -196,14 +196,18 @@ import { SecretWithFlags } from './EnvValueCell'
 import { useEnvSelection, filterEnvSelection, loadedEnvSelection } from './EnvSelectionProvider'
 import { RowSelection, SecretsGridHeader } from './SecretsGridHeader'
 import { GridScrollControls } from './GridScrollControls'
-import { SelectionBar } from './SelectionBar'
+import { GridBody } from './GridBody'
+import { SelectionBar, SmoothWidth } from './SelectionBar'
 import { MoveToFolderDialog, MoveToFolderDialogHandle } from './MoveToFolderDialog'
 import { useSecretsCache } from './SecretsCacheProvider'
 import {
   GRID_TABLE,
   GridColumn,
+  MORE_TABS_COLUMN_REM,
+  NEW_ENV_BUTTON_REM,
   NEW_ENV_COLUMN_REM,
   NEW_ENV_COLUMN_UPSELL_REM,
+  PHONE_MAX,
   SLIM_COLUMN_WIDTH,
   TRAILING_REM,
   clampColumnPx,
@@ -217,7 +221,9 @@ import {
   GridShape,
   defaultGridShape,
   readGridShape,
+  readOpenFolders,
   writeGridShape,
+  writeOpenFolders,
 } from './gridShape'
 
 const NO_DIRTY_ENVS = new Set<string>()
@@ -303,7 +309,6 @@ type TreeItem =
   | {
       kind: 'dynamicGroup'
       appDynamicSecret: AppDynamicSecret
-      keyNames: string[]
       depth: number
     }
 
@@ -321,7 +326,7 @@ const groupBy = <T,>(items: T[], keyOf: (item: T) => string) => {
   return groups
 }
 
-/** Only the given envs' entries — what search, filters and sorting consider */
+/** Only the given envs' entries — what search and filters consider */
 const projectRow = (row: AppSecret, envIds: Set<string>): AppSecret => ({
   ...row,
   envs: row.envs.filter((entry) => envIds.has(entry.env.id!)),
@@ -347,9 +352,8 @@ const newEnvSecret = (
 })
 
 /**
- * The app's secrets editor: one grid with a column per environment. Checked
- * envs are edited side by side; unchecked ones collapse to slim presence
- * columns. Every edit applies to the checked envs only.
+ * The app's secrets editor: one grid with a column per shown environment, edited
+ * side by side. Hidden envs take no room. Every edit applies to the shown envs only.
  */
 export const AppSecrets = ({
   team,
@@ -399,10 +403,13 @@ export const AppSecrets = ({
   const [serverAppSecrets, setServerAppSecrets] = useState<AppSecret[]>(cachedSnapshot)
   const [clientAppSecrets, setClientAppSecrets] = useState<AppSecret[]>(() => serverAppSecrets)
 
-  const [revealOnHover, setRevealOnHover] = useState(false)
   // Envs whose values are shown; "Reveal all" is every checked env
   const [revealedEnvIds, setRevealedEnvIds] = useState<ReadonlySet<string>>(NO_ENVS)
+  // Rows whose values are shown, from the selection's own reveal
+  const [revealedRowIds, setRevealedRowIds] = useState<ReadonlySet<string>>(NO_ROWS)
   const [searchQuery, setSearchQuery] = useState<string>('')
+  // A key left empty is marked once a deploy has been refused for it, not while it is being typed
+  const [emptyKeysMarked, setEmptyKeysMarked] = useState(false)
 
   // Expanded folders by full path; while searching, folders holding matches open on their own
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set())
@@ -499,8 +506,15 @@ export const AppSecrets = ({
     return () => controller.abort()
   }, [])
 
-  const { selectedEnvIds, toggleEnv, soloEnv, showAllEnvs, setDirtyEnvIds, withEnvSelection } =
-    useEnvSelection()
+  const {
+    selectedEnvIds,
+    toggleEnv,
+    soloEnv,
+    restoreCount,
+    showAllEnvs,
+    startOnOneEnv,
+    withEnvSelection,
+  } = useEnvSelection()
 
   const router = useRouter()
   // Like a link to another folder: with undeployed changes it asks first
@@ -509,12 +523,6 @@ export const AppSecrets = ({
     if (unsavedChanges && !deploySaved) leaveDialogRef.current?.open(go)
     else go()
   }
-
-  // Envs with undeployed changes can't be hidden until they're deployed or discarded
-  useEffect(() => {
-    setDirtyEnvIds(dirtyEnvSet)
-  }, [dirtyEnvSet, setDirtyEnvIds])
-  useEffect(() => () => setDirtyEnvIds(NO_DIRTY_ENVS), [setDirtyEnvIds])
 
   const {
     environments,
@@ -527,6 +535,21 @@ export const AppSecrets = ({
     refetch,
     readSaved,
   } = useAppSecrets(app, userCanReadSecrets, unsavedChanges ? 0 : 10000, selectedEnvIds)
+
+  // Open folders are kept in this browser by id, never by name, and reopened once folders load
+  const foldersReopenedRef = useRef(false)
+  useLayoutEffect(() => {
+    if (appFolders.length === 0) return
+    const idsOf = (folder: AppFolder) => folder.envs.flatMap((entry) => entry.folder?.id ?? [])
+    if (foldersReopenedRef.current) {
+      const open = appFolders.filter((folder) => expandedFolders.has(folderFullPath(folder)))
+      return writeOpenFolders(app, open.flatMap(idsOf))
+    }
+    foldersReopenedRef.current = true
+    const ids = readOpenFolders(app)
+    const open = appFolders.filter((folder) => idsOf(folder).some((id) => ids.has(id)))
+    if (open.length > 0) setExpandedFolders(new Set(open.map(folderFullPath)))
+  }, [app, appFolders, expandedFolders])
 
   // Optimistic column order — renders instantly while the mutation + refetch confirm
   const [envOrderOverride, setEnvOrderOverride] = useState<string[] | null>(null)
@@ -561,15 +584,25 @@ export const AppSecrets = ({
   const allEnvIdsKey = orderedEnvironments.map((env) => env.id).join(',')
   const allEnvIds = useMemo(() => (allEnvIdsKey ? allEnvIdsKey.split(',') : []), [allEnvIdsKey])
 
+  // A phone starts on one env, judged once as the envs first load: the others page sideways
+  // once shown again
+  const startedRef = useRef(false)
+  useEffect(() => {
+    if (startedRef.current || allEnvIds.length === 0) return
+    startedRef.current = true
+    if (window.innerWidth < PHONE_MAX) startOnOneEnv(allEnvIds)
+  }, [allEnvIds, startOnOneEnv])
+
   // An env that is scheduled for deletion keeps a slim column where it stood, to restore it from
   const deletedEnvs = useDeletedEnvironments(app, userCanReadEnvironments)
   const [openDeletedId, setOpenDeletedId] = useState<string | null>(null)
   const openDeleted =
     (openDeletedId && deletedEnvs.environments.find((env) => env.id === openDeletedId)) || null
 
-  // Content-keyed: every data publish brings fresh env objects, and rows reference-compare this
+  // Content-keyed: every data publish brings fresh env objects, and rows reference-compare this.
+  // Hidden envs take no room; a shown env still decrypting keeps a slim place until it can be edited
   const columnsDraft: GridColumn[] = withDeletedColumns(
-    orderedEnvironments.map((env) => ({
+    filterEnvSelection(orderedEnvironments, selectedEnvIds).map((env) => ({
       env,
       checked: checkedSet.has(env.id),
       pending: pendingEnvIds.includes(env.id),
@@ -579,6 +612,10 @@ export const AppSecrets = ({
   const columnsKey = columnsSignature(columnsDraft)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const columns = useMemo(() => columnsDraft, [columnsKey])
+  // With one env shown, its header says how many envs a click on its name brings back
+  const shownEnvIds = columns.filter((column) => !column.deleted).map((column) => column.env.id)
+  const isolatedRestoreCount =
+    shownEnvIds.length === 1 ? restoreCount(shownEnvIds[0], allEnvIds) : 0
   const viewport = useViewportMetrics()
   const gridScrollerRef = useRef<HTMLDivElement>(null)
 
@@ -798,14 +835,44 @@ export const AppSecrets = ({
     [updateCheckedEntries]
   )
 
+  const handleUpdateValueType = useCallback(
+    (id: string, envId: string, type: ApiSecretTypeChoices) => {
+      // A saved sealed value can never change type
+      const saved = entryFor(serverByIdRef.current.get(id), envId)?.secret
+      if (saved?.type === ApiSecretTypeChoices.Sealed) return
+      setClientAppSecrets((prev) =>
+        prev.map((row) =>
+          row.id !== id
+            ? row
+            : {
+                ...row,
+                envs: row.envs.map((entry) =>
+                  entry.env.id === envId && entry.secret
+                    ? { ...entry, secret: { ...entry.secret, type } }
+                    : entry
+                ),
+              }
+        )
+      )
+    },
+    []
+  )
+
+  // Each env's value has its own tags and comment: a value's menu sets one env's, the key's menu
+  // those of the envs shown
   const handleUpdateSecretTags = useCallback(
-    (id: string, tags: SecretTagType[]) => updateCheckedEntries(id, (secret) => ({ ...secret, tags })),
+    (id: string, byEnv: Record<string, SecretTagType[]>) =>
+      updateCheckedEntries(id, (secret, envId) =>
+        envId in byEnv ? { ...secret, tags: byEnv[envId] } : secret
+      ),
     [updateCheckedEntries]
   )
 
   const handleUpdateSecretComment = useCallback(
-    (id: string, comment: string) =>
-      updateCheckedEntries(id, (secret) => ({ ...secret, comment })),
+    (id: string, byEnv: Record<string, string>) =>
+      updateCheckedEntries(id, (secret, envId) =>
+        envId in byEnv ? { ...secret, comment: byEnv[envId] } : secret
+      ),
     [updateCheckedEntries]
   )
 
@@ -831,14 +898,11 @@ export const AppSecrets = ({
       setClientAppSecrets((prev) =>
         prev.map((row) => {
           if (row.id !== id) return row
-          // Inherit the key-level type, tags and comment from the row's other values
-          const source =
-            row.envs.find((entry) => entry.secret && editableEnvIdsRef.current.has(entry.env.id!))
-              ?.secret ?? row.envs.find((entry) => entry.secret)?.secret
+          // Its type, tags and comment are those the key's other values share
           const secret = newEnvSecret(environment, row.key, row.path ?? secretPath, {
-            type: source?.type ?? ApiSecretTypeChoices.Secret,
-            tags: source?.tags ?? [],
-            comment: source?.comment ?? '',
+            type: sharedValueType(row),
+            tags: sharedTags(row),
+            comment: sharedComment(row),
           })
           return {
             ...row,
@@ -906,6 +970,7 @@ export const AppSecrets = ({
       path: string = secretPath
     ) => {
       const editable = editableEnvIdsRef.current
+      setEmptyKeysMarked(false)
       setClientAppSecrets((prev) => [
         {
           id: crypto.randomUUID(),
@@ -1258,17 +1323,11 @@ export const AppSecrets = ({
         if (expanded) walk(fullPath, depth + 1)
       }
 
-      for (const appDynamicSecret of dynamicsByPath.get(path) ?? []) {
-        const keyNames = dynamicKeyNames(appDynamicSecret.envs, checkedSet)
-        items.push({ kind: 'dynamicGroup', appDynamicSecret, keyNames, depth })
-      }
+      for (const appDynamicSecret of dynamicsByPath.get(path) ?? [])
+        items.push({ kind: 'dynamicGroup', appDynamicSecret, depth })
 
-      const levelRows = rowsByPath.get(path) ?? []
-      const byId = new Map(levelRows.map((row) => [row.id, row]))
-      const sorted = sortAppSecrets(
-        levelRows.map((row) => projectRow(row, checkedSet)),
-        sort
-      ).map((projected) => byId.get(projected.id)!)
+      // On every env's dates, so a key keeps its place as envs are switched
+      const sorted = sortAppSecrets(rowsByPath.get(path) ?? [], sort, checkedSet)
       for (const item of groupRotatingRows(sorted, checkedSet)) items.push({ ...item, depth })
     }
     walk(secretPath, 0)
@@ -1289,7 +1348,7 @@ export const AppSecrets = ({
   ])
 
   // The key column fits the longest key or folder name on screen, indent included
-  // ...and its secret rows' hover menus: they start after the row's indent and show its tags
+  // ...and its secret rows' buttons: they start after the row's indent and show its tags
   const measured = useMemo(() => {
     let keys = 0
     let folders = 0
@@ -1315,8 +1374,9 @@ export const AppSecrets = ({
         item.appSecrets.forEach((row) => measureRow(row, item.depth))
         number(item.appSecrets[0]?.path, item.appSecrets.length)
       } else {
-        item.keyNames.forEach((name) => (keys = Math.max(keys, name.length + indent)))
-        number(item.appDynamicSecret.path, item.keyNames.length)
+        const { keyNames } = item.appDynamicSecret
+        keyNames.forEach((name) => (keys = Math.max(keys, name.length + indent)))
+        number(item.appDynamicSecret.path, keyNames.length)
       }
     }
     return {
@@ -1344,11 +1404,17 @@ export const AppSecrets = ({
     organisation?.plan === ApiOrganisationPlanChoices.Fr
       ? ApiOrganisationPlanChoices.Pr
       : ApiOrganisationPlanChoices.En
-  const trailingRem = !userCanCreateEnvironments
-    ? TRAILING_REM
-    : newEnvPaywalled
-      ? NEW_ENV_COLUMN_UPSELL_REM
-      : NEW_ENV_COLUMN_REM
+  // With several envs shown, the closed tabs fold into "+N more" in the trailing column, beside a
+  // + for a new environment
+  const foldsClosedTabs =
+    shownEnvIds.length > 1 && orderedEnvironments.some((env) => !shownEnvIds.includes(env.id))
+  const trailingRem = foldsClosedTabs
+    ? MORE_TABS_COLUMN_REM + (userCanCreateEnvironments ? NEW_ENV_BUTTON_REM : 0)
+    : !userCanCreateEnvironments
+      ? TRAILING_REM
+      : newEnvPaywalled
+        ? NEW_ENV_COLUMN_UPSELL_REM
+        : NEW_ENV_COLUMN_REM
 
   const layoutFor = (widths: Record<string, number>) =>
     gridLayout({
@@ -1389,6 +1455,11 @@ export const AppSecrets = ({
       keyCol.style.width = preview.keyColumnWidth
       const own = widths[columnId]
       if (col !== keyCol) col.style.width = own !== undefined ? `${clampColumnPx(own)}px` : ''
+      // On a phone a key drag resizes every env: each takes the room the key leaves
+      if (preview.envColumnWidth)
+        table
+          .querySelectorAll<HTMLTableColElement>('col[data-checked]')
+          .forEach((envCol) => (envCol.style.width = preview.envColumnWidth!))
       table.style.minWidth = preview.tableMinWidth
       table.style.width = preview.tableWidth
     },
@@ -1523,6 +1594,16 @@ export const AppSecrets = ({
     })
     clearSelection()
   }
+
+  // The folders the selected rows are in now: the move dialog offers the others
+  const selectedPaths = useMemo(
+    () => [
+      ...new Set(
+        clientAppSecrets.filter((row) => selectedSet.has(row.id)).map((row) => row.path ?? '/')
+      ),
+    ],
+    [clientAppSecrets, selectedSet]
+  )
 
   // What the selected values in the shown envs have in common, for the bar's menus
   const selectionTraitsNow = useMemo(
@@ -1768,17 +1849,38 @@ export const AppSecrets = ({
     [revealEnvs]
   )
   const toggleGlobalReveal = () => {
-    if (allRevealed) return setRevealedEnvIds(NO_ENVS)
+    if (allRevealed) {
+      setRevealedRowIds(NO_ROWS)
+      return setRevealedEnvIds(NO_ENVS)
+    }
     revealEnvs(
       checkedEnvironments.filter((env) => !revealedEnvIds.has(env.id)).map((env) => env.id)
     )
+  }
+
+  // The selection's reveal: its rows' values in the shown envs, logging a read of each saved one
+  const selectionRevealed = selection.length > 0 && selection.every((id) => revealedRowIds.has(id))
+  const toggleSelectionReveal = () => {
+    if (selectionRevealed)
+      return setRevealedRowIds((prev) => new Set([...prev].filter((id) => !selectedSet.has(id))))
+    setRevealedRowIds((prev) => new Set([...prev, ...selection]))
+    const ids = clientAppSecrets
+      .filter((row) => selectedSet.has(row.id))
+      .flatMap((row) => {
+        const saved = serverByIdRef.current.get(row.id)
+        return checkedEnvironments.flatMap((env) => {
+          const secret = entryFor(row, env.id)?.secret && entryFor(saved, env.id)?.secret
+          return secret && secret.type !== ApiSecretTypeChoices.Sealed ? [secret.id] : []
+        })
+      })
+    if (ids.length > 0) readSecrets({ variables: { ids } })
   }
 
   // ---- Deploy ----
 
   /**
    * Encrypts every new or modified value with its env's keys and sends one
-   * bulk create/update/delete. Values are only ever in the checked envs.
+   * bulk create/update/delete, for every env: a hidden one keeps its changes.
    */
   const handleBulkUpdateSecrets = async () => {
     const userKxKeys = {
@@ -1924,8 +2026,15 @@ export const AppSecrets = ({
 
     if (activeRows.some((row) => row.key === '')) {
       toast.error('Secret keys cannot be empty!')
+      setEmptyKeysMarked(true)
+      Array.from(
+        gridScrollerRef.current?.querySelectorAll<HTMLInputElement>('td input:enabled') ?? []
+      )
+        .find((input) => input.value === '')
+        ?.focus()
       return false
     }
+    setEmptyKeysMarked(false)
 
     const repeated = repeatedKeyToFix(clientAppSecrets, alignedServerRows, dynamicKeySlots)
     if (repeated) {
@@ -1957,10 +2066,11 @@ export const AppSecrets = ({
       return false
     }
 
+    // Hidden envs keep their changes, so the rows a deploy changes reach past the ones shown
     const refErrors = deployReferenceErrors(
       clientAppSecrets,
       alignedServerRows,
-      checkedSet,
+      new Set([...checkedSet, ...dirtyEnvSet]),
       referenceContext
     )
     if (refErrors.length > 0) {
@@ -2237,53 +2347,55 @@ export const AppSecrets = ({
 
   // Permissions come with the organisation; until then, assume the usual menu rather than swap it in late
   const offersNewSecret = userCanCreateSecrets || (fetching && !organisation)
-  const newSecretMenu = offersNewSecret ? (
-    <SplitButton
-      variant="primary"
-      aria-label="New Secret"
-      onClick={() => handleAddNewClientSecret()}
-      menuContent={
-        <div className="flex w-max flex-col gap-0.5">
-          {userCanCreateRotation && (
-            <NewMenuItem icon={FaArrowsRotate} onClick={() => handleNewGroup('rotation')}>
-              Rotating Secret
-              {!allowRotatingSecrets && <PlanLabel plan={ApiOrganisationPlanChoices.Pr} />}
+  const renderNewSecretMenu = (label: ReactNode, classString?: string) =>
+    offersNewSecret ? (
+      <SplitButton
+        variant="primary"
+        aria-label="New Secret"
+        classString={classString}
+        onClick={() => handleAddNewClientSecret()}
+        menuContent={
+          <div className="flex w-max flex-col gap-0.5">
+            {userCanCreateRotation && (
+              <NewMenuItem icon={FaArrowsRotate} onClick={() => handleNewGroup('rotation')}>
+                Rotating Secret
+                {!allowRotatingSecrets && <PlanLabel plan={ApiOrganisationPlanChoices.Pr} />}
+              </NewMenuItem>
+            )}
+            <NewMenuItem icon={FaBolt} onClick={() => handleNewGroup('dynamic')}>
+              Dynamic Secret
+              {!allowDynamicSecrets && <PlanLabel plan={ApiOrganisationPlanChoices.En} />}
             </NewMenuItem>
-          )}
-          <NewMenuItem icon={FaBolt} onClick={() => handleNewGroup('dynamic')}>
-            Dynamic Secret
-            {!allowDynamicSecrets && <PlanLabel plan={ApiOrganisationPlanChoices.En} />}
-          </NewMenuItem>
-          <NewMenuItem
-            icon={FaLink}
-            onClick={() => handleAddNewClientSecret('', ApiSecretTypeChoices.Secret, '${')}
-          >
-            Reference a secret
-          </NewMenuItem>
-          <NewMenuItem icon={FaFolderPlus} onClick={() => newFolderDialogRef.current?.openModal()}>
-            New Folder
-          </NewMenuItem>
-          {userCanCreateEnvironments && (
             <NewMenuItem
-              icon={TbColumnInsertRight}
-              onClick={() => newEnvironmentRef.current?.openModal()}
+              icon={FaLink}
+              onClick={() => handleAddNewClientSecret('', ApiSecretTypeChoices.Secret, '${')}
             >
-              New Environment
-              {newEnvPaywalled && <PlanLabel plan={newEnvPlan} />}
+              Reference a secret
             </NewMenuItem>
-          )}
-          <NewMenuItem icon={TbDownload} onClick={() => importDialogRef.current?.openModal()}>
-            Import secrets
-          </NewMenuItem>
-        </div>
-      }
-    >
-      <FaPlus />{' '}
-      <span className="hidden sm:inline">
-        <span className="hidden xl:inline">New </span>Secret
-      </span>
-    </SplitButton>
-  ) : null
+            <NewMenuItem
+              icon={FaFolderPlus}
+              onClick={() => newFolderDialogRef.current?.openModal()}
+            >
+              New Folder
+            </NewMenuItem>
+            {userCanCreateEnvironments && (
+              <NewMenuItem
+                icon={TbColumnInsertRight}
+                onClick={() => newEnvironmentRef.current?.openModal()}
+              >
+                New Environment
+                {newEnvPaywalled && <PlanLabel plan={newEnvPlan} />}
+              </NewMenuItem>
+            )}
+            <NewMenuItem icon={TbDownload} onClick={() => importDialogRef.current?.openModal()}>
+              Import secrets
+            </NewMenuItem>
+          </div>
+        }
+      >
+        <FaPlus /> {label}
+      </SplitButton>
+    ) : null
 
   const selectionBar = selecting ? (
     <SelectionBar
@@ -2306,6 +2418,7 @@ export const AppSecrets = ({
       exportTo={{ environments: checkedEnvironments, onExport: handleExportSelected }}
       onNewEnvironment={userCanCreateEnvironments ? handleNewEnvironmentFromSelection : undefined}
       onDelete={userCanDeleteSecrets ? handleDeleteSelected : undefined}
+      reveal={{ revealed: selectionRevealed, onToggle: toggleSelectionReveal }}
       onClear={clearSelection}
     />
   ) : null
@@ -2321,7 +2434,8 @@ export const AppSecrets = ({
   // Judged on the checked envs: hidden envs' secrets aren't in the grid
   const hasContent =
     visibleRows.length > 0 || visibleFolders.length > 0 || visibleDynamicSecrets.length > 0
-  const colSpan = columns.length + 2
+  // A phone has no trailing column: a cell that spanned one would add it back
+  const colSpan = columns.length + (viewport.width < PHONE_MAX ? 1 : 2)
 
   // Every env asked for is still decrypting (a link narrowed the grid to one of them): as on a
   // first load there is nothing of theirs to show yet. One that can't be decrypted: a failed load
@@ -2352,12 +2466,13 @@ export const AppSecrets = ({
   const [savedShape, setSavedShape] = useState<GridShape | null | undefined>(undefined)
   useLayoutEffect(() => setSavedShape(readGridShape(app)), [app])
   const skeletonShape = savedShape ?? defaultGridShape(trailingRem)
+  // The grid's own actions (+ Secret, the selection) show with the grid; an empty one offers them itself
+  const showsGridActions = hasContent || (loadingGrid && skeletonShape.rows !== '')
 
-  // This visit's layout, kept for the next: a fresh load opens on the plain view at the root
+  // This visit's layout, kept for the next: a fresh load opens at the root, its folders as left
   const shapeJson = useMemo(() => {
     if (fetching || orderedEnvironments.length === 0 || unsavedChanges) return null
-    if (secretPath !== '/' || searching || filterIsActive(filter) || expandedFolders.size > 0)
-      return null
+    if (secretPath !== '/' || searching || filterIsActive(filter)) return null
     const shape: GridShape = {
       envs: columns.map(({ env, deleted }) => ({
         id: env.id,
@@ -2372,7 +2487,7 @@ export const AppSecrets = ({
           item.kind === 'folder'
             ? 'f'
             : item.kind === 'dynamicGroup'
-              ? 'g' + 'd'.repeat(item.keyNames.length)
+              ? 'g' + 'd'.repeat(item.appDynamicSecret.keyNames.length)
               : item.kind === 'group'
                 ? 'g' + 'r'.repeat(item.appSecrets.length)
                 : 's'
@@ -2389,7 +2504,6 @@ export const AppSecrets = ({
     secretPath,
     searching,
     filter,
-    expandedFolders,
     measured,
     trailingRem,
     treeItems,
@@ -2405,7 +2519,6 @@ export const AppSecrets = ({
       carriedRowKeys,
       selecting,
       toggleRowSelected,
-      revealOnHover,
       revealedEnvIds,
       userCanUpdateSecrets,
       userCanDeleteSecrets,
@@ -2440,7 +2553,17 @@ export const AppSecrets = ({
       const isDuplicate = duplicateRowIds.has(appSecret.id)
       const selected = selectedSet.has(appSecret.id)
       const highlightedEnvId = highlight?.rowId === appSecret.id ? highlight.envId : null
-      const deps = [appSecret, serverAppSecret, depth, index, isDuplicate, selected, highlightedEnvId]
+      const revealed = revealedRowIds.has(appSecret.id)
+      const deps = [
+        appSecret,
+        serverAppSecret,
+        depth,
+        index,
+        isDuplicate,
+        selected,
+        revealed,
+        highlightedEnvId,
+      ]
 
       const cached = previous.get(appSecret.id)
       const element =
@@ -2458,21 +2581,20 @@ export const AppSecrets = ({
             selected={selected}
             selecting={selecting}
             toggleSelected={toggleRowSelected}
-            revealOnHover={revealOnHover}
             revealedEnvIds={revealedEnvIds}
+            revealed={revealed}
             highlightedEnvId={highlightedEnvId}
             canUpdateSecrets={userCanUpdateSecrets}
             canDeleteSecrets={userCanDeleteSecrets}
             canCreateLockbox={userCanCreateLockbox}
             updateKey={handleUpdateSecretKey}
-            updateType={handleUpdateSecretType}
+            updateValueType={handleUpdateValueType}
             updateTags={handleUpdateSecretTags}
             updateComment={handleUpdateSecretComment}
             updateValue={handleUpdateSecretValue}
             addEnvValue={handleAddNewEnvValue}
             deleteEnvValue={stageEnvValueForDelete}
             deleteKey={handleStageClientSecretForDelete}
-            showEnv={handleToggleEnv}
             logReads={logSecretReads}
           />
         )
@@ -2492,7 +2614,6 @@ export const AppSecrets = ({
             onToggle={toggleFolder}
             href={withEnvSelection(`${basePath}${appFolderRoute(item.fullPath)}`)}
             columns={columns}
-            showEnv={handleToggleEnv}
             addFolderIn={userCanCreateSecrets ? handleAddFolderIn : undefined}
             editFolder={userCanUpdateSecrets ? handleRequestEditFolder : undefined}
             deleteFolder={userCanDeleteSecrets ? handleRequestDeleteFolder : undefined}
@@ -2519,6 +2640,7 @@ export const AppSecrets = ({
             columns={columns}
             environments={orderedEnvironments}
             sourceByEnvId={sourceByEnvId}
+            takenEnvIds={appDynamicSecret.otherKeysEnvIds}
             depth={item.depth}
             canSetUp={userCanCreateSecrets}
             onSetUp={handleGroupSetUp}
@@ -2533,15 +2655,16 @@ export const AppSecrets = ({
               )
             }}
           >
-            {item.keyNames.map((keyName) => (
+            {appDynamicSecret.keyNames.map((keyName) => (
               <AppDynamicSecretKeyRow
                 key={`${appDynamicSecret.id}-${keyName}`}
                 index={nextIndex(appDynamicSecret.path)}
                 depth={item.depth}
                 keyName={keyName}
                 envs={appDynamicSecret.envs}
+                name={appDynamicSecret.name}
+                otherKeysEnvIds={appDynamicSecret.otherKeysEnvIds}
                 columns={columns}
-                showEnv={handleToggleEnv}
               />
             ))}
           </AppSecretGroup>
@@ -2675,20 +2798,44 @@ export const AppSecrets = ({
         }
       >
         {userCanCreateSecrets && (
-          <div className="flex items-center gap-4">
-            <Button variant="outline" onClick={() => importDialogRef.current?.openModal()}>
+          // A phone has no room for the three in a row: there they stack, one width and height
+          <div className="flex w-full max-w-[16rem] flex-col gap-2 sm:w-auto sm:max-w-none sm:flex-row sm:items-center sm:gap-4">
+            <Button
+              variant="outline"
+              classString="max-sm:py-2"
+              onClick={() => importDialogRef.current?.openModal()}
+            >
               <TbDownload /> Import secrets
             </Button>
-            <Button variant="outline" onClick={() => newFolderDialogRef.current?.openModal()}>
+            <Button
+              variant="outline"
+              classString="max-sm:py-2"
+              onClick={() => newFolderDialogRef.current?.openModal()}
+            >
               <FaFolderPlus /> New Folder
             </Button>
             {/* The whole menu: rotating and dynamic secrets start here too when there is no toolbar */}
-            {newSecretMenu}
+            {renderNewSecretMenu('New Secret', 'max-sm:py-2')}
           </div>
         )}
       </EmptyState>
     )
   }
+
+  const revealAll = (
+    <Button
+      variant="outline"
+      classString="shrink-0"
+      onClick={toggleGlobalReveal}
+      aria-label={allRevealed ? 'Mask all' : 'Reveal all'}
+      title={allRevealed ? 'Mask all' : 'Reveal all'}
+    >
+      <div className="flex items-center gap-2">
+        {allRevealed ? <FaEyeSlash /> : <FaEye />}
+        <span className="hidden xl:inline">{allRevealed ? 'Mask all' : 'Reveal all'}</span>
+      </div>
+    </Button>
+  )
 
   return (
     <SecretReferenceContext.Provider value={liveReferenceContext}>
@@ -2707,6 +2854,10 @@ export const AppSecrets = ({
               onToggle={handleToggleEnv}
               onSolo={handleSoloEnv}
               onShowAll={showAllEnvs}
+              onNewEnvironment={
+                userCanCreateEnvironments ? () => newEnvironmentRef.current?.openModal() : undefined
+              }
+              newEnvironmentPlan={newEnvPaywalled ? newEnvPlan : undefined}
             />
             {checkedEnvironments.length < orderedEnvironments.length && (
               <button
@@ -2726,18 +2877,34 @@ export const AppSecrets = ({
             folders={pathOptions}
             onNavigate={goToPath}
           />
+          {/* The changes and Deploy, at the line's right. No box on a phone, where they float or are gone */}
+          <div className="flex min-w-0 items-center max-md:contents sm:pr-4 md:ml-auto">
+            <DeployControls {...deployControls} />
+          </div>
         </div>
 
-        {/* Wraps only when search, filter and sort can't keep 20rem beside the deploy controls */}
-        <div className="flex w-full flex-col items-stretch justify-between gap-2 border-b border-neutral-500/20 pb-4 md:flex-row md:flex-wrap md:items-center">
+        {/* Wraps only when search, filter and sort can't keep 20rem beside + Secret and Mask all */}
+        {/* From xl, where a selection's actions join this row, the search gives way rather than the row wrap */}
+        <div className="flex w-full flex-col items-stretch justify-between gap-2 border-b border-neutral-500/20 pb-4 md:flex-row md:flex-wrap md:items-center xl:flex-nowrap">
           <div className="flex min-w-0 items-center gap-2 md:grow md:basis-80">
-            <div className="relative flex min-w-0 flex-1 items-center rounded-md bg-zinc-100 px-2 dark:bg-zinc-800 md:flex-initial">
+            {/* Selecting rows on a narrower screen, their actions take the place of search, filter and sort */}
+            {selecting && (
+              <div className="hidden min-w-0 flex-1 [container-type:inline-size] md:max-xl:flex">
+                {selectionBar}
+              </div>
+            )}
+            <div
+              className={clsx(
+                'relative flex min-w-0 flex-1 items-center rounded-md bg-zinc-100 px-2 dark:bg-zinc-800 md:flex-initial',
+                selecting && 'md:max-xl:hidden'
+              )}
+            >
               <div className="">
                 <FaSearch className="text-neutral-500" />
               </div>
               <input
                 placeholder="Search keys or values"
-                className="custom min-w-0 w-full bg-zinc-100 dark:bg-zinc-800 placeholder:text-neutral-500 text-2xs 2xl:text-xs md:w-auto"
+                className="custom min-w-0 w-full bg-zinc-100 dark:bg-zinc-800 placeholder:text-neutral-500 py-1 text-xs md:w-40"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -2750,17 +2917,35 @@ export const AppSecrets = ({
                 onClick={() => setSearchQuery('')}
               />
             </div>
-            <div className="relative shrink-0">
+            <div className={clsx('relative shrink-0', selecting && 'md:max-xl:hidden')}>
               <FilterMenu filter={filter} setFilter={setFilter} availableTags={availableTags} />
             </div>
-            <div className="relative shrink-0">
+            <div className={clsx('relative shrink-0', selecting && 'md:max-xl:hidden')}>
               <SortMenu sort={sort} setSort={setSort} />
             </div>
+            {/* A phone keeps it here; elsewhere it is at the toolbar's right */}
+            {hasContent && !selecting && <div className="shrink-0 md:hidden">{revealAll}</div>}
           </div>
 
-          <div className="flex min-w-0 items-center sm:pr-4 md:ml-auto">
-            <DeployControls {...deployControls} />
-          </div>
+          {/* A phone has + Secret below, beside the selection */}
+          {showsGridActions && (
+            <div
+              className="flex min-w-0 items-center gap-2 max-md:hidden sm:pr-4 md:ml-auto"
+              inert={loadingGrid || savingAndFetching}
+            >
+              {/* Selecting rows, Reveal all goes into their actions, which slide in in its place */}
+              {hasContent && (
+                <SmoothWidth>
+                  {selecting ? <div className="hidden xl:flex">{selectionBar}</div> : revealAll}
+                </SmoothWidth>
+              )}
+              {renderNewSecretMenu(
+                <span>
+                  <span className="hidden xl:inline">New </span>Secret
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Not only while there are changes: discarding the last one in it must leave its Undo */}
@@ -2850,58 +3035,24 @@ export const AppSecrets = ({
           }}
         />
 
-        {(hasContent || (loadingGrid && skeletonShape.rows !== '')) && (
-          // A size container: the selection bar drops its labels by this row's width, not the window's
+        {showsGridActions && (
+          // A phone's row for the selection and + Secret, which are up in the toolbar elsewhere. A
+          // size container: the selection bar drops its labels by this row's width, not the window's
           <div
             // While loading, the real controls hold their places, switched off; a deploy replaces what they'd edit
             inert={loadingGrid || savingAndFetching}
             className={clsx(
-              'flex flex-col gap-2 [container-type:inline-size] lg:flex-row lg:items-center lg:justify-between',
+              'flex flex-row items-center justify-between gap-2 [container-type:inline-size] md:hidden',
               loadingGrid && 'opacity-60'
             )}
           >
-            <div className="flex flex-wrap items-center gap-2 sm:gap-4 lg:shrink-0 lg:flex-nowrap">
-              <Button
-                variant="outline"
-                onClick={toggleGlobalReveal}
-                aria-label={allRevealed ? 'Mask all' : 'Reveal all'}
-                title={allRevealed ? 'Mask all' : 'Reveal all'}
-              >
-                <div className="flex items-center gap-2">
-                  {allRevealed ? <FaEyeSlash /> : <FaEye />}
-                  <span className="hidden xl:inline">
-                    {allRevealed ? 'Mask all' : 'Reveal all'}
-                  </span>
-                </div>
-              </Button>
-
-              <label className="flex items-center gap-2 sm:pl-2 sm:border-l border-neutral-500/20 cursor-pointer select-none">
-                <Switch
-                  checked={revealOnHover}
-                  onChange={setRevealOnHover}
-                  className={clsx(
-                    revealOnHover
-                      ? 'bg-emerald-400/10 ring-emerald-400/20'
-                      : 'bg-neutral-500/40 ring-neutral-500/30',
-                    'relative inline-flex h-6 w-11 items-center rounded-full ring-1 ring-inset transition-colors'
-                  )}
-                >
-                  <span
-                    className={clsx(
-                      revealOnHover ? 'translate-x-6 bg-emerald-400' : 'translate-x-1 bg-neutral-500',
-                      'inline-block h-4 w-4 transform rounded-full transition-transform'
-                    )}
-                  />
-                </Switch>
-                <span className="flex items-center gap-1.5 text-sm text-neutral-500">
-                  <FaRegEye className={revealOnHover ? 'text-emerald-500' : ''} />
-                  Reveal on hover
-                </span>
-              </label>
-            </div>
-            <div className="flex min-w-0 items-center justify-end gap-2 sm:gap-4 sm:pr-4">
+            <div className="ml-auto flex min-w-0 items-center justify-end gap-2 sm:gap-4 sm:pr-4">
               {selectionBar}
-              {newSecretMenu}
+              {renderNewSecretMenu(
+                <span className="hidden sm:inline">
+                  <span className="hidden xl:inline">New </span>Secret
+                </span>
+              )}
             </div>
           </div>
         )}
@@ -2932,7 +3083,11 @@ export const AppSecrets = ({
               }
             >
               {/* Creating an environment reads no secret; its button is otherwise in the grid's header */}
-              {userCanCreateEnvironments ? <CreateEnvironmentDialog appId={app} /> : <></>}
+              {userCanCreateEnvironments ? (
+                <CreateEnvironmentDialog ref={newEnvironmentRef} appId={app} />
+              ) : (
+                <></>
+              )}
             </EmptyState>
             {scheduledEnvironments}
           </>
@@ -2966,13 +3121,25 @@ export const AppSecrets = ({
           <div className="relative flex min-h-0 flex-1 flex-col" inert={savingAndFetching}>
           <div
             ref={gridScrollerRef}
-            className="isolate min-h-0 flex-1 overflow-auto [container-type:size]"
+            className={clsx(
+              'isolate min-h-0 flex-1 overflow-auto [container-type:size]',
+              // Room to scroll the last row clear of a phone's floating deploy controls
+              'max-md:pb-14',
+              // A phone with several envs pages through them: a swipe comes to rest with one env
+              // beside the key column, or a slim column at the right edge, and a fast one passes
+              // no env by. Firefox skips a snap area that's out of view up or down, and the header
+              // row sits in the top scroll padding: each header's area reaches down the grid
+              layout.envColumnWidth &&
+                'snap-x snap-mandatory [&_th[data-checked]]:snap-start [&_th[data-checked]]:snap-always [&_th[data-env-column]:not([data-checked])]:snap-end [&_th[data-env-column]]:scroll-mb-[100cqh]'
+            )}
+            data-paged={layout.envColumnWidth ? '' : undefined}
             // Focus and scrollIntoView keep fields clear of the sticky header, the key
-            // column and the scroll-right pill
+            // column and the scroll-right pill. A phone has no pill at its right edge, and a
+            // value spans the rest of the screen: right padding would scroll it on every tap
             style={{
               scrollPaddingTop: '2.5rem',
               scrollPaddingLeft: layout.keyColumnInset,
-              scrollPaddingRight: '3rem',
+              scrollPaddingRight: viewport.width < PHONE_MAX ? 0 : '3rem',
             }}
           >
             <table
@@ -2989,6 +3156,7 @@ export const AppSecrets = ({
                   '--row-gutter': `${gutterRem}rem`,
                 } as CSSProperties
               }
+              data-mark-empty-keys={emptyKeysMarked ? '' : undefined}
               onClick={userCanCreateEnvironments ? handleGridClick : undefined}
               onMouseOver={handleGridMouseOver}
               onMouseLeave={() => markHoveredHeader(null)}
@@ -3002,17 +3170,20 @@ export const AppSecrets = ({
                     <col
                       key={column.env.id}
                       data-col-id={columnId}
+                      data-checked={column.checked ? '' : undefined}
                       style={
                         !column.checked
                           ? { width: SLIM_COLUMN_WIDTH }
-                          : custom !== undefined
-                            ? { width: `${clampColumnPx(custom)}px` }
-                            : undefined
+                          : layout.envColumnWidth
+                            ? { width: layout.envColumnWidth }
+                            : custom !== undefined
+                              ? { width: `${clampColumnPx(custom)}px` }
+                              : undefined
                       }
                     />
                   )
                 })}
-                <col style={{ width: `${trailingRem}rem` }} />
+                <col className="max-md:hidden" style={{ width: `${trailingRem}rem` }} />
               </colgroup>
               <SecretsGridHeader
                 columns={columns}
@@ -3020,8 +3191,12 @@ export const AppSecrets = ({
                 canCreateEnvironments={userCanCreateEnvironments}
                 allowReordering={allowEnvReordering}
                 dirtyEnvIds={dirtyEnvSet}
+                envCount={orderedEnvironments.length}
+                restoreCount={isolatedRestoreCount}
+                environments={orderedEnvironments}
                 onToggle={handleToggleEnv}
                 onSolo={handleSoloEnv}
+                onShowAll={showAllEnvs}
                 onMove={handleMoveEnv}
                 onDrop={handleDropEnv}
                 onExport={handleExportEnv}
@@ -3037,7 +3212,7 @@ export const AppSecrets = ({
                 syncsHref={`${basePath}/syncing`}
                 onOpenDeleted={setOpenDeletedId}
               />
-              <tbody>
+              <GridBody envs={selectedEnvIds?.join(',') ?? ''} jumpTo={secretToHighlight}>
                 {hasResults ? (
                   <>
                     {renderSecretRows()}
@@ -3058,7 +3233,7 @@ export const AppSecrets = ({
                     </td>
                   </tr>
                 )}
-              </tbody>
+              </GridBody>
             </table>
           </div>
           <GridScrollControls scrollerRef={gridScrollerRef} />
@@ -3066,6 +3241,7 @@ export const AppSecrets = ({
           <MoveToFolderDialog
             ref={moveDialogRef}
             folders={folderPaths}
+            from={selectedPaths}
             count={selection.length}
             onMove={handleMoveSelected}
           />

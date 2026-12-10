@@ -1,4 +1,4 @@
-import { ApiSecretTypeChoices, EnvironmentType, SecretType } from '@/apollo/graphql'
+import { ApiSecretTypeChoices, EnvironmentType, SecretTagType, SecretType } from '@/apollo/graphql'
 import { AppSecret } from '@/app/[team]/apps/[app]/types'
 import {
   alignServerRows,
@@ -8,9 +8,9 @@ import {
   deployReferenceErrors,
   dirtyEnvIds,
   duplicateKeyRowIds,
-  dynamicKeyNames,
   envSecretsEqual,
   flattenAppSecrets,
+  groupDynamicSecrets,
   groupRotatingRows,
   mergeAppSecretsUpdate,
   mergeImportedRows,
@@ -24,8 +24,13 @@ import {
   searchedFolders,
   selectionExport,
   selectionTraits,
+  sharedComment,
+  sharedTags,
+  sharedValueType,
   snapshotHasDeploy,
   staleAppSecretEntries,
+  tagsAcross,
+  withTagAcross,
 } from '@/utils/appSecrets'
 import {
   ReferenceContext,
@@ -466,6 +471,72 @@ describe('selectionTraits', () => {
   it('counts only the selected rows and the given envs', () => {
     expect(selectionTraits(rows, new Set(['app-A']), new Set(['dev'])).tagState('ops')).toBe('all')
     expect(selectionTraits(rows, new Set(['app-C']), shown).tagState('pii')).toBe('none')
+  })
+})
+
+describe('sharedValueType', () => {
+  const sealed = (id: string) => secret(id, 'K', '', { type: ApiSecretTypeChoices.Sealed })
+
+  it('gives a new value the type every other value of the key has', () => {
+    expect(sharedValueType(row('K', { dev: sealed('1'), staging: sealed('2') }))).toBe(
+      ApiSecretTypeChoices.Sealed
+    )
+    expect(
+      sharedValueType(
+        row('K', { prod: secret('3', 'K', 'x', { type: ApiSecretTypeChoices.Config }) })
+      )
+    ).toBe(ApiSecretTypeChoices.Config)
+  })
+
+  it('is a secret when the values differ, or there are none', () => {
+    expect(sharedValueType(row('K', { dev: sealed('1'), staging: secret('2', 'K', 'x') }))).toBe(
+      ApiSecretTypeChoices.Secret
+    )
+    expect(sharedValueType(row('K', {}))).toBe(ApiSecretTypeChoices.Secret)
+  })
+})
+
+describe("a key's tags and comments, one set per env", () => {
+  const pii = { id: 'pii', name: 'pii', color: '#f00' } as SecretTagType
+  const ops = { id: 'ops', name: 'ops', color: '#0f0' } as SecretTagType
+  const noted = (id: string, comment: string, tags: SecretTagType[] = []) =>
+    secret(id, 'K', 'x', { comment, tags })
+
+  it('lists each tag once, in the order met, with the envs that hold it', () => {
+    expect(
+      tagsAcross([
+        { envId: 'dev', tags: [pii, ops] },
+        { envId: 'staging', tags: [ops] },
+        { envId: 'prod', tags: [] },
+      ])
+    ).toEqual([
+      { tag: pii, envIds: ['dev'] },
+      { tag: ops, envIds: ['dev', 'staging'] },
+    ])
+  })
+
+  it('adds a tag to every env missing it, and takes it off every env, leaving other tags be', () => {
+    const byEnv = { dev: [pii, ops], staging: [ops], prod: [] }
+    expect(withTagAcross(byEnv, pii, true)).toEqual({
+      dev: [pii, ops],
+      staging: [ops, pii],
+      prod: [pii],
+    })
+    expect(withTagAcross(byEnv, ops, false)).toEqual({ dev: [pii], staging: [], prod: [] })
+  })
+
+  it("gives a new value the tags on every other value, hidden envs' too", () => {
+    const tagged = row('K', { dev: noted('1', '', [pii, ops]), prod: noted('2', '', [ops]) })
+    expect(sharedTags(tagged)).toEqual([ops])
+    expect(sharedTags(row('K', {}))).toEqual([])
+  })
+
+  it('gives a new value the comment the others share, and none where they differ', () => {
+    const same = row('K', { dev: noted('1', 'Rotate monthly'), prod: noted('2', 'Rotate monthly') })
+    expect(sharedComment(same)).toBe('Rotate monthly')
+    const differ = row('K', { dev: noted('1', 'Rotate monthly'), prod: noted('2', '') })
+    expect(sharedComment(differ)).toBe('')
+    expect(sharedComment(row('K', {}))).toBe('')
   })
 })
 
@@ -1169,36 +1240,55 @@ describe('groupRotatingRows', () => {
   })
 })
 
-describe('dynamicKeyNames', () => {
-  const keys = (...names: string[]) => ({ keyMap: names.map((keyName) => ({ keyName })) })
-  // Development's lease returns a user name; Production's a secret key instead
-  const inEnvs = [
-    { env: dev, dynamicSecret: keys('AWS_IAM_USERNAME', 'AWS_ACCESS_KEY_ID') },
-    { env: staging, dynamicSecret: null },
-    { env: prod, dynamicSecret: keys('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY') },
-  ]
+describe('groupDynamicSecrets', () => {
+  const FIELDS = ['username', 'access_key_id', 'secret_access_key']
+  const aws = (path: string, ...names: string[]) => ({
+    name: 'AWS IAM credentials',
+    path,
+    keyMap: names.map((keyName, at) => ({ id: FIELDS[at], keyName })),
+  })
+  const KEYS = ['AWS_IAM_USERNAME', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY']
+  const DEV_KEYS = ['AWS_USERNAME_DEV', 'AWS_ACCESS_KEY_ID_DEV', 'AWS_SECRET_ACCESS_KEY_DEV']
+  const group = (held: Record<string, ReturnType<typeof aws>[]>) =>
+    groupDynamicSecrets('app', [dev, staging, prod], (env) => held[env.id] ?? [])
+  const setUpIn = (g: ReturnType<typeof group>[number]) =>
+    g.envs.filter((entry) => entry.dynamicSecret).map((entry) => entry.env.id)
 
-  it("lists an env's own keys when it alone is shown", () => {
-    expect(dynamicKeyNames(inEnvs, new Set(['prod']))).toEqual([
-      'AWS_ACCESS_KEY_ID',
-      'AWS_SECRET_ACCESS_KEY',
+  it('groups the envs whose dynamic secret has the same name, folder and keys', () => {
+    const groups = group({ dev: [aws('/', ...KEYS)], prod: [aws('/', ...KEYS)] })
+    expect(groups).toHaveLength(1)
+    expect(groups[0].id).toBe('app-AWS IAM credentials::/')
+    expect(groups[0].keyNames).toEqual(KEYS)
+    expect(setUpIn(groups[0])).toEqual(['dev', 'prod'])
+    expect(groups[0].otherKeysEnvIds).toEqual([])
+  })
+
+  it('gives envs mapping other keys under the same name a group of their own', () => {
+    // Development and Production suffix their keys; Staging keeps the defaults
+    const groups = group({
+      dev: [aws('/', ...DEV_KEYS)],
+      staging: [aws('/', ...KEYS)],
+      prod: [aws('/', ...DEV_KEYS)],
+    })
+    expect(groups.map((g) => g.keyNames)).toEqual([DEV_KEYS, KEYS])
+    expect(groups.map(setUpIn)).toEqual([['dev', 'prod'], ['staging']])
+    // Each names the other's envs, where it can't be set up
+    expect(groups.map((g) => g.otherKeysEnvIds)).toEqual([['staging'], ['dev', 'prod']])
+    expect(groups.map((g) => g.id)).toEqual([
+      'app-AWS IAM credentials::/',
+      'app-AWS IAM credentials::/#2',
     ])
   })
 
-  it('lists every key the shown envs map, once each', () => {
-    expect(dynamicKeyNames(inEnvs, new Set(['dev', 'staging', 'prod']))).toEqual([
-      'AWS_IAM_USERNAME',
-      'AWS_ACCESS_KEY_ID',
-      'AWS_SECRET_ACCESS_KEY',
-    ])
+  it('takes the same keys in another order for the same key map', () => {
+    const reversed = { ...aws('/', ...KEYS), keyMap: [...aws('/', ...KEYS).keyMap].reverse() }
+    expect(group({ dev: [aws('/', ...KEYS)], prod: [reversed] })).toHaveLength(1)
   })
 
-  it('still lists the keys where no shown env has the dynamic secret, to offer set-up there', () => {
-    expect(dynamicKeyNames(inEnvs, new Set(['staging']))).toEqual([
-      'AWS_IAM_USERNAME',
-      'AWS_ACCESS_KEY_ID',
-      'AWS_SECRET_ACCESS_KEY',
-    ])
+  it('keeps dynamic secrets in other folders apart, as no clash', () => {
+    const groups = group({ dev: [aws('/', ...KEYS)], staging: [aws('/aws', ...DEV_KEYS)] })
+    expect(groups.map((g) => g.path)).toEqual(['/', '/aws'])
+    expect(groups.map((g) => g.otherKeysEnvIds)).toEqual([[], []])
   })
 })
 
