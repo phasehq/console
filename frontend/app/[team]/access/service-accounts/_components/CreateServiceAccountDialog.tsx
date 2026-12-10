@@ -241,7 +241,7 @@ export const CreateServiceAccountDialog = ({
       title={dialogTitle}
       buttonContent={
         <>
-          {isTeamContext ? <FaUsersCog /> : <FaPlus />} {buttonLabel}
+          {isTeamContext ? <FaUsersCog /> : <FaPlus />} <span>{buttonLabel}</span>
         </>
       }
       buttonVariant="primary"
@@ -284,7 +284,7 @@ export const CreateServiceAccountDialog = ({
                             'py-2 flex items-center gap-4 w-full rounded-md h-10 cursor-pointer'
                           )}
                         >
-                          {role ? <RoleLabel role={role} /> : <>Select a role</>}
+                          {role ? <RoleLabel role={role} /> : <span>Select a role</span>}
                           <FaChevronDown
                             className={clsx(
                               'transition-transform ease duration-300 text-neutral-500',

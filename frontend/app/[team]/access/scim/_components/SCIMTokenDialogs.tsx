@@ -121,7 +121,7 @@ export const CreateSCIMTokenDialog = forwardRef<
                             ) : (
                               <FaCircle />
                             )}
-                            {opt.label}
+                            <span>{opt.label}</span>
                           </Button>
                         </div>
                       )}

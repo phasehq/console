@@ -268,7 +268,7 @@ export const ShareSecretDialog = ({
                                       ) : (
                                         <FaCircle />
                                       )}
-                                      {option.name}
+                                      <span>{option.name}</span>
                                     </div>
                                   )}
                                 </RadioGroup.Option>

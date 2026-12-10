@@ -39,6 +39,7 @@ import CopyButton from '@/components/common/CopyButton'
 import { AddAppToMemberButton } from '../_components/AddAppToMemberButton'
 import { IPChip } from '../../network/_components/IPChip'
 import { UpdateAccountNetworkPolicies } from '@/components/access/UpdateAccountNetworkPolicies'
+import { plural } from '@/utils/copy'
 
 export default function MemberDetail(props: {
   params: Promise<{ team: string; memberId: string }>
@@ -190,7 +191,7 @@ export default function MemberDetail(props: {
             <div className="flex min-w-0 flex-col gap-0.5">
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-medium">
-                  {member.fullName || 'User'} {member.self && ' (You)'}
+                  {`${member.fullName || 'User'}${member.self ? ' (You)' : ''}`}
                 </h3>
                 {member.scimManaged && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-2xs font-medium bg-blue-500/10 text-blue-500 ring-1 ring-inset ring-blue-500/20">
@@ -279,10 +280,9 @@ export default function MemberDetail(props: {
                         </div>
                       )}
                       <div className="text-2xs text-neutral-500">
-                        {team.apps?.length || 0} app{team.apps?.length !== 1 ? 's' : ''}
-                        {team.apps && team.apps.length > 0 && (
-                          <> ({team.apps.map((a) => a!.name).join(', ')})</>
-                        )}
+                        {`${plural(team.apps?.length || 0, 'app')}${
+                          team.apps?.length ? ` (${team.apps.map((a) => a!.name).join(', ')})` : ''
+                        }`}
                       </div>
                     </div>
                     <Link

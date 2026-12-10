@@ -2814,7 +2814,7 @@ export const AppSecrets = ({
             <p className="text-neutral-500">
               A new folder will be created at{' '}
               <code className="border border-neutral-500/20 rounded-full px-1 py-0.5 font-semibold">
-                {secretPath === '/' ? '' : secretPath}/
+                {`${secretPath === '/' ? '' : secretPath}/`}
                 <span className="text-emerald-500">{newFolderName}</span>
               </code>{' '}
               in {checkedLabel}.

@@ -523,7 +523,7 @@ export const DiscardMany = ({
         onClick={count > 1 ? () => setAsking(true) : onDiscard}
         classString={clsx(compact ? '!p-1' : '!px-2 !py-0.5', REVEAL_IN_ENV)}
       >
-        {!compact && (count > 1 ? 'Discard all' : 'Discard')}
+        {!compact && <span>{count > 1 ? 'Discard all' : 'Discard'}</span>}
       </Button>
       {children}
     </span>
@@ -876,8 +876,9 @@ export const ChangesDiff = ({
     >
       <div className="flex min-h-6 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-neutral-500">
         <span>
-          {plural(list.length, 'change')}
-          {showEnvironment && ` across ${plural(groups.length, 'environment')}`}
+          {`${plural(list.length, 'change')}${
+            showEnvironment ? ` across ${plural(groups.length, 'environment')}` : ''
+          }`}
         </span>
         <span>
           {kindCounts.map(({ kind, count }) => `${count} ${kind.toLowerCase()}`).join(' · ')}

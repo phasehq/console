@@ -162,7 +162,7 @@ export const CreateAWSSecretsSync = (props: { appId: string; closeModal: () => v
                           )}
                         >
                           {checked ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                          {env.name}
+                          <span>{env.name}</span>
                         </div>
                       )}
                     </RadioGroup.Option>
@@ -190,7 +190,7 @@ export const CreateAWSSecretsSync = (props: { appId: string; closeModal: () => v
                 )}
               >
                 {createNewSecret ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                Create new AWS Secret
+                <span>Create new AWS Secret</span>
               </div>
 
               <div
@@ -203,7 +203,7 @@ export const CreateAWSSecretsSync = (props: { appId: string; closeModal: () => v
                 )}
               >
                 {!createNewSecret ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                Use existing AWS Secret
+                <span>Use existing AWS Secret</span>
               </div>
 
               {createNewSecret ? (

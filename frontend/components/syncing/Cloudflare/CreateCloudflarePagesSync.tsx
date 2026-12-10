@@ -154,7 +154,7 @@ export const CreateCloudflarePagesSync = (props: { appId: string; closeModal: ()
                           )}
                         >
                           {checked ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                          {env.name}
+                          <span>{env.name}</span>
                         </div>
                       )}
                     </RadioGroup.Option>
@@ -257,7 +257,7 @@ export const CreateCloudflarePagesSync = (props: { appId: string; closeModal: ()
                             )}
                           >
                             {checked ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                            {option}
+                            <span>{option}</span>
                           </div>
                         )}
                       </RadioGroup.Option>

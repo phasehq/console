@@ -395,8 +395,7 @@ const AppSecretRowComponent = ({
               >
                 <FaExclamationTriangle className="shrink-0" />
                 <span className="truncate">
-                  {renameSkipsEnvs.join(', ')} keep{renameSkipsEnvs.length === 1 ? 's' : ''}{' '}
-                  {serverAppSecret!.key}
+                  {`${renameSkipsEnvs.join(', ')} keep${renameSkipsEnvs.length === 1 ? 's' : ''} ${serverAppSecret!.key}`}
                 </span>
               </div>
             )}

@@ -532,16 +532,16 @@ const Pill = ({ tone, children }: { tone: 'primary' | 'quiet'; children: ReactNo
 
 const SettledFace = ({ run, syncs }: { run: DeployRun; syncs: EnvironmentSyncType[] }) => {
   const done = run.runs.filter((r) => !isPending(r)).length
+  // A string per element: React can't update, or insert before, text that page translation has replaced
   const progress = (
-    <span className="tabular-nums text-neutral-500">
-      {done}/{run.runs.length}
-    </span>
+    <span className="tabular-nums text-neutral-500">{`${done}/${run.runs.length}`}</span>
   )
   if (run.phase === 'syncing')
     return (
       <>
         <Spinner size="xs" color="amber" />
-        Syncing {progress}
+        <span>{'Syncing '}</span>
+        {progress}
       </>
     )
   if (run.phase === 'failed') {
@@ -549,7 +549,7 @@ const SettledFace = ({ run, syncs }: { run: DeployRun; syncs: EnvironmentSyncTyp
     return (
       <>
         <FaTimesCircle className="shrink-0 text-red-500" />
-        <span className="text-red-600 dark:text-red-400">{plural(failed, 'sync')} failed</span>
+        <span className="text-red-600 dark:text-red-400">{`${plural(failed, 'sync')} failed`}</span>
       </>
     )
   }
@@ -559,16 +559,14 @@ const SettledFace = ({ run, syncs }: { run: DeployRun; syncs: EnvironmentSyncTyp
     return (
       <>
         <FaCheckCircle className="shrink-0 text-emerald-500" />
-        Synced{' '}
-        <span className="tabular-nums text-neutral-500">
-          {synced}/{run.runs.length}
-        </span>
+        <span>{'Synced '}</span>
+        <span className="tabular-nums text-neutral-500">{`${synced}/${run.runs.length}`}</span>
       </>
     )
   return (
     <>
       <FaCheckCircle className="shrink-0 text-emerald-500" />
-      Deployed
+      <span>Deployed</span>
       <HealthDot syncs={syncs} />
     </>
   )
@@ -997,7 +995,8 @@ export const DeployControls = ({
       ) : (
         <FaCloudUploadAlt className="shrink-0 text-sm text-emerald-400" />
       )}
-      {unread ? 'Loading' : deploying ? 'Deploying' : 'Deploy'}
+      {/* In its own element: the spinner can't go in before text that page translation has replaced */}
+      <span>{unread ? 'Loading' : deploying ? 'Deploying' : 'Deploy'}</span>
     </button>
   ) : syncs.length === 0 && run.runs.length === 0 ? (
     <span className={FACE}>

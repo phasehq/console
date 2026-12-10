@@ -143,8 +143,9 @@ export const GitLabEnvironmentScopePicker = (props: {
                   )}
                   {hiddenCount > 0 && (
                     <div className="p-2 text-neutral-500 text-sm">
-                      {hiddenCount} more {isGroup ? 'scope' : 'environment'}
-                      {hiddenCount === 1 ? '' : 's'}. Type to filter.
+                      {`${hiddenCount} more ${isGroup ? 'scope' : 'environment'}${
+                        hiddenCount === 1 ? '' : 's'
+                      }. Type to filter.`}
                     </div>
                   )}
                 </div>

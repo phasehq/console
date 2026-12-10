@@ -62,8 +62,7 @@ export function SCIMTokensTable({
             <td className="px-6 py-2">
               <div className="space-y-1">
                 <div className="text-2xs text-neutral-500">
-                  {relativeTimeFromDates(new Date(token.createdAt))}
-                  {token.createdBy && ' by'}
+                  {`${relativeTimeFromDates(new Date(token.createdAt))}${token.createdBy ? ' by' : ''}`}
                 </div>
                 {token.createdBy && (
                   <ProfileCard

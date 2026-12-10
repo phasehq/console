@@ -21,42 +21,42 @@ export const SyncStatusIndicator = (props: {
     return (
       <div className="flex items-center gap-1.5 text-xs">
         <FaCheckCircle className="text-emerald-500 shrink-0" />
-        {showLabel && 'Synced'}
+        {showLabel && <span>Synced</span>}
       </div>
     )
   } else if (status === ApiEnvironmentSyncStatusChoices.Failed) {
     return (
       <div className="flex items-center gap-1.5 text-xs">
         <FaTimesCircle className="text-red-500 shrink-0" />
-        {showLabel && 'Failed'}
+        {showLabel && <span>Failed</span>}
       </div>
     )
   } else if (status === ApiEnvironmentSyncStatusChoices.TimedOut) {
     return (
       <div className="flex items-center gap-1.5 text-xs">
         <FaHourglassEnd className="text-amber-500 shrink-0" />
-        {showLabel && 'Timed out'}
+        {showLabel && <span>Timed out</span>}
       </div>
     )
   } else if (status === ApiEnvironmentSyncStatusChoices.Cancelled) {
     return (
       <div className="flex items-center gap-1.5 text-xs">
         <FaMinusCircle className="text-neutral-500 shrink-0" />
-        {showLabel && 'Skipped'}
+        {showLabel && <span>Skipped</span>}
       </div>
     )
   } else if (status === ApiEnvironmentSyncStatusChoices.Queued) {
     return (
       <div className="flex items-center gap-1.5 text-xs">
         <FaClock className="text-neutral-500 shrink-0" />
-        {showLabel && 'Queued'}
+        {showLabel && <span>Queued</span>}
       </div>
     )
   } else
     return (
       <div className="flex items-center gap-1.5 text-xs">
         <Spinner size="xs" color="amber" />
-        {showLabel && 'Syncing'}
+        {showLabel && <span>Syncing</span>}
       </div>
     )
 }

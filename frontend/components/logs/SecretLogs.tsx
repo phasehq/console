@@ -404,8 +404,7 @@ export default function SecretLogs(props: { app: string }) {
                   {/* On mobile the secret path/key doubles as the event summary;
                       the event type text lives in the expanded view */}
                   <div className="md:hidden min-w-0 truncate font-mono ph-no-capture text-2xs font-medium text-zinc-800 dark:text-zinc-200">
-                    {decryptedEvent?.path !== '/' && `${decryptedEvent?.path}/`}
-                    {decryptedEvent?.key}
+                    {`${decryptedEvent?.path !== '/' ? `${decryptedEvent?.path}/` : ''}${decryptedEvent?.key ?? ''}`}
                   </div>
                 </div>
               </td>
@@ -413,8 +412,7 @@ export default function SecretLogs(props: { app: string }) {
                 {log.environment.name}
               </td>
               <td className="hidden md:table-cell truncate pl-6 py-2 font-mono ph-no-capture text-xs font-medium">
-                {decryptedEvent?.path !== '/' && `${decryptedEvent?.path}/`}
-                {decryptedEvent?.key}
+                {`${decryptedEvent?.path !== '/' ? `${decryptedEvent?.path}/` : ''}${decryptedEvent?.key ?? ''}`}
               </td>
               <td className="whitespace-nowrap px-2 md:px-6 py-2 text-2xs md:text-xs font-medium capitalize">
                 {relativeTimeStamp()}
@@ -643,9 +641,9 @@ export default function SecretLogs(props: { app: string }) {
         <div className="w-full text-black dark:text-white flex flex-col">
           <div className="flex w-full justify-between p-4 sticky top-0 z-5 bg-neutral-200 dark:bg-neutral-900">
             <span className="text-neutral-500 font-light text-base">
-              {totalCount >= COUNT_ACCURACY_THRESHOLD ? '~' : ''}
+              <span>{totalCount >= COUNT_ACCURACY_THRESHOLD ? '~' : ''}</span>
               {totalCount !== undefined && <Count from={0} to={totalCount} />}{' '}
-              {totalCount === 1 ? 'event' : 'events'}
+              <span>{totalCount === 1 ? 'event' : 'events'}</span>
             </span>
 
             <div className="flex items-center gap-2">
@@ -907,7 +905,7 @@ export default function SecretLogs(props: { app: string }) {
                                     ) : (
                                       <FaCircle />
                                     )}{' '}
-                                    {label}
+                                    <span>{label}</span>
                                   </Button>
                                 )}
                               </RadioGroup.Option>
@@ -1011,7 +1009,7 @@ export default function SecretLogs(props: { app: string }) {
                         <FiChevronsDown /> Load more
                       </Button>
                     )}
-                    {endOfList && `No${logs.length ? ' more ' : ' '}logs to show`}
+                    {endOfList && <span>{`No${logs.length ? ' more ' : ' '}logs to show`}</span>}
                   </div>
                 </td>
               </tr>

@@ -20,6 +20,7 @@ import clsx from 'clsx'
 import { toast } from 'react-toastify'
 import { Disclosure } from '@headlessui/react'
 import { FaCubes } from 'react-icons/fa6'
+import { plural } from '@/utils/copy'
 
 export const AddTeamAppsDialog = ({ team }: { team: TeamType }) => {
   const { activeOrganisation: organisation } = useContext(organisationContext)
@@ -259,8 +260,7 @@ export const AddTeamAppsDialog = ({ team }: { team: TeamType }) => {
                           </span>
                           {appSelected && (
                             <span className="text-2xs px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-500">
-                              {appSelected.size} Environment{appSelected.size !== 1 ? 's' : ''}{' '}
-                              selected
+                              {`${plural(appSelected.size, 'Environment')} selected`}
                             </span>
                           )}
                           {isExisting && !appSelected && (
@@ -330,10 +330,7 @@ export const AddTeamAppsDialog = ({ team }: { team: TeamType }) => {
                     <div>
                       <Disclosure.Button className="w-full flex items-center gap-1.5 py-2 px-3 text-2xs text-amber-500">
                         <FaExclamationTriangle className="shrink-0" />
-                        <span>
-                          {filteredNonSseApps.length} App
-                          {filteredNonSseApps.length !== 1 ? 's' : ''} Unavailable
-                        </span>
+                        <span>{`${plural(filteredNonSseApps.length, 'App')} Unavailable`}</span>
                         <FaChevronDown
                           className={clsx(
                             'text-neutral-500 text-2xs transition-transform',
@@ -371,8 +368,7 @@ export const AddTeamAppsDialog = ({ team }: { team: TeamType }) => {
 
         <div className="flex justify-between items-center pt-1">
           <span className="text-2xs text-neutral-500">
-            {Object.keys(selectedEnvs).length} app
-            {Object.keys(selectedEnvs).length !== 1 ? 's' : ''} with access
+            {`${plural(Object.keys(selectedEnvs).length, 'app')} with access`}
           </span>
           <Button
             variant="primary"
