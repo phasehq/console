@@ -81,7 +81,6 @@ describe('EnvValueCell', () => {
       sameAsProd={null}
       inRotatingGroup={false}
       envRevealed={false}
-      revealOnHover={false}
       highlighted={false}
       canUpdateSecrets
       canDeleteSecrets

@@ -122,7 +122,7 @@ const FilterMenu = ({
           <Popover.Button as={Fragment}>
             <button
               className={clsx(
-                'bg-zinc-100 dark:bg-zinc-800 transition ease px-2 py-1.5 text-2xs 2xl:text-xs rounded-md flex items-center gap-2',
+                'bg-zinc-100 dark:bg-zinc-800 transition ease px-2 py-1 text-xs rounded-md flex items-center gap-2',
                 open || active
                   ? 'text-neutral-900 dark:text-neutral-100'
                   : 'text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100'

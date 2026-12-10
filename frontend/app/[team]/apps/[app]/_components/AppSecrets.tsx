@@ -56,13 +56,11 @@ import {
   FaFolderPlus,
   FaLink,
   FaPlus,
-  FaRegEye,
   FaSearch,
   FaTimesCircle,
 } from 'react-icons/fa'
 import { FaArrowsRotate, FaBolt, FaCircle, FaXmark } from 'react-icons/fa6'
 import { TbColumnInsertRight, TbDownload } from 'react-icons/tb'
-import { Switch } from '@headlessui/react'
 import clsx from 'clsx'
 import { toast } from 'react-toastify'
 import { Button } from '@/components/common/Button'
@@ -198,6 +196,7 @@ import { SecretWithFlags } from './EnvValueCell'
 import { useEnvSelection, filterEnvSelection, loadedEnvSelection } from './EnvSelectionProvider'
 import { RowSelection, SecretsGridHeader } from './SecretsGridHeader'
 import { GridScrollControls } from './GridScrollControls'
+import { GridBody } from './GridBody'
 import { SelectionBar } from './SelectionBar'
 import { MoveToFolderDialog, MoveToFolderDialogHandle } from './MoveToFolderDialog'
 import { useSecretsCache } from './SecretsCacheProvider'
@@ -325,7 +324,7 @@ const groupBy = <T,>(items: T[], keyOf: (item: T) => string) => {
   return groups
 }
 
-/** Only the given envs' entries — what search, filters and sorting consider */
+/** Only the given envs' entries — what search and filters consider */
 const projectRow = (row: AppSecret, envIds: Set<string>): AppSecret => ({
   ...row,
   envs: row.envs.filter((entry) => envIds.has(entry.env.id!)),
@@ -402,7 +401,6 @@ export const AppSecrets = ({
   const [serverAppSecrets, setServerAppSecrets] = useState<AppSecret[]>(cachedSnapshot)
   const [clientAppSecrets, setClientAppSecrets] = useState<AppSecret[]>(() => serverAppSecrets)
 
-  const [revealOnHover, setRevealOnHover] = useState(false)
   // Envs whose values are shown; "Reveal all" is every checked env
   const [revealedEnvIds, setRevealedEnvIds] = useState<ReadonlySet<string>>(NO_ENVS)
   const [searchQuery, setSearchQuery] = useState<string>('')
@@ -1306,12 +1304,8 @@ export const AppSecrets = ({
       for (const appDynamicSecret of dynamicsByPath.get(path) ?? [])
         items.push({ kind: 'dynamicGroup', appDynamicSecret, depth })
 
-      const levelRows = rowsByPath.get(path) ?? []
-      const byId = new Map(levelRows.map((row) => [row.id, row]))
-      const sorted = sortAppSecrets(
-        levelRows.map((row) => projectRow(row, checkedSet)),
-        sort
-      ).map((projected) => byId.get(projected.id)!)
+      // On every env's dates, not only the shown ones': switching envs leaves a key where it was
+      const sorted = sortAppSecrets(rowsByPath.get(path) ?? [], sort, checkedSet)
       for (const item of groupRotatingRows(sorted, checkedSet)) items.push({ ...item, depth })
     }
     walk(secretPath, 0)
@@ -2464,7 +2458,6 @@ export const AppSecrets = ({
       carriedRowKeys,
       selecting,
       toggleRowSelected,
-      revealOnHover,
       revealedEnvIds,
       userCanUpdateSecrets,
       userCanDeleteSecrets,
@@ -2517,7 +2510,6 @@ export const AppSecrets = ({
             selected={selected}
             selecting={selecting}
             toggleSelected={toggleRowSelected}
-            revealOnHover={revealOnHover}
             revealedEnvIds={revealedEnvIds}
             highlightedEnvId={highlightedEnvId}
             canUpdateSecrets={userCanUpdateSecrets}
@@ -2809,7 +2801,7 @@ export const AppSecrets = ({
               </div>
               <input
                 placeholder="Search keys or values"
-                className="custom min-w-0 w-full bg-zinc-100 dark:bg-zinc-800 placeholder:text-neutral-500 text-2xs 2xl:text-xs md:w-auto"
+                className="custom min-w-0 w-full bg-zinc-100 dark:bg-zinc-800 placeholder:text-neutral-500 py-1 text-xs md:w-auto"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -2828,6 +2820,23 @@ export const AppSecrets = ({
             <div className="relative shrink-0">
               <SortMenu sort={sort} setSort={setSort} />
             </div>
+            {/* With the other controls of what the grid shows */}
+            {hasContent && (
+              <Button
+                variant="outline"
+                classString="shrink-0"
+                onClick={toggleGlobalReveal}
+                aria-label={allRevealed ? 'Mask all' : 'Reveal all'}
+                title={allRevealed ? 'Mask all' : 'Reveal all'}
+              >
+                <div className="flex items-center gap-2">
+                  {allRevealed ? <FaEyeSlash /> : <FaEye />}
+                  <span className="hidden xl:inline">
+                    {allRevealed ? 'Mask all' : 'Reveal all'}
+                  </span>
+                </div>
+              </Button>
+            )}
           </div>
 
           {/* No box on a phone, where the controls float or are gone */}
@@ -2933,47 +2942,7 @@ export const AppSecrets = ({
               loadingGrid && 'opacity-60'
             )}
           >
-            <div className="flex flex-wrap items-center gap-2 sm:gap-4 lg:shrink-0 lg:flex-nowrap">
-              <Button
-                variant="outline"
-                onClick={toggleGlobalReveal}
-                aria-label={allRevealed ? 'Mask all' : 'Reveal all'}
-                title={allRevealed ? 'Mask all' : 'Reveal all'}
-              >
-                <div className="flex items-center gap-2">
-                  {allRevealed ? <FaEyeSlash /> : <FaEye />}
-                  <span className="hidden xl:inline">
-                    {allRevealed ? 'Mask all' : 'Reveal all'}
-                  </span>
-                </div>
-              </Button>
-
-              {/* A phone has no hover */}
-              <label className="flex items-center gap-2 sm:pl-2 sm:border-l border-neutral-500/20 cursor-pointer select-none max-md:hidden">
-                <Switch
-                  checked={revealOnHover}
-                  onChange={setRevealOnHover}
-                  className={clsx(
-                    revealOnHover
-                      ? 'bg-emerald-400/10 ring-emerald-400/20'
-                      : 'bg-neutral-500/40 ring-neutral-500/30',
-                    'relative inline-flex h-6 w-11 items-center rounded-full ring-1 ring-inset transition-colors'
-                  )}
-                >
-                  <span
-                    className={clsx(
-                      revealOnHover ? 'translate-x-6 bg-emerald-400' : 'translate-x-1 bg-neutral-500',
-                      'inline-block h-4 w-4 transform rounded-full transition-transform'
-                    )}
-                  />
-                </Switch>
-                <span className="flex items-center gap-1.5 text-sm text-neutral-500">
-                  <FaRegEye className={revealOnHover ? 'text-emerald-500' : ''} />
-                  Reveal on hover
-                </span>
-              </label>
-            </div>
-            <div className="flex min-w-0 items-center justify-end gap-2 sm:gap-4 sm:pr-4">
+            <div className="ml-auto flex min-w-0 items-center justify-end gap-2 sm:gap-4 sm:pr-4">
               {selectionBar}
               {renderNewSecretMenu(
                 <span className="hidden sm:inline">
@@ -3138,7 +3107,7 @@ export const AppSecrets = ({
                 syncsHref={`${basePath}/syncing`}
                 onOpenDeleted={setOpenDeletedId}
               />
-              <tbody>
+              <GridBody envs={selectedEnvIds?.join(',') ?? ''} jumpTo={secretToHighlight}>
                 {hasResults ? (
                   <>
                     {renderSecretRows()}
@@ -3159,7 +3128,7 @@ export const AppSecrets = ({
                     </td>
                   </tr>
                 )}
-              </tbody>
+              </GridBody>
             </table>
           </div>
           <GridScrollControls scrollerRef={gridScrollerRef} />

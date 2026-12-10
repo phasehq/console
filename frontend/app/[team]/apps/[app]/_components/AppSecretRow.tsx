@@ -70,7 +70,6 @@ interface AppSecretRowProps {
   selecting: boolean
   /** Shift extends the selection from the row toggled last */
   toggleSelected: (id: string, range: boolean) => void
-  revealOnHover: boolean
   /** Envs whose values are shown, from their header menus or "Reveal all" */
   revealedEnvIds: ReadonlySet<string>
   /** Env whose value cell should flash (deep links) */
@@ -103,7 +102,6 @@ const AppSecretRowComponent = ({
   selected,
   selecting,
   toggleSelected,
-  revealOnHover,
   revealedEnvIds,
   highlightedEnvId,
   canUpdateSecrets,
@@ -523,7 +521,6 @@ const AppSecretRowComponent = ({
               sameAsProd={repeatsProd(clientEntry) ? (prodEntry!.env as EnvironmentType) : null}
               inRotatingGroup={isRotating}
               envRevealed={revealedEnvIds.has(env.id)}
-              revealOnHover={revealOnHover}
               highlighted={highlightedEnvId === env.id}
               canUpdateSecrets={canUpdateSecrets}
               canDeleteSecrets={canDeleteSecrets}
@@ -578,7 +575,6 @@ const areAppSecretRowsEqual = (prev: AppSecretRowProps, next: AppSecretRowProps)
   prev.selected === next.selected &&
   prev.selecting === next.selecting &&
   prev.toggleSelected === next.toggleSelected &&
-  prev.revealOnHover === next.revealOnHover &&
   prev.revealedEnvIds === next.revealedEnvIds &&
   prev.highlightedEnvId === next.highlightedEnvId &&
   prev.canUpdateSecrets === next.canUpdateSecrets &&

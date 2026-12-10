@@ -104,7 +104,6 @@ export type EnvValueCellProps = {
   inRotatingGroup: boolean
   /** This env's values are shown, from its header menu or "Reveal all" */
   envRevealed: boolean
-  revealOnHover: boolean
   /** Deep-link / jump target: scroll into view and flash */
   highlighted: boolean
   canUpdateSecrets: boolean
@@ -136,7 +135,6 @@ const EnvValueCellBase = ({
   sameAsProd,
   inRotatingGroup,
   envRevealed,
-  revealOnHover,
   highlighted,
   canUpdateSecrets,
   canDeleteSecrets,
@@ -448,10 +446,7 @@ const EnvValueCellBase = ({
         cellTint
       )}
       {...contextMenu}
-      onMouseEnter={() => {
-        setRailMounted(true)
-        if (revealOnHover && !isRevealed) revealValue()
-      }}
+      onMouseEnter={() => setRailMounted(true)}
       onFocus={() => setRailMounted(true)}
     >
       <div
@@ -724,7 +719,6 @@ const areEnvValueCellsEqual = (prev: EnvValueCellProps, next: EnvValueCellProps)
   prev.sameAsProd === next.sameAsProd &&
   prev.inRotatingGroup === next.inRotatingGroup &&
   prev.envRevealed === next.envRevealed &&
-  prev.revealOnHover === next.revealOnHover &&
   prev.highlighted === next.highlighted &&
   prev.canUpdateSecrets === next.canUpdateSecrets &&
   prev.canDeleteSecrets === next.canDeleteSecrets &&
