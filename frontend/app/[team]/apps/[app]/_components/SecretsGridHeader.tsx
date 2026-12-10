@@ -57,20 +57,17 @@ import { EnvTabStrip, MoreEnvTabs } from './EnvTabs'
 export const GRID_HEADER_BG = 'bg-zinc-200/90 dark:bg-zinc-900/90 backdrop-blur-sm'
 /** For the pinned corner and trailing cells, which env headers also scroll under sideways */
 export const GRID_HEADER_BG_SOLID = 'bg-zinc-200 dark:bg-zinc-900'
-/**
- * A header's top edge in a colour. A background from the cell's outer edge, not an inset shadow:
- * it runs under the cell's right border too, so neighbouring headers' edges meet with no gap
- */
+/** A header's coloured top edge; drawn under the cell's border so neighbouring edges meet */
 export const topEdge = (color: string): CSSProperties => ({
   backgroundImage: `linear-gradient(${color}, ${color})`,
   backgroundSize: '100% 2px',
   backgroundRepeat: 'no-repeat',
   backgroundOrigin: 'border-box',
 })
-/** The key column's header has one as each env's has its colour: the grid's own grey */
+/** The key header's top edge, in the grid's grey */
 export const KEY_TH_ACCENT =
   'bg-[linear-gradient(theme(colors.zinc.400),theme(colors.zinc.400))] bg-[length:100%_2px] bg-no-repeat bg-origin-border dark:bg-[linear-gradient(theme(colors.zinc.500),theme(colors.zinc.500))]'
-/** The same grey for the line a column is resized by: an env's colour there would read as that env */
+/** Grey, not an env's colour, which would read as that env */
 const RESIZE_LINE =
   'group-hover/resize:bg-zinc-400 group-focus-visible/resize:bg-zinc-400 dark:group-hover/resize:bg-zinc-500 dark:group-focus-visible/resize:bg-zinc-500'
 export const TH_BASE =
@@ -263,8 +260,6 @@ const DropIndicator = ({ after }: { after: boolean }) => (
   <span
     aria-hidden
     className={clsx(
-      // The grid's grey, as the resize line is: an env's colour here would read as that env
-      // ...and from under the header's top edge down, which it then meets and doesn't cross
       'pointer-events-none absolute bottom-0 top-0.5 z-10 w-0.5 bg-zinc-400 dark:bg-zinc-500',
       after ? '-right-px' : '-left-px'
     )}
@@ -373,7 +368,6 @@ const SecretsGridHeaderBase = ({
       onDoubleClick={() => onResize(columnId, null)}
       onKeyDown={(e) => resizeByKey(e, columnId)}
     >
-      {/* From under the header's top edge down: the line meets it and doesn't cross it */}
       <span className={clsx('mt-0.5 w-0.5 transition-colors', RESIZE_LINE)} />
     </span>
   )

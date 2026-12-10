@@ -534,8 +534,7 @@ export const AppSecrets = ({
     readSaved,
   } = useAppSecrets(app, userCanReadSecrets, unsavedChanges ? 0 : 10000, selectedEnvIds)
 
-  // The folders left open are kept in this browser, by id and never by name, and opened again
-  // once the folders are read: a reload leaves the tree as it was
+  // Open folders are kept in this browser by id, never by name, and reopened once folders load
   const foldersReopenedRef = useRef(false)
   useLayoutEffect(() => {
     if (appFolders.length === 0) return
@@ -1325,7 +1324,7 @@ export const AppSecrets = ({
       for (const appDynamicSecret of dynamicsByPath.get(path) ?? [])
         items.push({ kind: 'dynamicGroup', appDynamicSecret, depth })
 
-      // On every env's dates, not only the shown ones': switching envs leaves a key where it was
+      // On every env's dates, so a key keeps its place as envs are switched
       const sorted = sortAppSecrets(rowsByPath.get(path) ?? [], sort, checkedSet)
       for (const item of groupRotatingRows(sorted, checkedSet)) items.push({ ...item, depth })
     }
@@ -2004,7 +2003,6 @@ export const AppSecrets = ({
 
     if (activeRows.some((row) => row.key === '')) {
       toast.error('Secret keys cannot be empty!')
-      // Only now are they marked, and the first of them brought to hand
       setEmptyKeysMarked(true)
       Array.from(
         gridScrollerRef.current?.querySelectorAll<HTMLInputElement>('td input:enabled') ?? []
@@ -2857,7 +2855,6 @@ export const AppSecrets = ({
             <div className="relative shrink-0">
               <SortMenu sort={sort} setSort={setSort} />
             </div>
-            {/* With the other controls of what the grid shows */}
             {hasContent && (
               <Button
                 variant="outline"

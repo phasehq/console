@@ -83,8 +83,7 @@ describe('GridBody', () => {
     expect(shown()).toEqual(['A', '~X', 'B', 'Y'])
     expect(eased('reverse')).toEqual(['X'])
     expect(eased('normal')).toEqual(['Y'])
-    // What the key's and the value's cells hold opens or closes with its row, and each of the
-    // closing row's three cells loses its line
+    // Both cells' contents of each row, and the closing row's three cell lines
     expect(animate).toHaveBeenCalledTimes(7)
 
     act(() => jest.advanceTimersByTime(ROW_EASE_MS))
