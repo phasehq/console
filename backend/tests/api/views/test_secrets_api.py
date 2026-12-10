@@ -741,3 +741,126 @@ class TestSecretSerializerAccount:
         with patch("api.serializers.decrypt_secret_value") as decrypt:
             assert serializer_class(context={}).get_value(obj) == "ph:v1:value"
         decrypt.assert_not_called()
+
+
+# ════════════════════════════════════════════════════════════════════
+# Sealed secrets — REST callers read sealed values, so a value they send
+# replaces the sealed one; leaving it out keeps it
+# ════════════════════════════════════════════════════════════════════
+
+
+@pytest.mark.parametrize("principal", ["User", "ServiceAccount"])
+class TestSealedSecretOverwrite:
+    @pytest.fixture(autouse=True)
+    def setup(self):
+        self.env = _make_env()
+        self.secret = _make_secret(str(uuid.uuid4()), self.env)
+        self.secret.type = "sealed"
+        self.secret.value = "ph:v1:sealed"
+
+    def _put(self, view, path, principal, fields):
+        user, auth = _make_legacy_auth(self.env, principal)
+        body = {"secrets": [{"id": self.secret.id, **fields}]}
+        request = APIRequestFactory().put(
+            path, data=json.dumps(body), content_type="application/json"
+        )
+        force_authenticate(request, user=user, token=auth)
+
+        with patch(
+            "api.views.secrets.IsIPAllowed.has_permission", return_value=True
+        ), patch(
+            "api.views.secrets.PlanBasedRateThrottle.allow_request", return_value=True
+        ), patch(
+            "api.views.secrets.check_for_duplicates_blind", return_value=False
+        ), patch(
+            "api.views.secrets.validate_encrypted_string", return_value=True
+        ), patch(
+            "api.views.secrets.get_environment_keys", return_value=(b"pub", b"priv")
+        ), patch(
+            "api.views.secrets.get_environment_crypto_context",
+            return_value=(b"salt", b"pub", b"priv"),
+        ), patch(
+            "api.views.secrets.encrypt_asymmetric",
+            side_effect=lambda plaintext, _key: f"ph:v1:enc({plaintext})",
+        ), patch(
+            "api.views.secrets.Secret.objects.get", return_value=self.secret
+        ), patch(
+            "api.views.secrets.log_secret_events_bulk"
+        ) as audit, patch(
+            "api.views.secrets.SecretSerializer"
+        ) as serializer:
+            serializer.return_value.data = []
+            response = view(request)
+        return response, audit
+
+    def _assert_one_write(self, response, audit):
+        assert response.status_code == status.HTTP_200_OK
+        assert self.secret.type == "sealed"
+        assert self.secret.version == 2
+        self.secret.save.assert_called_once_with(trigger_sync=False)
+        self.env.save.assert_called_once()
+        assert audit.call_args.args[0] == [self.secret]
+
+    def test_public_api_value_replaces_the_sealed_value(self, principal):
+        response, audit = self._put(
+            PublicSecretsView.as_view(),
+            "/public/v1/secrets/",
+            principal,
+            {"value": "rotated"},
+        )
+
+        self._assert_one_write(response, audit)
+        assert self.secret.value == "ph:v1:enc(rotated)"
+
+    def test_public_api_edit_without_a_value_keeps_the_sealed_value(self, principal):
+        response, audit = self._put(
+            PublicSecretsView.as_view(),
+            "/public/v1/secrets/",
+            principal,
+            {"comment": "note"},
+        )
+
+        self._assert_one_write(response, audit)
+        assert self.secret.value == "ph:v1:sealed"
+        assert self.secret.comment == "ph:v1:enc(note)"
+
+    def test_e2ee_api_value_replaces_the_sealed_value(self, principal):
+        response, audit = self._put(
+            E2EESecretsView.as_view(),
+            "/secrets/",
+            principal,
+            {"value": "ph:v1:rotated"},
+        )
+
+        self._assert_one_write(response, audit)
+        assert self.secret.value == "ph:v1:rotated"
+
+    def test_e2ee_api_edit_without_a_value_keeps_the_sealed_value(self, principal):
+        response, audit = self._put(
+            E2EESecretsView.as_view(),
+            "/secrets/",
+            principal,
+            {"comment": "ph:v1:note"},
+        )
+
+        self._assert_one_write(response, audit)
+        assert self.secret.value == "ph:v1:sealed"
+        assert self.secret.comment == "ph:v1:note"
+
+    @pytest.mark.parametrize(
+        "view_class, path, value",
+        [
+            (PublicSecretsView, "/public/v1/secrets/", "rotated"),
+            (E2EESecretsView, "/secrets/", "ph:v1:rotated"),
+        ],
+    )
+    def test_a_new_value_cannot_unseal(self, principal, view_class, path, value):
+        response, audit = self._put(
+            view_class.as_view(), path, principal, {"value": value, "type": "secret"}
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "cannot be unsealed" in json.loads(response.content)["error"]
+        assert self.secret.value == "ph:v1:sealed"
+        self.secret.save.assert_not_called()
+        audit.assert_not_called()

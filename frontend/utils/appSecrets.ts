@@ -511,6 +511,13 @@ export const selectionTraits = (
   }
 }
 
+/**
+ * Whether a deploy replaces a saved sealed value. The browser never holds one (it reads as
+ * `''`), so any other value in its place is new; an empty one leaves the saved value as it is.
+ */
+export const overwritesSealedValue = (saved: SecretType | undefined, value: string): boolean =>
+  saved?.type === ApiSecretTypeChoices.Sealed && value !== ''
+
 /** What a deploy sent, kept until a snapshot shows it */
 export type DeployedChanges = {
   createdIds: string[]

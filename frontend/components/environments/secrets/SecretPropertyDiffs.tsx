@@ -76,7 +76,7 @@ export const SecretPropertyDiffs = ({
         </div>
       )}
 
-      {historyItem!.value !== previousItem.value &&
+      {(historyItem!.value !== previousItem.value || historyItem!.sealedValueChanged) &&
         (isSealed || wasSealed ? (
           <div className="pl-3 font-mono break-all text-xs">
             <span className="text-neutral-500 mr-2">VALUE:</span>

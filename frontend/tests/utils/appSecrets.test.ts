@@ -15,6 +15,7 @@ import {
   mergeAppSecretsUpdate,
   mergeImportedRows,
   moveAppSecretRows,
+  overwritesSealedValue,
   readBackDeploy,
   referenceKeysOf,
   repeatedKeyToFix,
@@ -466,6 +467,24 @@ describe('selectionTraits', () => {
   it('counts only the selected rows and the given envs', () => {
     expect(selectionTraits(rows, new Set(['app-A']), new Set(['dev'])).tagState('ops')).toBe('all')
     expect(selectionTraits(rows, new Set(['app-C']), shown).tagState('pii')).toBe('none')
+  })
+})
+
+describe('overwritesSealedValue', () => {
+  const sealed = secret('s1', 'TOKEN', '', { type: ApiSecretTypeChoices.Sealed })
+
+  it('replaces a saved sealed value with one typed over it', () => {
+    expect(overwritesSealedValue(sealed, 'rotated')).toBe(true)
+  })
+
+  it('keeps the saved sealed value when nothing was typed over it', () => {
+    // Edits to its key, comment, tags or folder still send the empty value held in its place
+    expect(overwritesSealedValue(sealed, '')).toBe(false)
+  })
+
+  it('leaves values that are not sealed yet to a normal update', () => {
+    expect(overwritesSealedValue(secret('s1', 'TOKEN', 'old'), 'new')).toBe(false)
+    expect(overwritesSealedValue(undefined, 'new')).toBe(false)
   })
 })
 

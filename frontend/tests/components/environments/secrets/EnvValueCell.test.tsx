@@ -193,4 +193,83 @@ describe('EnvValueCell', () => {
       expect(logReads).not.toHaveBeenCalled()
     })
   })
+
+  describe('a saved sealed value', () => {
+    // The server never sends a saved sealed value: it reads as ''
+    const sealed = (value = '', extra: Partial<SecretType> = {}) =>
+      ({ ...saved(value, ApiSecretTypeChoices.Sealed), ...extra }) as SecretType
+    const hover = () =>
+      act(async () => {
+        container.firstElementChild!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+    const button = (title: string) =>
+      container.querySelector<HTMLButtonElement>(`button[title="${title}"]`)
+    const type = (text: string) =>
+      act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+        setter.call(field(), text)
+        field().dispatchEvent(new Event('input', { bubbles: true }))
+      })
+
+    it('takes a new value typed over it', async () => {
+      const updateValue = jest.fn()
+      await render(sealed(), sealed(), { updateValue })
+
+      expect(field().disabled).toBe(false)
+      expect(field().value).toBe('')
+      expect(field().placeholder).toBe('Sealed · enter a new value to overwrite')
+
+      await type('rotated')
+      expect(updateValue).toHaveBeenCalledWith('row-1', 'staging', 'rotated')
+    })
+
+    it('masks the new value, and shows it on request without logging a read', async () => {
+      await render(sealed('rotated'), sealed())
+      expect(field().value).toBe('rotated')
+      expect(masked()).toBe(true)
+
+      await hover()
+      await act(async () => button('Reveal new value')!.click())
+
+      expect(masked()).toBe(false)
+      expect(logReads).not.toHaveBeenCalled()
+    })
+
+    it('is not revealed by hovering, even where values reveal on hover', async () => {
+      await render(sealed('rotated'), sealed(), { revealOnHover: true })
+      await hover()
+
+      expect(masked()).toBe(true)
+      expect(logReads).not.toHaveBeenCalled()
+    })
+
+    it('masks the next new value once one has been deployed', async () => {
+      await render(sealed('rotated'), sealed())
+      await hover()
+      await act(async () => button('Reveal new value')!.click())
+      expect(masked()).toBe(false)
+
+      // Deployed: the saved copy is sealed again, and nothing is typed over it
+      await render(sealed(), sealed())
+      expect(button('Mask new value')).toBeNull()
+
+      await render(sealed('rotated again'), sealed())
+      expect(masked()).toBe(true)
+    })
+
+    it('stays locked for those who may not update it', async () => {
+      await render(sealed(), sealed(), { canUpdateSecrets: false })
+
+      expect(field().disabled).toBe(true)
+      expect(field().placeholder).toBe('Sealed secret')
+    })
+
+    it('stays with its rotation', async () => {
+      const rotating = sealed('', { rotatingSecretId: 'rotation-1' })
+      await render(rotating, rotating)
+
+      expect(field().disabled).toBe(true)
+      expect(field().placeholder).toBe('Sealed secret')
+    })
+  })
 })

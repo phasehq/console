@@ -129,6 +129,13 @@ class SecretInput(graphene.InputObjectType):
     tags = graphene.List(graphene.String)
     comment = graphene.String()
     type = graphene.String(required=False)
+    overwrite_sealed_value = graphene.Boolean(
+        required=False,
+        description=(
+            "Replace a saved sealed secret's value with `value`. "
+            "Without it, `value` is ignored for sealed secrets."
+        ),
+    )
 
 
 class PersonalSecretInput(graphene.InputObjectType):
@@ -1431,8 +1438,8 @@ class BulkEditSecretMutation(graphene.Mutation):
                     "comment": secret_data.comment,
                 }
 
-                # For sealed secrets, preserve existing encrypted value
-                if secret.type == "sealed":
+                # Clients never see a saved sealed value, so only an explicit overwrite replaces it
+                if secret.type == "sealed" and not secret_data.overwrite_sealed_value:
                     secret_obj_data["value"] = secret.value
 
                 # Rotating-owned rows: engine owns value/path; key can be renamed

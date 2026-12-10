@@ -561,8 +561,30 @@ def attach_keys_when_read(events):
         event._key_when_read = keys.get((event.secret_id, event.version))
 
 
+def mark_sealed_value_changes(events):
+    """Flag one secret's writes that replaced a sealed value, which resolves to "" so clients can't diff it."""
+    previous = None
+    for event in sorted(events, key=lambda event: event.timestamp):
+        event._sealed_value_changed = False
+        if event.event_type not in (SecretEvent.CREATE, SecretEvent.UPDATE):
+            continue
+        if previous is not None:
+            event._sealed_value_changed = (
+                previous.type == "sealed"
+                and event.type == "sealed"
+                and event.value != previous.value
+            )
+        previous = event
+
+
 class SecretEventType(DjangoObjectType):
     actor_deleted = graphene.Boolean()
+    sealed_value_changed = graphene.Boolean(
+        description=(
+            "In a secret's history: true when this write replaced the value "
+            "of a secret that was already sealed."
+        )
+    )
 
     class Meta:
         model = SecretEvent
@@ -600,6 +622,10 @@ class SecretEventType(DjangoObjectType):
         if self.type == "sealed":
             return ""
         return self.value
+
+    def resolve_sealed_value_changed(self, info):
+        # Set by mark_sealed_value_changes: logs don't hold the write before each event
+        return getattr(self, "_sealed_value_changed", False)
 
     def resolve_user(self, info):
         # use the precomputed permission flag; return None if not allowed
@@ -828,7 +854,9 @@ class SecretType(DjangoObjectType):
             .order_by("timestamp")
         )
 
-        return qs
+        events = list(qs)
+        mark_sealed_value_changes(events)
+        return events
 
     def resolve_override(self, info):
         if info.context.user:

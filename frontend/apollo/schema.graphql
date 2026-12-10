@@ -317,6 +317,11 @@ type SecretEventType {
   ipAddress: String
   userAgent: String
   actorDeleted: Boolean
+
+  """
+  In a secret's history: true when this write replaced the value of a secret that was already sealed.
+  """
+  sealedValueChanged: Boolean
 }
 
 """
@@ -2724,6 +2729,11 @@ input SecretInput {
   tags: [String]
   comment: String
   type: String
+
+  """
+  Replace a saved sealed secret's value with `value`. Without it, `value` is ignored for sealed secrets.
+  """
+  overwriteSealedValue: Boolean
 }
 
 type BulkEditSecretMutation {
