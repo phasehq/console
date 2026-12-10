@@ -238,7 +238,7 @@ export const CreateGhActionsSync = (props: { appId: string; closeModal: () => vo
                           )}
                         >
                           {checked ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                          {env.name}
+                          <span>{env.name}</span>
                         </div>
                       )}
                     </RadioGroup.Option>
@@ -632,7 +632,7 @@ export const CreateGhActionsSync = (props: { appId: string; closeModal: () => vo
                                     ) : (
                                       <FaCircle />
                                     )}
-                                    {option.label}
+                                    <span>{option.label}</span>
                                   </div>
                                 )}
                               </RadioGroup.Option>

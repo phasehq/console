@@ -876,11 +876,13 @@ const LogRow = ({
                         ) : resourceSa ? (
                           <FaRobot className="text-neutral-500 text-xs" />
                         ) : null}
-                        {resourceDisplayLabel}
-                        {!resourceMember &&
-                          !resourceSa &&
-                          resourceMeta?.name &&
-                          ` (${resourceMeta.name})`}
+                        <span>
+                          {`${resourceDisplayLabel}${
+                            !resourceMember && !resourceSa && resourceMeta?.name
+                              ? ` (${resourceMeta.name})`
+                              : ''
+                          }`}
+                        </span>
                         {resourceLink && (
                           <Link href={resourceLink} onClick={(e) => e.stopPropagation()}>
                             <Button variant="outline" classString="text-2xs px-1.5 py-0.5 ml-1">
@@ -1176,11 +1178,11 @@ export default function AuditLogs() {
           {/* Toolbar */}
           <div className="flex w-full justify-between p-4 sticky top-0 z-5 bg-neutral-200 dark:bg-neutral-900">
             <span className="text-neutral-500 font-light text-base">
-              {totalCount >= COUNT_ACCURACY_THRESHOLD ? '~' : ''}
+              <span>{totalCount >= COUNT_ACCURACY_THRESHOLD ? '~' : ''}</span>
               {totalCount !== undefined && (
                 <Count from={prevTotalCount.current} to={totalCount} />
               )}{' '}
-              Events
+              <span>Events</span>
             </span>
 
             <div className="flex items-center gap-2">
@@ -1390,7 +1392,7 @@ export default function AuditLogs() {
                                     ) : (
                                       <FaCircle />
                                     )}{' '}
-                                    {label}
+                                    <span>{label}</span>
                                   </Button>
                                 )}
                               </RadioGroup.Option>
@@ -1501,7 +1503,7 @@ export default function AuditLogs() {
                         <FiChevronsDown /> Load more
                       </Button>
                     )}
-                    {endOfList && `No${logs.length ? ' more ' : ' '}logs to show`}
+                    {endOfList && <span>{`No${logs.length ? ' more ' : ' '}logs to show`}</span>}
                   </div>
                 </td>
               </tr>

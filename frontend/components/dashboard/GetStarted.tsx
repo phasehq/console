@@ -280,7 +280,7 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
                     )}
                   >
                     {appCreated ? <FaCheckCircle /> : <FaRegCircle />}
-                    Create a new App
+                    <span>Create a new App</span>
                   </div>
                   {!appCreated && (
                     <div className="flex gap-3">
@@ -399,7 +399,7 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
                       )}
                     >
                       {memberInvited ? <FaCheckCircle /> : <FaRegCircle />}
-                      Invite a team member
+                      <span>Invite a team member</span>
                     </div>
                     <div
                       className={clsx(
@@ -408,7 +408,7 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
                       )}
                     >
                       {memberAdded ? <FaCheckCircle /> : <FaRegCircle />}
-                      Member joined Organisation
+                      <span>Member joined Organisation</span>
                     </div>
                   </div>
 
@@ -450,7 +450,7 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
                       )}
                     >
                       {syncAuthAdded ? <FaCheckCircle /> : <FaRegCircle />}
-                      Add third-party service credentials
+                      <span>Add third-party service credentials</span>
                     </div>
                     <div
                       className={clsx(
@@ -459,7 +459,7 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
                       )}
                     >
                       {sseEnabled ? <FaCheckCircle /> : <FaRegCircle />}
-                      Enable syncing for an App
+                      <span>Enable syncing for an App</span>
                     </div>
                     <div
                       className={clsx(
@@ -468,7 +468,7 @@ export const GetStarted = (props: { organisation: OrganisationType }) => {
                       )}
                     >
                       {syncCreated ? <FaCheckCircle /> : <FaRegCircle />}
-                      Set up a Sync
+                      <span>Set up a Sync</span>
                     </div>
                   </div>
 

@@ -13,6 +13,7 @@ import { useContext, useRef, useState } from 'react'
 import { FaPlus, FaCheck, FaUsers, FaRobot, FaSearch, FaTimesCircle } from 'react-icons/fa'
 import clsx from 'clsx'
 import { toast } from 'react-toastify'
+import { plural } from '@/utils/copy'
 
 export const AddTeamToAppDialog = ({
   appId,
@@ -188,11 +189,11 @@ export const AddTeamToAppDialog = ({
                             <div className="flex items-center gap-2 text-2xs text-neutral-500">
                               <span className="inline-flex items-center gap-1">
                                 <FaUsers className="text-[0.6rem]" />
-                                {memberCount} member{memberCount !== 1 ? 's' : ''}
+                                <span>{plural(memberCount, 'member')}</span>
                               </span>
                               <span className="inline-flex items-center gap-1">
                                 <FaRobot className="text-[0.6rem]" />
-                                {saCount} service account{saCount !== 1 ? 's' : ''}
+                                <span>{plural(saCount, 'service account')}</span>
                               </span>
                             </div>
                           </div>

@@ -248,7 +248,7 @@ export const CreateUserTokenDialog = (props: { organisationId: string }) => {
                       <div>
                         <Button type="button" variant={checked ? 'primary' : 'secondary'}>
                           {checked ? <FaCheckCircle className="text-emerald-500" /> : <FaCircle />}
-                          {option.name}
+                          <span>{option.name}</span>
                         </Button>
                       </div>
                     )}

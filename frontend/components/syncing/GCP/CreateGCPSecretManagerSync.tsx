@@ -48,7 +48,7 @@ const Choice = (props: { selected: boolean; onClick: () => void; children: React
     )}
   >
     {props.selected ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-    {props.children}
+    <span>{props.children}</span>
   </div>
 )
 
@@ -262,7 +262,7 @@ export const CreateGCPSecretManagerSync = (props: { appId: string; closeModal: (
                           )}
                         >
                           {checked ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                          {env.name}
+                          <span>{env.name}</span>
                         </div>
                       )}
                     </RadioGroup.Option>

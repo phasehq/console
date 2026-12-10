@@ -211,8 +211,7 @@ export default function Home() {
                               <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 text-xs">
                                 <FaLock className="shrink-0" />
                                 <span>
-                                  Sign in with {getActiveProviderName(org)} to access
-                                  {org.memberScimManaged && ' (provisioned via SCIM)'}
+                                  {`Sign in with ${getActiveProviderName(org)} to access${org.memberScimManaged ? ' (provisioned via SCIM)' : ''}`}
                                 </span>
                               </div>
                               <button

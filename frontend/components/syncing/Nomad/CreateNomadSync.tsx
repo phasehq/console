@@ -156,7 +156,7 @@ export const CreateNomadSync = (props: { appId: string; closeModal: () => void }
                           )}
                         >
                           {checked ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                          {env.name}
+                          <span>{env.name}</span>
                         </div>
                       )}
                     </RadioGroup.Option>

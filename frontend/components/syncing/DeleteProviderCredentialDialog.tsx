@@ -6,6 +6,7 @@ import { useState, Fragment } from 'react'
 import { FaTrashAlt, FaTimes } from 'react-icons/fa'
 import { Button } from '../common/Button'
 import { useMutation } from '@apollo/client'
+import { plural } from '@/utils/copy'
 
 export const DeleteProviderCredentialDialog = (props: {
   credential: ProviderCredentialsType
@@ -92,9 +93,9 @@ export const DeleteProviderCredentialDialog = (props: {
                     </p>
                     {credential.syncCount! > 0 && (
                       <p className="text-neutral-500">
-                        Doing so will disrupt {credential.syncCount} integration
-                        {credential.syncCount !== 1 && 's'} (syncs or log streams). You
-                        will need to assign new credentials for them to continue
+                        Doing so will disrupt{' '}
+                        <span>{plural(credential.syncCount ?? 0, 'integration')}</span> (syncs or
+                        log streams). You will need to assign new credentials for them to continue
                         working.
                       </p>
                     )}

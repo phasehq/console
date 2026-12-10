@@ -13,6 +13,7 @@ import {
   useDeployRun,
 } from '@/components/environments/secrets/DeployControls'
 import { SecretChanges } from '@/components/environments/secrets/DeployPreview'
+import { translatePage } from '@/tests/helpers/pageTranslation'
 ;(
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
@@ -42,7 +43,9 @@ const makeSync = (
   }) as unknown as EnvironmentSyncType
 
 const SETTLE_MS = 5000
+const SYNCED_LINGER_MS = 8000
 const NO_CHANGES = { changes: [], groups: [], kindCounts: [] } as unknown as SecretChanges
+const one = { changes: [{}], groups: [], kindCounts: [] } as unknown as SecretChanges
 
 describe('useDeployRun', () => {
   let container: HTMLDivElement
@@ -75,6 +78,13 @@ describe('useDeployRun', () => {
   }
   /** What the control's button reads */
   const face = () => container.querySelector('button')?.textContent?.replace(/\s+/g, ' ').trim()
+  /** Each button's label, without its spinner's own text */
+  const buttons = () =>
+    [...container.querySelectorAll('button')].map((button) => {
+      const label = button.cloneNode(true) as HTMLElement
+      label.querySelector('[role="status"]')?.remove()
+      return label.textContent?.trim()
+    })
   const render = async (syncs: EnvironmentSyncType[]) => {
     await act(async () => root.render(<Probe syncs={syncs} />))
   }
@@ -100,12 +110,6 @@ describe('useDeployRun', () => {
   })
 
   it('says the changes are deployed, not pending, while a saved deploy is read back', async () => {
-    const one = { changes: [{}], groups: [], kindCounts: [] } as unknown as SecretChanges
-    // Each button's label, without its spinner's own "Loading..."
-    const buttons = () =>
-      [...container.querySelectorAll('button')].map((button) =>
-        button.textContent?.replace('Loading...', '').trim()
-      )
     await act(async () => root.render(<Probe syncs={[]} changes={one} dirty deploying />))
     expect(buttons()).toEqual(['1 undeployed change', 'Deploying'])
 
@@ -217,6 +221,53 @@ describe('useDeployRun', () => {
     await act(async () => jest.advanceTimersByTime(SETTLE_MS))
     expect(run.phase).toBe('synced')
     expect(face()).toBe('Deployed')
+  })
+
+  // Translation replaces text nodes, which React can then neither update nor insert before
+  describe('on a page the browser has translated', () => {
+    const running = { id: 'e1', status: EventStatus.InProgress }
+    const ended = (status: EventStatus) => ({
+      ...running,
+      status,
+      completedAt: '2026-01-01T00:00:05Z',
+    })
+
+    it('takes a deploy from the button through to its read-back', async () => {
+      await act(async () => root.render(<Probe syncs={[]} changes={one} dirty />))
+      translatePage(container)
+      await act(async () => root.render(<Probe syncs={[]} changes={one} dirty deploying />))
+      expect(buttons().pop()).toBe('Deploying')
+
+      translatePage(container)
+      await act(async () => root.render(<Probe syncs={[]} changes={one} dirty deploying unread />))
+      expect(buttons()).toEqual(['Loading'])
+    })
+
+    it('goes back to the button when a deploy fails', async () => {
+      await act(async () => root.render(<Probe syncs={[]} changes={one} dirty deploying />))
+      translatePage(container)
+      await act(async () => root.render(<Probe syncs={[]} changes={one} dirty />))
+      expect(buttons().pop()).toBe('Deploy')
+    })
+
+    it('follows a run until it ends, then settles', async () => {
+      await deploy([makeSync('s1', [])], [makeSync('s1', [running])])
+      translatePage(container)
+      await render([makeSync('s1', [ended(EventStatus.Completed)])])
+      expect(face()).toBe('Synced 1/1')
+
+      translatePage(container)
+      await act(async () => jest.advanceTimersByTime(SYNCED_LINGER_MS))
+      expect(run.phase).toBe('idle')
+      expect(face()).toBe('Deployed')
+    })
+
+    it('reports a run that fails', async () => {
+      await deploy([makeSync('s1', [])], [makeSync('s1', [running])])
+      translatePage(container)
+      await render([makeSync('s1', [ended(EventStatus.Failed)], Status.Failed)])
+      expect(face()).toBe('1 sync failed')
+    })
   })
 })
 

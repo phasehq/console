@@ -37,6 +37,7 @@ import { MdSearchOff } from 'react-icons/md'
 import { Avatar } from '@/components/common/Avatar'
 import { RoleLabel } from '@/components/users/RoleLabel'
 import { TeamLabel } from '@/components/teams/TeamLabel'
+import { plural } from '@/utils/copy'
 
 type AccountWithEnvScope = ServiceAccountType & {
   scope: Partial<EnvironmentType>[]
@@ -655,10 +656,9 @@ export const AddAccountDialog = ({ appId }: { appId: string }) => {
                 isLoading={isLoading}
               >
                 <FaPlus />
-                Add{' '}
-                {selectedAccounts.length > 0
-                  ? ` ${selectedAccounts.length} ${selectedAccounts.length === 1 ? 'account' : 'accounts'} `
-                  : ''}
+                <span>
+                  {`Add${selectedAccounts.length > 0 ? ` ${plural(selectedAccounts.length, 'account')}` : ''}`}
+                </span>
               </Button>
             </div>
           </form>

@@ -9,6 +9,7 @@ import { organisationContext } from '@/contexts/organisationContext'
 import { DeleteProviderCredentialDialog } from './DeleteProviderCredentialDialog'
 import { userHasPermission, userIsAdmin } from '@/utils/access/permissions'
 import { ProviderIcon } from './ProviderIcon'
+import { plural } from '@/utils/copy'
 
 export const ProviderCredentialCard = (props: { credential: ProviderCredentialsType }) => {
   const { credential } = props
@@ -50,7 +51,7 @@ export const ProviderCredentialCard = (props: { credential: ProviderCredentialsT
       <div className="flex gap-2 items-center">{credential.name}</div>
 
       <div className="flex gap-2 items-center">
-        Used with {credential.syncCount} integration{credential.syncCount !== 1 && 's'}
+        {`Used with ${plural(credential.syncCount ?? 0, 'integration')}`}
       </div>
 
       <div className="flex gap-2 items-center">

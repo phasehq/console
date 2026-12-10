@@ -158,9 +158,9 @@ export const HistoryDialog = ({
           {log.serviceAccount.deletedAt && (
             <span className="text-neutral-500 font-normal">(Deleted)</span>
           )}
-          {log.serviceAccountToken &&
-            !log.serviceAccount.deletedAt &&
-            ` (${log.serviceAccountToken.name})`}
+          {log.serviceAccountToken && !log.serviceAccount.deletedAt && (
+            <span>{`(${log.serviceAccountToken.name})`}</span>
+          )}
         </div>
       )
     if (log.actorDeleted) return <DeletedActor className="text-xs" />

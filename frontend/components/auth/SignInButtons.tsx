@@ -390,7 +390,7 @@ export default function SignInButtons({
         </div>
         <div className="text-lg font-medium pb-4 text-center flex items-center gap-4">
           {isWorking && <Spinner size="sm" />}
-          {showLoginUi && titleText()}
+          {showLoginUi && <span>{titleText()}</span>}
         </div>
       </div>
 

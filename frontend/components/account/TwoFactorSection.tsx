@@ -1417,7 +1417,7 @@ export default function TwoFactorSection() {
                 {methods.totp && enabledBadge}
               </div>
               <div className="text-xs text-neutral-500">
-                Authenticator app{methods.totp ? '' : ' · Not enabled'}
+                {`Authenticator app${methods.totp ? '' : ' · Not enabled'}`}
               </div>
               {methods.totp && status?.activatedAt && (
                 <div className="text-2xs text-neutral-500">
@@ -1469,8 +1469,8 @@ export default function TwoFactorSection() {
                 </div>
                 <div className="text-xs text-neutral-500">
                   Hardware security keys, or passkeys on your device or in a password manager
-                  {methods.passkey ? '' : ' · Not enabled'}
-                  {supported ? '' : " · This browser doesn't support passkeys"}
+                  <span>{methods.passkey ? '' : ' · Not enabled'}</span>
+                  <span>{supported ? '' : " · This browser doesn't support passkeys"}</span>
                 </div>
               </div>
             </div>

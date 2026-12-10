@@ -39,6 +39,7 @@ import { DeleteServiceAccountDialog } from '../../service-accounts/_components/D
 import { RemoveTeamAppDialog } from './_components/RemoveTeamAppDialog'
 import { TransferTeamOwnershipDialog } from './_components/TransferTeamOwnershipDialog'
 import { appSecretsUrl } from '@/utils/appLinks'
+import { plural } from '@/utils/copy'
 
 export default function TeamDetail(props: { params: Promise<{ team: string; teamId: string }> }) {
   const params = use(props.params)
@@ -193,12 +194,10 @@ export default function TeamDetail(props: { params: Promise<{ team: string; team
                 <span className="text-neutral-500 text-sm">{team.description}</span>
               )}
               <span className="text-neutral-500 text-xs">
-                {team.members?.filter((m) => m.orgMember).length || 0} member
-                {(team.members?.filter((m) => m.orgMember).length || 0) !== 1 ? 's' : ''} and{' '}
-                {team.members?.filter((m) => m.serviceAccount).length || 0} service account
-                {(team.members?.filter((m) => m.serviceAccount).length || 0) !== 1 ? 's' : ''} with
-                access to {Object.keys(envsByApp).length} app
-                {Object.keys(envsByApp).length !== 1 ? 's' : ''}
+                {`${plural(team.members?.filter((m) => m.orgMember).length || 0, 'member')} and ${plural(
+                  team.members?.filter((m) => m.serviceAccount).length || 0,
+                  'service account'
+                )} with access to ${plural(Object.keys(envsByApp).length, 'app')}`}
               </span>
             </div>
             <div className="flex flex-col items-start gap-2 sm:items-end">
@@ -207,8 +206,12 @@ export default function TeamDetail(props: { params: Promise<{ team: string; team
                 className="text-neutral-500 text-2xs flex items-center gap-1 cursor-help"
                 title={new Date(team.createdAt).toLocaleString()}
               >
-                <FaClock /> Created {relativeTimeFromDates(new Date(team.createdAt))}
-                {team.createdBy && ` by ${team.createdBy.fullName || team.createdBy.email}`}
+                <FaClock />
+                <span>
+                  {`Created ${relativeTimeFromDates(new Date(team.createdAt))}${
+                    team.createdBy ? ` by ${team.createdBy.fullName || team.createdBy.email}` : ''
+                  }`}
+                </span>
               </span>
             </div>
           </div>
@@ -478,7 +481,7 @@ export default function TeamDetail(props: { params: Promise<{ team: string; team
                           >
                             {tae.environment!.name}
                           </Link>
-                          {i < envs.length - 1 && ' + '}
+                          {i < envs.length - 1 && <span>{' + '}</span>}
                         </span>
                       ))}
                     </div>

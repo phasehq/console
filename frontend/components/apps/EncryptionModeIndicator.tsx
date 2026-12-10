@@ -18,7 +18,7 @@ export const SseLabel = ({ sseEnabled }: { sseEnabled: boolean }) => (
     )}
   >
     {sseEnabled ? <FaServer /> : <FaArrowDownUpLock />}
-    {sseEnabled ? 'SSE' : 'E2EE'}
+    <span>{sseEnabled ? 'SSE' : 'E2EE'}</span>
   </div>
 )
 

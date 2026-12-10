@@ -145,7 +145,7 @@ export const CreateSupabaseSync = (props: { appId: string; closeModal: () => voi
                           )}
                         >
                           {checked ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                          {env.name}
+                          <span>{env.name}</span>
                         </div>
                       )}
                     </RadioGroup.Option>
@@ -220,8 +220,7 @@ export const CreateSupabaseSync = (props: { appId: string; closeModal: () => voi
                                       {project.name}
                                     </div>
                                     <div className="text-neutral-500 text-2xs">
-                                      {project.id}
-                                      {project.region ? ` (${project.region})` : ''}
+                                      {`${project.id}${project.region ? ` (${project.region})` : ''}`}
                                     </div>
                                   </div>
                                 )}

@@ -348,7 +348,7 @@ const CreateServiceAccountTokenDialog = forwardRef(
                               ) : (
                                 <FaCircle />
                               )}
-                              {option.name}
+                              <span>{option.name}</span>
                             </Button>
                           </div>
                         )}

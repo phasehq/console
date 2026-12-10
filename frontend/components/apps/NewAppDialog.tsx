@@ -165,8 +165,9 @@ const NewAppDialog = forwardRef(
                     <Dialog.Title as="div" className="flex w-full justify-between">
                       <div className="flex items-center gap-4">
                         <h3 className="text-lg font-medium leading-6 text-black dark:text-white">
-                          {allowNewApp() && 'Create an App'}
-                          {!allowNewApp() && !createSuccess && planDisplay()?.dialogTitle}
+                          {allowNewApp()
+                            ? 'Create an App'
+                            : (!createSuccess && planDisplay()?.dialogTitle) || ''}
                         </h3>
                         <div
                           className="rounded-md px-2 text-2xs font-semibold flex items-center gap-1 text-emerald-500 bg-emerald-400/10 cursor-help"

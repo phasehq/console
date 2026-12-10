@@ -31,21 +31,21 @@ const BlockerItem = ({
       <p className="text-xs">
         {/* A locked org can't change owner; the block lifts once it is deleted. */}
         {item.kind === 'sole_owner' && deletionScheduledFor ? (
-          <>
+          <span key="scheduled">
             <span className="font-medium">{item.organisationName}</span> is scheduled for deletion
             on {formatDeletionDate(deletionScheduledFor)}. You can delete your account after it has
             been deleted.
-          </>
+          </span>
         ) : item.kind === 'sole_owner' ? (
-          <>
+          <span key="owner">
             You are the owner of <span className="font-medium">{item.organisationName}</span>. You
             must transfer ownership to another user before your account can be deleted.
-          </>
+          </span>
         ) : (
-          <>
+          <span key="managed">
             Your account in <span className="font-medium">{item.organisationName}</span> is managed
             by its identity provider. Contact your administrator to be deprovisioned.
-          </>
+          </span>
         )}
       </p>
       {item.kind === 'sole_owner' && item.organisationName && !deletionScheduledFor && (

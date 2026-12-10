@@ -379,12 +379,11 @@ export const SyncPathInput = (props: {
                   </span>{' '}
                   from <code className="font-mono">{selectedPath}</code> in{' '}
                   <span className="capitalize">{envName}</span>
-                  {selectedOption &&
-                    selectedOption.folderCount > 0 &&
-                    `. Secrets in its ${pluralize(
-                      selectedOption.folderCount,
-                      'subfolder'
-                    )} aren't included`}
+                  <span>
+                    {selectedOption && selectedOption.folderCount > 0
+                      ? `. Secrets in its ${pluralize(selectedOption.folderCount, 'subfolder')} aren't included`
+                      : ''}
+                  </span>
                   .
                 </span>
               </span>

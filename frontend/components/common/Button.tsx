@@ -99,11 +99,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 
   return (
     <button ref={ref} className={computedClassName} disabled={rest.disabled || isLoading} {...rest}>
-      {!isLoading && Icon && iconPosition === 'left' && (
-        <Icon className={clsx(sizeStyles[size].icon, 'shrink-0')} />
-      )}
-
-      {isLoading && <Spinner size="sm" color={spinnerColor()} />}
+      {/* In a wrapper: nothing can go in before a label that page translation has replaced */}
+      <span className="contents">
+        {!isLoading && Icon && iconPosition === 'left' && (
+          <Icon className={clsx(sizeStyles[size].icon, 'shrink-0')} />
+        )}
+        {isLoading && <Spinner size="sm" color={spinnerColor()} />}
+      </span>
       {children}
       {!isLoading && Icon && iconPosition === 'right' && (
         <Icon className={clsx(sizeStyles[size].icon, 'shrink-0')} />

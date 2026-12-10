@@ -90,8 +90,11 @@ export function SplitButton(buttonProps: ButtonProps) {
         className={computedLeftButtonClassName}
         disabled={buttonProps.disabled || isLoading}
       >
-        {!isLoading && arrow === 'left' && arrowIcon}
-        {isLoading && <Spinner size={'sm'} color={spinnerColor} />}
+        {/* In a wrapper: nothing can go in before a label that page translation has replaced */}
+        <span className="contents">
+          {!isLoading && arrow === 'left' && arrowIcon}
+          {isLoading && <Spinner size={'sm'} color={spinnerColor} />}
+        </span>
         {children}
         {!isLoading && arrow === 'right' && arrowIcon}
       </button>

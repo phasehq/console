@@ -146,7 +146,7 @@ export const CreateCloudflareWorkersSync = (props: { appId: string; closeModal: 
                           )}
                         >
                           {checked ? <FaDotCircle className="text-emerald-500" /> : <FaCircle />}
-                          {env.name}
+                          <span>{env.name}</span>
                         </div>
                       )}
                     </RadioGroup.Option>
