@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  CSSProperties,
   DragEvent,
   Fragment,
   KeyboardEvent,
@@ -56,6 +57,22 @@ import { EnvTabStrip, MoreEnvTabs } from './EnvTabs'
 export const GRID_HEADER_BG = 'bg-zinc-200/90 dark:bg-zinc-900/90 backdrop-blur-sm'
 /** For the pinned corner and trailing cells, which env headers also scroll under sideways */
 export const GRID_HEADER_BG_SOLID = 'bg-zinc-200 dark:bg-zinc-900'
+/**
+ * A header's top edge in a colour. A background from the cell's outer edge, not an inset shadow:
+ * it runs under the cell's right border too, so neighbouring headers' edges meet with no gap
+ */
+export const topEdge = (color: string): CSSProperties => ({
+  backgroundImage: `linear-gradient(${color}, ${color})`,
+  backgroundSize: '100% 2px',
+  backgroundRepeat: 'no-repeat',
+  backgroundOrigin: 'border-box',
+})
+/** The key column's header has one as each env's has its colour: the grid's own grey */
+export const KEY_TH_ACCENT =
+  'bg-[linear-gradient(theme(colors.zinc.400),theme(colors.zinc.400))] bg-[length:100%_2px] bg-no-repeat bg-origin-border dark:bg-[linear-gradient(theme(colors.zinc.500),theme(colors.zinc.500))]'
+/** The same grey for the line a column is resized by: an env's colour there would read as that env */
+const RESIZE_LINE =
+  'group-hover/resize:bg-zinc-400 group-focus-visible/resize:bg-zinc-400 dark:group-hover/resize:bg-zinc-500 dark:group-focus-visible/resize:bg-zinc-500'
 export const TH_BASE =
   'sticky top-0 p-0 font-normal text-left align-middle border-b border-r border-neutral-500/20'
 /** The grid sets data-hovered on an env header while a cell in its column is hovered */
@@ -246,7 +263,9 @@ const DropIndicator = ({ after }: { after: boolean }) => (
   <span
     aria-hidden
     className={clsx(
-      'pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-emerald-500',
+      // The grid's grey, as the resize line is: an env's colour here would read as that env
+      // ...and from under the header's top edge down, which it then meets and doesn't cross
+      'pointer-events-none absolute bottom-0 top-0.5 z-10 w-0.5 bg-zinc-400 dark:bg-zinc-500',
       after ? '-right-px' : '-left-px'
     )}
   />
@@ -354,7 +373,8 @@ const SecretsGridHeaderBase = ({
       onDoubleClick={() => onResize(columnId, null)}
       onKeyDown={(e) => resizeByKey(e, columnId)}
     >
-      <span className="h-full w-0.5 transition-colors group-hover/resize:bg-emerald-500/70 group-focus-visible/resize:bg-emerald-500" />
+      {/* From under the header's top edge down: the line meets it and doesn't cross it */}
+      <span className={clsx('mt-0.5 w-0.5 transition-colors', RESIZE_LINE)} />
     </span>
   )
 
@@ -414,7 +434,7 @@ const SecretsGridHeaderBase = ({
   return (
     <thead>
       <tr>
-        <th className={clsx(TH_BASE, GRID_HEADER_BG_SOLID, 'left-0 z-40')}>
+        <th className={clsx(TH_BASE, GRID_HEADER_BG_SOLID, KEY_TH_ACCENT, 'left-0 z-40')}>
           {/* The right side is left free for the scroll-back button (GridScrollControls) */}
           {/* The label starts where the keys do: past the rows' left border, padding, row-number gutter and gap */}
           <div className="group/keys relative flex h-9 items-center pl-[calc(1rem+1px+var(--row-gutter,0.9rem))] pr-2">
@@ -578,7 +598,7 @@ const SecretsGridHeaderBase = ({
                 draggedEnvId === env.id && 'opacity-50'
               )}
               // The env's color as a tab accent along the top edge; the strip's open tab carries it
-              style={tabStrip ? undefined : { boxShadow: `inset 0 2px 0 ${color}` }}
+              style={tabStrip ? undefined : topEdge(color)}
               {...(tabStrip ? {} : dragProps(env.id))}
             >
               {dropIndicatorFor(env.id)}

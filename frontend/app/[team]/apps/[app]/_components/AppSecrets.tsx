@@ -221,7 +221,9 @@ import {
   GridShape,
   defaultGridShape,
   readGridShape,
+  readOpenFolders,
   writeGridShape,
+  writeOpenFolders,
 } from './gridShape'
 
 const NO_DIRTY_ENVS = new Set<string>()
@@ -404,6 +406,8 @@ export const AppSecrets = ({
   // Envs whose values are shown; "Reveal all" is every checked env
   const [revealedEnvIds, setRevealedEnvIds] = useState<ReadonlySet<string>>(NO_ENVS)
   const [searchQuery, setSearchQuery] = useState<string>('')
+  // A key left empty is marked once a deploy has been refused for it, not while it is being typed
+  const [emptyKeysMarked, setEmptyKeysMarked] = useState(false)
 
   // Expanded folders by full path; while searching, folders holding matches open on their own
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set())
@@ -529,6 +533,22 @@ export const AppSecrets = ({
     refetch,
     readSaved,
   } = useAppSecrets(app, userCanReadSecrets, unsavedChanges ? 0 : 10000, selectedEnvIds)
+
+  // The folders left open are kept in this browser, by id and never by name, and opened again
+  // once the folders are read: a reload leaves the tree as it was
+  const foldersReopenedRef = useRef(false)
+  useLayoutEffect(() => {
+    if (appFolders.length === 0) return
+    const idsOf = (folder: AppFolder) => folder.envs.flatMap((entry) => entry.folder?.id ?? [])
+    if (foldersReopenedRef.current) {
+      const open = appFolders.filter((folder) => expandedFolders.has(folderFullPath(folder)))
+      return writeOpenFolders(app, open.flatMap(idsOf))
+    }
+    foldersReopenedRef.current = true
+    const ids = readOpenFolders(app)
+    const open = appFolders.filter((folder) => idsOf(folder).some((id) => ids.has(id)))
+    if (open.length > 0) setExpandedFolders(new Set(open.map(folderFullPath)))
+  }, [app, appFolders, expandedFolders])
 
   // Optimistic column order — renders instantly while the mutation + refetch confirm
   const [envOrderOverride, setEnvOrderOverride] = useState<string[] | null>(null)
@@ -949,6 +969,7 @@ export const AppSecrets = ({
       path: string = secretPath
     ) => {
       const editable = editableEnvIdsRef.current
+      setEmptyKeysMarked(false)
       setClientAppSecrets((prev) => [
         {
           id: crypto.randomUUID(),
@@ -1573,6 +1594,16 @@ export const AppSecrets = ({
     clearSelection()
   }
 
+  // The folders the selected rows are in now: the move dialog offers the others
+  const selectedPaths = useMemo(
+    () => [
+      ...new Set(
+        clientAppSecrets.filter((row) => selectedSet.has(row.id)).map((row) => row.path ?? '/')
+      ),
+    ],
+    [clientAppSecrets, selectedSet]
+  )
+
   // What the selected values in the shown envs have in common, for the bar's menus
   const selectionTraitsNow = useMemo(
     () => selectionTraits(clientAppSecrets, selectedSet, checkedSet),
@@ -1973,8 +2004,16 @@ export const AppSecrets = ({
 
     if (activeRows.some((row) => row.key === '')) {
       toast.error('Secret keys cannot be empty!')
+      // Only now are they marked, and the first of them brought to hand
+      setEmptyKeysMarked(true)
+      Array.from(
+        gridScrollerRef.current?.querySelectorAll<HTMLInputElement>('td input:enabled') ?? []
+      )
+        .find((input) => input.value === '')
+        ?.focus()
       return false
     }
+    setEmptyKeysMarked(false)
 
     const repeated = repeatedKeyToFix(clientAppSecrets, alignedServerRows, dynamicKeySlots)
     if (repeated) {
@@ -2406,11 +2445,10 @@ export const AppSecrets = ({
   useLayoutEffect(() => setSavedShape(readGridShape(app)), [app])
   const skeletonShape = savedShape ?? defaultGridShape(trailingRem)
 
-  // This visit's layout, kept for the next: a fresh load opens on the plain view at the root
+  // This visit's layout, kept for the next: a fresh load opens at the root, its folders as left
   const shapeJson = useMemo(() => {
     if (fetching || orderedEnvironments.length === 0 || unsavedChanges) return null
-    if (secretPath !== '/' || searching || filterIsActive(filter) || expandedFolders.size > 0)
-      return null
+    if (secretPath !== '/' || searching || filterIsActive(filter)) return null
     const shape: GridShape = {
       envs: columns.map(({ env, deleted }) => ({
         id: env.id,
@@ -2442,7 +2480,6 @@ export const AppSecrets = ({
     secretPath,
     searching,
     filter,
-    expandedFolders,
     measured,
     trailingRem,
     treeItems,
@@ -3052,6 +3089,7 @@ export const AppSecrets = ({
                   '--row-gutter': `${gutterRem}rem`,
                 } as CSSProperties
               }
+              data-mark-empty-keys={emptyKeysMarked ? '' : undefined}
               onClick={userCanCreateEnvironments ? handleGridClick : undefined}
               onMouseOver={handleGridMouseOver}
               onMouseLeave={() => markHoveredHeader(null)}
@@ -3136,6 +3174,7 @@ export const AppSecrets = ({
           <MoveToFolderDialog
             ref={moveDialogRef}
             folders={folderPaths}
+            from={selectedPaths}
             count={selection.length}
             onMove={handleMoveSelected}
           />

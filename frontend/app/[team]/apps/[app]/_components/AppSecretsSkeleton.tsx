@@ -18,7 +18,13 @@ import {
 } from './gridColumns'
 import { GridShape } from './gridShape'
 import { envColumnId } from '../_hooks/useColumnWidths'
-import { GRID_HEADER_BG, GRID_HEADER_BG_SOLID, TH_BASE } from './SecretsGridHeader'
+import {
+  GRID_HEADER_BG,
+  GRID_HEADER_BG_SOLID,
+  KEY_TH_ACCENT,
+  TH_BASE,
+  topEdge,
+} from './SecretsGridHeader'
 
 // Text-sized bars, square like the grid: a key or name, and the fainter line of a masked value
 const BAR = 'block max-w-full animate-pulse rounded-sm bg-zinc-300 dark:bg-zinc-700'
@@ -224,7 +230,7 @@ export const AppSecretsSkeleton = ({
         </colgroup>
         <thead>
           <tr>
-            <th className={clsx(TH_BASE, GRID_HEADER_BG_SOLID, 'left-0 z-40')}>
+            <th className={clsx(TH_BASE, GRID_HEADER_BG_SOLID, KEY_TH_ACCENT, 'left-0 z-40')}>
               <div className="flex h-9 items-center pl-[calc(1rem+1px+var(--row-gutter,0.9rem))] pr-2">
                 <span className="text-2xs font-medium uppercase tracking-wide text-neutral-500 2xl:text-xs">
                   key
@@ -236,7 +242,7 @@ export const AppSecretsSkeleton = ({
                 <th
                   key={column}
                   className={clsx(TH_BASE, GRID_HEADER_BG, 'z-20')}
-                  style={env.color ? { boxShadow: `inset 0 2px 0 ${env.color}` } : undefined}
+                  style={env.color ? topEdge(env.color) : undefined}
                 >
                   <div className="flex h-9 items-center gap-1.5 px-2">
                     {reorderable && <span className="-ml-1 -mr-0.5 w-3 shrink-0" />}

@@ -343,7 +343,8 @@ const AppSecretRowComponent = ({
               'group/key relative min-w-0 flex-1 self-stretch py-0.5 ring-inset transition-colors focus:outline-none',
               KEY_FIELD_FILL,
               clientAppSecret.key === ''
-                ? 'ring-1 ring-red-500'
+                ? // Red only once the grid marks empty keys: after a deploy was refused for one
+                  'ring-zinc-500 focus-within:ring-1 [[data-mark-empty-keys]_&]:ring-1 [[data-mark-empty-keys]_&]:ring-red-500'
                 : isDuplicate
                   ? 'ring-1 ring-amber-500'
                   : 'ring-zinc-500 focus-within:ring-1'

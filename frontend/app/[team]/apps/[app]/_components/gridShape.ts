@@ -76,6 +76,26 @@ export const writeGridShape = (appId: string, shapeJson: string) => {
   }
 }
 
+const openFoldersKey = (appId: string) => `phase-open-folders-${appId}`
+
+/** The ids of the folders left open in an app's grid. Whatever else is stored there reads as none */
+export const readOpenFolders = (appId: string): Set<string> => {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(openFoldersKey(appId)) ?? '[]')
+    return new Set(Array.isArray(stored) ? stored.filter((id) => typeof id === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+export const writeOpenFolders = (appId: string, ids: string[]) => {
+  try {
+    window.localStorage.setItem(openFoldersKey(appId), JSON.stringify(ids))
+  } catch {
+    // Storage can be full or blocked; the folders then start closed on the next load
+  }
+}
+
 /** A first visit's stand-in: a few columns of plain secrets */
 export const defaultGridShape = (trailingRem: number): GridShape => ({
   envs: [0, 1, 2].map(() => ({ id: '', color: '', nameChars: 11 })),
