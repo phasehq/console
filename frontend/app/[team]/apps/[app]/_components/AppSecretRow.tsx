@@ -72,6 +72,8 @@ interface AppSecretRowProps {
   toggleSelected: (id: string, range: boolean) => void
   /** Envs whose values are shown, from their header menus or "Reveal all" */
   revealedEnvIds: ReadonlySet<string>
+  /** Its values are shown, from the selection's reveal */
+  revealed: boolean
   /** Env whose value cell should flash (deep links) */
   highlightedEnvId: string | null
   /** Base app-level permissions, computed once by the grid */
@@ -103,6 +105,7 @@ const AppSecretRowComponent = ({
   selecting,
   toggleSelected,
   revealedEnvIds,
+  revealed,
   highlightedEnvId,
   canUpdateSecrets,
   canDeleteSecrets,
@@ -521,7 +524,7 @@ const AppSecretRowComponent = ({
               updateComment={updateComment}
               sameAsProd={repeatsProd(clientEntry) ? (prodEntry!.env as EnvironmentType) : null}
               inRotatingGroup={isRotating}
-              envRevealed={revealedEnvIds.has(env.id)}
+              envRevealed={revealed || revealedEnvIds.has(env.id)}
               highlighted={highlightedEnvId === env.id}
               canUpdateSecrets={canUpdateSecrets}
               canDeleteSecrets={canDeleteSecrets}
@@ -577,6 +580,7 @@ const areAppSecretRowsEqual = (prev: AppSecretRowProps, next: AppSecretRowProps)
   prev.selecting === next.selecting &&
   prev.toggleSelected === next.toggleSelected &&
   prev.revealedEnvIds === next.revealedEnvIds &&
+  prev.revealed === next.revealed &&
   prev.highlightedEnvId === next.highlightedEnvId &&
   prev.canUpdateSecrets === next.canUpdateSecrets &&
   prev.canDeleteSecrets === next.canDeleteSecrets &&

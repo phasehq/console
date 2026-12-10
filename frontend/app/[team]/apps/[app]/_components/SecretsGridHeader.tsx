@@ -64,9 +64,9 @@ export const topEdge = (color: string): CSSProperties => ({
   backgroundRepeat: 'no-repeat',
   backgroundOrigin: 'border-box',
 })
-/** The key header's top edge, in the grid's grey */
+/** The key header's top edge: faint, about as strong as the grid's own lines */
 export const KEY_TH_ACCENT =
-  'bg-[linear-gradient(theme(colors.zinc.400),theme(colors.zinc.400))] bg-[length:100%_2px] bg-no-repeat bg-origin-border dark:bg-[linear-gradient(theme(colors.zinc.500),theme(colors.zinc.500))]'
+  'bg-[linear-gradient(rgb(115_115_115/0.35),rgb(115_115_115/0.35))] bg-[length:100%_2px] bg-no-repeat bg-origin-border'
 /** Grey, not an env's colour, which would read as that env */
 const RESIZE_LINE =
   'group-hover/resize:bg-zinc-400 group-focus-visible/resize:bg-zinc-400 dark:group-hover/resize:bg-zinc-500 dark:group-focus-visible/resize:bg-zinc-500'

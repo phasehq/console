@@ -197,7 +197,7 @@ import { useEnvSelection, filterEnvSelection, loadedEnvSelection } from './EnvSe
 import { RowSelection, SecretsGridHeader } from './SecretsGridHeader'
 import { GridScrollControls } from './GridScrollControls'
 import { GridBody } from './GridBody'
-import { SelectionBar } from './SelectionBar'
+import { SelectionBar, SmoothWidth } from './SelectionBar'
 import { MoveToFolderDialog, MoveToFolderDialogHandle } from './MoveToFolderDialog'
 import { useSecretsCache } from './SecretsCacheProvider'
 import {
@@ -405,6 +405,8 @@ export const AppSecrets = ({
 
   // Envs whose values are shown; "Reveal all" is every checked env
   const [revealedEnvIds, setRevealedEnvIds] = useState<ReadonlySet<string>>(NO_ENVS)
+  // Rows whose values are shown, from the selection's own reveal
+  const [revealedRowIds, setRevealedRowIds] = useState<ReadonlySet<string>>(NO_ROWS)
   const [searchQuery, setSearchQuery] = useState<string>('')
   // A key left empty is marked once a deploy has been refused for it, not while it is being typed
   const [emptyKeysMarked, setEmptyKeysMarked] = useState(false)
@@ -1847,10 +1849,31 @@ export const AppSecrets = ({
     [revealEnvs]
   )
   const toggleGlobalReveal = () => {
-    if (allRevealed) return setRevealedEnvIds(NO_ENVS)
+    if (allRevealed) {
+      setRevealedRowIds(NO_ROWS)
+      return setRevealedEnvIds(NO_ENVS)
+    }
     revealEnvs(
       checkedEnvironments.filter((env) => !revealedEnvIds.has(env.id)).map((env) => env.id)
     )
+  }
+
+  // The selection's reveal: its rows' values in the shown envs, logging a read of each saved one
+  const selectionRevealed = selection.length > 0 && selection.every((id) => revealedRowIds.has(id))
+  const toggleSelectionReveal = () => {
+    if (selectionRevealed)
+      return setRevealedRowIds((prev) => new Set([...prev].filter((id) => !selectedSet.has(id))))
+    setRevealedRowIds((prev) => new Set([...prev, ...selection]))
+    const ids = clientAppSecrets
+      .filter((row) => selectedSet.has(row.id))
+      .flatMap((row) => {
+        const saved = serverByIdRef.current.get(row.id)
+        return checkedEnvironments.flatMap((env) => {
+          const secret = entryFor(row, env.id)?.secret && entryFor(saved, env.id)?.secret
+          return secret && secret.type !== ApiSecretTypeChoices.Sealed ? [secret.id] : []
+        })
+      })
+    if (ids.length > 0) readSecrets({ variables: { ids } })
   }
 
   // ---- Deploy ----
@@ -2395,6 +2418,7 @@ export const AppSecrets = ({
       exportTo={{ environments: checkedEnvironments, onExport: handleExportSelected }}
       onNewEnvironment={userCanCreateEnvironments ? handleNewEnvironmentFromSelection : undefined}
       onDelete={userCanDeleteSecrets ? handleDeleteSelected : undefined}
+      reveal={{ revealed: selectionRevealed, onToggle: toggleSelectionReveal }}
       onClear={clearSelection}
     />
   ) : null
@@ -2529,7 +2553,17 @@ export const AppSecrets = ({
       const isDuplicate = duplicateRowIds.has(appSecret.id)
       const selected = selectedSet.has(appSecret.id)
       const highlightedEnvId = highlight?.rowId === appSecret.id ? highlight.envId : null
-      const deps = [appSecret, serverAppSecret, depth, index, isDuplicate, selected, highlightedEnvId]
+      const revealed = revealedRowIds.has(appSecret.id)
+      const deps = [
+        appSecret,
+        serverAppSecret,
+        depth,
+        index,
+        isDuplicate,
+        selected,
+        revealed,
+        highlightedEnvId,
+      ]
 
       const cached = previous.get(appSecret.id)
       const element =
@@ -2548,6 +2582,7 @@ export const AppSecrets = ({
             selecting={selecting}
             toggleSelected={toggleRowSelected}
             revealedEnvIds={revealedEnvIds}
+            revealed={revealed}
             highlightedEnvId={highlightedEnvId}
             canUpdateSecrets={userCanUpdateSecrets}
             canDeleteSecrets={userCanDeleteSecrets}
@@ -2808,9 +2843,8 @@ export const AppSecrets = ({
           search/deploy/toolbar stay pinned above it */}
       <section className="space-y-4 flex flex-col flex-1 min-h-0" {...fileDrop.dropTarget}>
         {/* What's in view: the env picker and the folder path, kept to one short line */}
-        {/* On one line from lg up: the path gives way, so the selection's actions never wrap it */}
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-1 lg:flex-nowrap">
-          <div className="flex min-w-0 items-center gap-2 lg:shrink-0">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+          <div className="flex min-w-0 items-center gap-2">
             <EnvironmentsMenu
               id="secrets"
               title={viewTitle}
@@ -2844,29 +2878,25 @@ export const AppSecrets = ({
             onNavigate={goToPath}
           />
           {/* The changes and Deploy, at the line's right. No box on a phone, where they float or are gone */}
-          <div className="flex min-w-0 items-center gap-2 max-md:contents sm:pr-4 md:ml-auto lg:shrink-0">
-            {/* Selecting rows, their actions come in beside the changes; narrower screens have them
-                in the toolbar (in search's place), or on a phone their own row */}
-            {selecting && <div className="mr-2 hidden shrink-0 lg:flex">{selectionBar}</div>}
-            <div className="shrink-0 max-md:contents">
-              <DeployControls {...deployControls} />
-            </div>
+          <div className="flex min-w-0 items-center max-md:contents sm:pr-4 md:ml-auto">
+            <DeployControls {...deployControls} />
           </div>
         </div>
 
         {/* Wraps only when search, filter and sort can't keep 20rem beside + Secret and Mask all */}
-        <div className="flex w-full flex-col items-stretch justify-between gap-2 border-b border-neutral-500/20 pb-4 md:flex-row md:flex-wrap md:items-center">
+        {/* From xl, where a selection's actions join this row, the search gives way rather than the row wrap */}
+        <div className="flex w-full flex-col items-stretch justify-between gap-2 border-b border-neutral-500/20 pb-4 md:flex-row md:flex-wrap md:items-center xl:flex-nowrap">
           <div className="flex min-w-0 items-center gap-2 md:grow md:basis-80">
-            {/* Selecting rows on a tablet, their actions take the place of search, filter and sort */}
+            {/* Selecting rows on a narrower screen, their actions take the place of search, filter and sort */}
             {selecting && (
-              <div className="hidden min-w-0 flex-1 [container-type:inline-size] md:max-lg:flex">
+              <div className="hidden min-w-0 flex-1 [container-type:inline-size] md:max-xl:flex">
                 {selectionBar}
               </div>
             )}
             <div
               className={clsx(
                 'relative flex min-w-0 flex-1 items-center rounded-md bg-zinc-100 px-2 dark:bg-zinc-800 md:flex-initial',
-                selecting && 'md:max-lg:hidden'
+                selecting && 'md:max-xl:hidden'
               )}
             >
               <div className="">
@@ -2887,14 +2917,14 @@ export const AppSecrets = ({
                 onClick={() => setSearchQuery('')}
               />
             </div>
-            <div className={clsx('relative shrink-0', selecting && 'md:max-lg:hidden')}>
+            <div className={clsx('relative shrink-0', selecting && 'md:max-xl:hidden')}>
               <FilterMenu filter={filter} setFilter={setFilter} availableTags={availableTags} />
             </div>
-            <div className={clsx('relative shrink-0', selecting && 'md:max-lg:hidden')}>
+            <div className={clsx('relative shrink-0', selecting && 'md:max-xl:hidden')}>
               <SortMenu sort={sort} setSort={setSort} />
             </div>
             {/* A phone keeps it here; elsewhere it is at the toolbar's right */}
-            {hasContent && <div className="shrink-0 md:hidden">{revealAll}</div>}
+            {hasContent && !selecting && <div className="shrink-0 md:hidden">{revealAll}</div>}
           </div>
 
           {/* A phone has + Secret below, beside the selection */}
@@ -2903,7 +2933,12 @@ export const AppSecrets = ({
               className="flex min-w-0 items-center gap-2 max-md:hidden sm:pr-4 md:ml-auto"
               inert={loadingGrid || savingAndFetching}
             >
-              {hasContent && revealAll}
+              {/* Selecting rows, Reveal all goes into their actions, which slide in in its place */}
+              {hasContent && (
+                <SmoothWidth>
+                  {selecting ? <div className="hidden xl:flex">{selectionBar}</div> : revealAll}
+                </SmoothWidth>
+              )}
               {renderNewSecretMenu(
                 <span>
                   <span className="hidden xl:inline">New </span>Secret
