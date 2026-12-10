@@ -3,7 +3,7 @@ import { useLazyQuery, useMutation } from '@apollo/client'
 import clsx from 'clsx'
 import { useContext, useState, useRef } from 'react'
 import { FaCheckSquare, FaSquare, FaTags, FaPlus, FaPalette } from 'react-icons/fa'
-import { FaCircle, FaRegCircle } from 'react-icons/fa6'
+import { FaCircle } from 'react-icons/fa6'
 import { Tag } from '../Tag'
 import { GetSecretTags } from '@/graphql/queries/secrets/getSecretTags.gql'
 import { CreateNewSecretTag } from '@/graphql/mutations/environments/createSecretTag.gql'
@@ -249,7 +249,11 @@ export const TagsDialog = (props: {
                   envIds.length === values.length ? (
                     <FaCircle key={tag.id} className="text-[7px]" style={{ color: tag.color }} />
                   ) : (
-                    <FaRegCircle key={tag.id} className="text-[7px]" style={{ color: tag.color }} />
+                    <FaCircle
+                      key={tag.id}
+                      className="text-[7px] opacity-40"
+                      style={{ color: tag.color }}
+                    />
                   )
                 )}
               {across.length > 4 && <span className="text-3xs">+{across.length - 4}</span>}

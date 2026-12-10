@@ -10,7 +10,7 @@ import {
   FaUndo,
 } from 'react-icons/fa'
 import { toast } from 'react-toastify'
-import { FaCircle, FaHashtag, FaRegCircle } from 'react-icons/fa6'
+import { FaCircle, FaHashtag } from 'react-icons/fa6'
 import { AppSecret } from '../types'
 import { useEffect, useMemo, useRef, useState, memo } from 'react'
 import { Button } from '@/components/common/Button'
@@ -265,12 +265,13 @@ const AppSecretRowComponent = ({
       </>
     )
 
-  // A tag on every value shown is filled, one on only some is a ring
+  // A tag on every value shown is solid, one on only some is fainter: a small ring renders badly
+  // on low-resolution screens
   const tagMark = ({ tag, envIds }: TagAcross, className: string) =>
     envIds.length === annotatedEntries.length ? (
       <FaCircle key={tag.id} className={className} color={tag.color} />
     ) : (
-      <FaRegCircle key={tag.id} className={className} color={tag.color} />
+      <FaCircle key={tag.id} className={clsx(className, 'opacity-40')} color={tag.color} />
     )
 
   const rowTint = stagedForDelete

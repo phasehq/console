@@ -606,7 +606,6 @@ const ChangesCard = ({
   syncsByEnvId,
   onReview,
   onDiscard,
-  onDeploy,
   onDiscardChanges,
   onUndoable,
 }: ChoiceProps) => {
@@ -798,27 +797,13 @@ const ChangesCard = ({
         )}
       </div>
       <div className="flex items-center justify-between gap-2 border-t border-neutral-500/20 bg-zinc-200/50 px-3 py-2 dark:bg-zinc-900/40">
-        <Button variant="outline" icon={FaUndo} disabled={count === 0} onClick={onDiscard}>
+        <Button variant="danger" icon={FaUndo} disabled={count === 0} onClick={onDiscard}>
           Discard
         </Button>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            icon={FaCodeCompare}
-            disabled={count === 0}
-            onClick={onReview}
-          >
-            Review
-          </Button>
-          <Button
-            variant="primary"
-            icon={FaCloudUploadAlt}
-            disabled={count === 0}
-            onClick={onDeploy}
-          >
-            Deploy {plural(count, 'change')}
-          </Button>
-        </div>
+        {/* No Deploy here: the toolbar's Deploy is beside it */}
+        <Button variant="secondary" icon={FaCodeCompare} disabled={count === 0} onClick={onReview}>
+          Preview changes
+        </Button>
       </div>
     </>
   )
@@ -829,7 +814,7 @@ const HOVER_CLOSE_MS = 200
 
 /** A card rather than the dialog on hover: a pass of the mouse shouldn't take over the page */
 const PendingChanges = ({ deploying, ...props }: ChoiceProps & { deploying: boolean }) => {
-  const { changes, onReview, onDiscard, onDeploy } = props
+  const { changes, onReview, onDiscard } = props
   const [open, setOpen] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const later = (next: boolean, ms: number) => {
@@ -852,7 +837,6 @@ const PendingChanges = ({ deploying, ...props }: ChoiceProps & { deploying: bool
   }
 
   const count = changes.changes.length
-  const envNames = changedEnvNames(changes)
   const shown = open && !deploying
 
   return (
@@ -871,9 +855,15 @@ const PendingChanges = ({ deploying, ...props }: ChoiceProps & { deploying: bool
       {/* Steps down with the width, so it never squeezes the search or wraps the toolbar */}
       <button
         type="button"
-        onClick={choose(onReview)}
+        // Opens the card, as a hover does; its Preview changes opens the dialog. A phone has no
+        // card: there a tap opens the dialog
+        onClick={() => {
+          if (!window.matchMedia('(min-width: 768px)').matches) return choose(onReview)()
+          clearTimeout(timer.current)
+          setOpen(true)
+        }}
         disabled={deploying || count === 0}
-        title="Review the changes"
+        title="Undeployed changes"
         aria-haspopup="dialog"
         className={clsx(
           'flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-1.5 text-xs transition-colors hover:bg-zinc-200 focus:outline-none focus-visible:bg-zinc-200 disabled:pointer-events-none dark:hover:bg-zinc-800 dark:focus-visible:bg-zinc-800 lg:px-2.5',
@@ -881,15 +871,10 @@ const PendingChanges = ({ deploying, ...props }: ChoiceProps & { deploying: bool
         )}
       >
         <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+        {/* The envs they're in are in the card */}
         <span className="font-medium text-zinc-900 dark:text-zinc-100">
-          {count} <span className="hidden lg:inline">undeployed </span>
-          {count === 1 ? 'change' : 'changes'}
+          {plural(count, 'change')}
         </span>
-        {envNames.length > 0 && (
-          <span className="hidden text-neutral-500 xl:inline">
-            in {envNames.length <= 2 ? envNames.join(', ') : plural(envNames.length, 'environment')}
-          </span>
-        )}
         <FaChevronDown className="hidden shrink-0 text-[8px] text-neutral-500 lg:block" />
       </button>
       <Transition
@@ -905,12 +890,7 @@ const PendingChanges = ({ deploying, ...props }: ChoiceProps & { deploying: bool
             no hover: a tap opens the dialog */}
         <div className="absolute right-0 top-full z-50 pt-2 max-md:hidden">
           <div className={clsx(PANEL, '!w-[min(28rem,calc(100vw-2rem))]')}>
-            <ChangesCard
-              {...props}
-              onReview={choose(onReview)}
-              onDiscard={choose(onDiscard)}
-              onDeploy={choose(onDeploy)}
-            />
+            <ChangesCard {...props} onReview={choose(onReview)} onDiscard={choose(onDiscard)} />
           </div>
         </div>
       </Transition>

@@ -111,7 +111,7 @@ describe('useDeployRun', () => {
 
   it('says the changes are deployed, not pending, while a saved deploy is read back', async () => {
     await act(async () => root.render(<Probe syncs={[]} changes={one} dirty deploying />))
-    expect(buttons()).toEqual(['1 undeployed change', 'Deploying'])
+    expect(buttons()).toEqual(['1 change', 'Deploying'])
 
     await act(async () => root.render(<Probe syncs={[]} changes={one} dirty deploying unread />))
     expect(buttons()).toEqual(['Loading'])

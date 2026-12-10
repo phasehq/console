@@ -2442,6 +2442,8 @@ export const AppSecrets = ({
   const [savedShape, setSavedShape] = useState<GridShape | null | undefined>(undefined)
   useLayoutEffect(() => setSavedShape(readGridShape(app)), [app])
   const skeletonShape = savedShape ?? defaultGridShape(trailingRem)
+  // The grid's own actions (+ Secret, the selection) show with the grid; an empty one offers them itself
+  const showsGridActions = hasContent || (loadingGrid && skeletonShape.rows !== '')
 
   // This visit's layout, kept for the next: a fresh load opens at the root, its folders as left
   const shapeJson = useMemo(() => {
@@ -2785,14 +2787,30 @@ export const AppSecrets = ({
     )
   }
 
+  const revealAll = (
+    <Button
+      variant="outline"
+      classString="shrink-0"
+      onClick={toggleGlobalReveal}
+      aria-label={allRevealed ? 'Mask all' : 'Reveal all'}
+      title={allRevealed ? 'Mask all' : 'Reveal all'}
+    >
+      <div className="flex items-center gap-2">
+        {allRevealed ? <FaEyeSlash /> : <FaEye />}
+        <span className="hidden xl:inline">{allRevealed ? 'Mask all' : 'Reveal all'}</span>
+      </div>
+    </Button>
+  )
+
   return (
     <SecretReferenceContext.Provider value={liveReferenceContext}>
       {/* Flex column so the grid wrapper (flex-1) is the only scrolling region —
           search/deploy/toolbar stay pinned above it */}
       <section className="space-y-4 flex flex-col flex-1 min-h-0" {...fileDrop.dropTarget}>
         {/* What's in view: the env picker and the folder path, kept to one short line */}
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
-          <div className="flex min-w-0 items-center gap-2">
+        {/* On one line from lg up: the path gives way, so the selection's actions never wrap it */}
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-1 lg:flex-nowrap">
+          <div className="flex min-w-0 items-center gap-2 lg:shrink-0">
             <EnvironmentsMenu
               id="secrets"
               title={viewTitle}
@@ -2825,18 +2843,38 @@ export const AppSecrets = ({
             folders={pathOptions}
             onNavigate={goToPath}
           />
+          {/* The changes and Deploy, at the line's right. No box on a phone, where they float or are gone */}
+          <div className="flex min-w-0 items-center gap-2 max-md:contents sm:pr-4 md:ml-auto lg:shrink-0">
+            {/* Selecting rows, their actions come in beside the changes; narrower screens have them
+                in the toolbar (in search's place), or on a phone their own row */}
+            {selecting && <div className="mr-2 hidden shrink-0 lg:flex">{selectionBar}</div>}
+            <div className="shrink-0 max-md:contents">
+              <DeployControls {...deployControls} />
+            </div>
+          </div>
         </div>
 
-        {/* Wraps only when search, filter and sort can't keep 20rem beside the deploy controls */}
+        {/* Wraps only when search, filter and sort can't keep 20rem beside + Secret and Mask all */}
         <div className="flex w-full flex-col items-stretch justify-between gap-2 border-b border-neutral-500/20 pb-4 md:flex-row md:flex-wrap md:items-center">
           <div className="flex min-w-0 items-center gap-2 md:grow md:basis-80">
-            <div className="relative flex min-w-0 flex-1 items-center rounded-md bg-zinc-100 px-2 dark:bg-zinc-800 md:flex-initial">
+            {/* Selecting rows on a tablet, their actions take the place of search, filter and sort */}
+            {selecting && (
+              <div className="hidden min-w-0 flex-1 [container-type:inline-size] md:max-lg:flex">
+                {selectionBar}
+              </div>
+            )}
+            <div
+              className={clsx(
+                'relative flex min-w-0 flex-1 items-center rounded-md bg-zinc-100 px-2 dark:bg-zinc-800 md:flex-initial',
+                selecting && 'md:max-lg:hidden'
+              )}
+            >
               <div className="">
                 <FaSearch className="text-neutral-500" />
               </div>
               <input
                 placeholder="Search keys or values"
-                className="custom min-w-0 w-full bg-zinc-100 dark:bg-zinc-800 placeholder:text-neutral-500 py-1 text-xs md:w-auto"
+                className="custom min-w-0 w-full bg-zinc-100 dark:bg-zinc-800 placeholder:text-neutral-500 py-1 text-xs md:w-40"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -2849,34 +2887,30 @@ export const AppSecrets = ({
                 onClick={() => setSearchQuery('')}
               />
             </div>
-            <div className="relative shrink-0">
+            <div className={clsx('relative shrink-0', selecting && 'md:max-lg:hidden')}>
               <FilterMenu filter={filter} setFilter={setFilter} availableTags={availableTags} />
             </div>
-            <div className="relative shrink-0">
+            <div className={clsx('relative shrink-0', selecting && 'md:max-lg:hidden')}>
               <SortMenu sort={sort} setSort={setSort} />
             </div>
-            {hasContent && (
-              <Button
-                variant="outline"
-                classString="shrink-0"
-                onClick={toggleGlobalReveal}
-                aria-label={allRevealed ? 'Mask all' : 'Reveal all'}
-                title={allRevealed ? 'Mask all' : 'Reveal all'}
-              >
-                <div className="flex items-center gap-2">
-                  {allRevealed ? <FaEyeSlash /> : <FaEye />}
-                  <span className="hidden xl:inline">
-                    {allRevealed ? 'Mask all' : 'Reveal all'}
-                  </span>
-                </div>
-              </Button>
-            )}
+            {/* A phone keeps it here; elsewhere it is at the toolbar's right */}
+            {hasContent && <div className="shrink-0 md:hidden">{revealAll}</div>}
           </div>
 
-          {/* No box on a phone, where the controls float or are gone */}
-          <div className="flex min-w-0 items-center max-md:contents sm:pr-4 md:ml-auto">
-            <DeployControls {...deployControls} />
-          </div>
+          {/* A phone has + Secret below, beside the selection */}
+          {showsGridActions && (
+            <div
+              className="flex min-w-0 items-center gap-2 max-md:hidden sm:pr-4 md:ml-auto"
+              inert={loadingGrid || savingAndFetching}
+            >
+              {hasContent && revealAll}
+              {renderNewSecretMenu(
+                <span>
+                  <span className="hidden xl:inline">New </span>Secret
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Not only while there are changes: discarding the last one in it must leave its Undo */}
@@ -2966,13 +3000,14 @@ export const AppSecrets = ({
           }}
         />
 
-        {(hasContent || (loadingGrid && skeletonShape.rows !== '')) && (
-          // A size container: the selection bar drops its labels by this row's width, not the window's
+        {showsGridActions && (
+          // A phone's row for the selection and + Secret, which are up in the toolbar elsewhere. A
+          // size container: the selection bar drops its labels by this row's width, not the window's
           <div
             // While loading, the real controls hold their places, switched off; a deploy replaces what they'd edit
             inert={loadingGrid || savingAndFetching}
             className={clsx(
-              'flex flex-col gap-2 [container-type:inline-size] max-md:flex-row max-md:items-center max-md:justify-between lg:flex-row lg:items-center lg:justify-between',
+              'flex flex-row items-center justify-between gap-2 [container-type:inline-size] md:hidden',
               loadingGrid && 'opacity-60'
             )}
           >
