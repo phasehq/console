@@ -3,7 +3,7 @@
 import { ReactNode, useLayoutEffect, useRef } from 'react'
 
 /** How long a row takes to open or to close (ms) */
-export const ROW_EASE_MS = 450
+export const ROW_EASE_MS = 400
 // Past this many rows at once the grid is another list altogether, and swaps as a page would
 const MOST_ROWS = 60
 
