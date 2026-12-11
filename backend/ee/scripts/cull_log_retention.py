@@ -1,10 +1,23 @@
 #!/usr/bin/env python3
 """
-Cloud-only operational script: cull SecretEvent READ-log retention per plan tier.
+Cloud-only operational script: cull secret read logs per plan tier.
 
   Free orgs   →  retain 24 hours (1 day)
   Pro orgs    →  retain 90 days
-  Enterprise  →  skipped (no automated cull)
+  Enterprise  →  skipped, unless --enterprise-retain-days is given
+
+Reads are kept in two places, and one run covers both with the same
+retention:
+
+  1. SecretEvent READ rows, written before reads were logged per fetch (or
+     since, as a fallback). Deleted per organisation, in batches.
+  2. The read log (api_secretreadevent, api_secretreadset), partitioned by
+     plan and time. A partition is dropped once all of it is older than its
+     plan's retention. Never the current window or the one before it.
+
+A read stays in the partition of the plan it was logged under. Before a
+partition is dropped, the reads of organisations that have since moved to a
+plan with longer retention are moved to that plan's partitions.
 
 Usage (run from /app inside the container):
     python ee/scripts/cull_log_retention.py                  # discover only
@@ -35,15 +48,42 @@ django.setup()
 
 from django.conf import settings  # noqa: E402
 from django.core.management import call_command  # noqa: E402
+from django.db import connection  # noqa: E402
 from django.utils import timezone  # noqa: E402
 from datetime import timedelta  # noqa: E402
 
 from api.models import Organisation, SecretEvent  # noqa: E402
+from api.utils.partitions import (  # noqa: E402
+    SECRET_READ_EVENTS,
+    SECRET_READ_SETS,
+    drop_leaf,
+    is_expired,
+    leaves,
+    release_drop_lock,
+    try_drop_lock,
+)
+from api.utils.secret_read_log import (  # noqa: E402
+    rescue_upgraded_reads,
+    upgraded_reads,
+)
 
 
 PLAN_LABEL = {
     Organisation.FREE_PLAN: "Free",
     Organisation.PRO_PLAN: "Pro",
+    Organisation.ENTERPRISE_PLAN: "Enterprise",
+}
+
+PLANS = {
+    "free": [Organisation.FREE_PLAN],
+    "pro": [Organisation.PRO_PLAN],
+    "enterprise": [Organisation.ENTERPRISE_PLAN],
+    "both": [Organisation.FREE_PLAN, Organisation.PRO_PLAN],
+    "all": [
+        Organisation.FREE_PLAN,
+        Organisation.PRO_PLAN,
+        Organisation.ENTERPRISE_PLAN,
+    ],
 }
 
 
@@ -72,9 +112,11 @@ def build_arg_parser():
     )
     p.add_argument(
         "--plan",
-        choices=["free", "pro", "both"],
-        default="both",
-        help="Limit to a single plan tier (default: both).",
+        choices=list(PLANS),
+        default="all",
+        help="Limit to one plan tier, or to free and pro with 'both' "
+        "(default: all). Enterprise is only ever culled when "
+        "--enterprise-retain-days is given.",
     )
     p.add_argument(
         "--org-id",
@@ -91,6 +133,13 @@ def build_arg_parser():
         type=int,
         default=90,
         help="Retention for Pro orgs in days (default: 90).",
+    )
+    p.add_argument(
+        "--enterprise-retain-days",
+        type=int,
+        default=None,
+        help="Retention for Enterprise orgs in days. Without it, Enterprise "
+        "orgs and partitions are skipped.",
     )
     p.add_argument(
         "--batch-size",
@@ -112,26 +161,32 @@ def build_arg_parser():
     return p
 
 
+def retain_days(args):
+    """Days kept per plan. None is forever."""
+    return {
+        Organisation.FREE_PLAN: args.free_retain_days,
+        Organisation.PRO_PLAN: args.pro_retain_days,
+        Organisation.ENTERPRISE_PLAN: args.enterprise_retain_days,
+    }
+
+
+def selected_plans(args):
+    """The plans this run culls: those --plan names that have a retention."""
+    retain = retain_days(args)
+    return [plan for plan in PLANS[args.plan] if retain[plan] is not None]
+
+
 def select_orgs(args):
-    plan_filter = {
-        "free": [Organisation.FREE_PLAN],
-        "pro": [Organisation.PRO_PLAN],
-        "both": [Organisation.FREE_PLAN, Organisation.PRO_PLAN],
-    }[args.plan]
-    qs = Organisation.objects.filter(plan__in=plan_filter)
+    qs = Organisation.objects.filter(plan__in=selected_plans(args))
     if args.org_id:
         qs = qs.filter(id=args.org_id)
     return list(qs.order_by("plan", "created_at"))
 
 
 def retention_for(org, args):
-    if org.plan == Organisation.FREE_PLAN:
-        return args.free_retain_days
-    if org.plan == Organisation.PRO_PLAN:
-        return args.pro_retain_days
-    # Defensive — select_orgs filters Enterprise out, but if --force lets one
-    # through somehow, refuse to assign retention.
-    return None
+    # None for a plan with no retention: select_orgs leaves those out, but an
+    # org that slips through is still never culled.
+    return retain_days(args).get(org.plan)
 
 
 def _rows_for_org(org, cutoff):
@@ -238,6 +293,119 @@ def apply_purge(orgs, args):
             print(f"  - {org_id}  {name!r}: {err}")
 
 
+def expired_partitions(args, now):
+    """The read log's expired partitions, oldest first, as (event leaf, set
+    leaf) pairs for the same plan and window. Either may be None: a run that
+    was interrupted can have dropped one of the two. A leaf whose detach was
+    begun and not finished is always included."""
+    retain = {plan: retain_days(args)[plan] for plan in selected_plans(args)}
+
+    def expired(table):
+        return {
+            leaf.window: leaf
+            for leaf in leaves(table)
+            if leaf.detach_pending or is_expired(leaf, now, retain)
+        }
+
+    events, sets = expired(SECRET_READ_EVENTS), expired(SECRET_READ_SETS)
+    return [
+        (events.get(window), sets.get(window))
+        for window in sorted(set(events) | set(sets))
+    ]
+
+
+def _size(leaf):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT greatest(reltuples, 0)::bigint, pg_total_relation_size(oid) "
+            "FROM pg_class WHERE relname = %s",
+            [leaf.name],
+        )
+        return cursor.fetchone() or (0, 0)
+
+
+def _upgraded(event_leaf, args):
+    # A leaf whose detach has begun is no longer read through its table, and
+    # was looked at by the run that began it.
+    if event_leaf is None or event_leaf.detach_pending:
+        return {}
+    return upgraded_reads(event_leaf, retain_days(args))
+
+
+def report_partitions(pairs, args):
+    print(f"\nRead log — {len(pairs)} expired partition window(s)")
+    for event_leaf, set_leaf in pairs:
+        for leaf in (event_leaf, set_leaf):
+            if leaf is None:
+                continue
+            rows, size = _size(leaf)
+            print(
+                f"  {PLAN_LABEL[leaf.retention_class]:<10}  {leaf.name:<40}  "
+                f"{leaf.start} to {leaf.end}  ~{rows:,} rows  "
+                f"{size / 1024**2:,.1f} MB"
+                + ("  (detach pending)" if leaf.detach_pending else "")
+            )
+        for plan, environments in _upgraded(event_leaf, args).items():
+            print(
+                f"    {sum(environments.values()):,} read(s) of "
+                f"{len(environments)} environment(s) now on {PLAN_LABEL[plan]} "
+                "would be moved there first"
+            )
+
+
+def drop_partitions(pairs, args):
+    if not try_drop_lock():
+        print("\nAnother run is dropping read log partitions; skipping them.")
+        return
+    dropped, failures = 0, []
+    try:
+        for event_leaf, set_leaf in pairs:
+            try:
+                upgraded = _upgraded(event_leaf, args)
+                if upgraded:
+                    moved = rescue_upgraded_reads(
+                        event_leaf, upgraded, retain_days(args)
+                    )
+                    print(
+                        f"  Moved {moved:,} read(s) out of {event_leaf.name} to "
+                        f"{', '.join(PLAN_LABEL[plan] for plan in upgraded)}",
+                        flush=True,
+                    )
+                # Events first: an event may never outlive its set
+                for leaf in (event_leaf, set_leaf):
+                    if leaf is None:
+                        continue
+                    drop_leaf(leaf)
+                    dropped += 1
+                    print(f"  Dropped {leaf.name}", flush=True)
+            except Exception as e:
+                name = (event_leaf or set_leaf).name
+                print(
+                    f"  FAILED on {name}: {type(e).__name__}: {e}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                failures.append(name)
+    finally:
+        release_drop_lock()
+    print(f"\nDropped {dropped} read log partition(s)")
+    if failures:
+        # A detach that timed out waiting for a reader is finished next run
+        print(f"Failures ({len(failures)}): {', '.join(failures)}")
+
+
+def cull_partitions(args):
+    if args.org_id:
+        # A partition holds every organisation on its plan
+        print("\nRead log partitions are not culled with --org-id.")
+        return
+    pairs = expired_partitions(args, timezone.now())
+    report_partitions(pairs, args)
+    if args.apply and pairs:
+        print()
+        drop_partitions(pairs, args)
+
+
 def main():
     args = build_arg_parser().parse_args()
 
@@ -253,17 +421,17 @@ def main():
     orgs = select_orgs(args)
     if not orgs:
         print("No orgs match the filter.")
-        return 0
+    else:
+        # Before executing too, as a brief preview
+        report(orgs, args)
+        if args.apply:
+            print()
+            apply_purge(orgs, args)
+
+    cull_partitions(args)
 
     if not args.apply:
-        report(orgs, args)
         print("\nReport-only run. Pass --apply to execute the purge.")
-        return 0
-
-    # Brief preview before executing.
-    report(orgs, args)
-    print()
-    apply_purge(orgs, args)
     return 0
 
 
