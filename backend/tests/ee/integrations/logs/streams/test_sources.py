@@ -62,9 +62,15 @@ class TestSecretReadLogSource:
         )
         q = self.source._cursor_filter(cursor)
 
-        assert cursor["id"] == "42"
+        assert cursor["id"] == "00000000000000000042"
         assert "('id__gt', 42)" in str(q)
         assert "timestamp__gte" in str(q)
+
+    def test_cursor_ids_compare_as_text_in_id_order(self):
+        ids = [self.source.cursor_of(MagicMock(id=n, timestamp=timezone.now()))["id"]
+               for n in (9, 10, 99, 100)]
+
+        assert ids == sorted(ids)
 
     def test_the_secrets_of_a_chunk_are_loaded_in_one_query(self):
         events = [MagicMock(name="a"), MagicMock(name="b")]

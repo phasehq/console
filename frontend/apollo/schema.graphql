@@ -22,7 +22,7 @@ type Query {
   validateInvite(inviteId: ID): OrganisationMemberInviteType
   apps(organisationId: ID, appId: ID): [AppType]
   deletedApps(organisationId: ID!): [DeletedAppType!]
-  secretLogs(appId: ID, start: BigInt, end: BigInt, eventTypes: [String], memberId: ID, memberType: MemberType, environmentId: ID, before: DateTime): SecretLogsResponseType
+  secretLogs(appId: ID, start: BigInt, end: BigInt, eventTypes: [String], memberId: ID, memberType: MemberType, environmentId: ID, before: DateTime, beforeId: ID): SecretLogsResponseType
   secretReadEventSecrets(appId: ID!, environmentId: ID!, logId: ID!): [ReadEventSecretType!]
   auditLogs(organisationId: ID!, start: BigInt, end: BigInt, resourceType: String, resourceTypes: [String], resourceId: ID, eventTypes: [String], actorId: ID, offset: Int, limit: Int): AuditLogsResponseType
   appEnvironments(appId: ID, environmentId: ID, memberId: ID, memberType: MemberType): [EnvironmentType]
@@ -1022,7 +1022,7 @@ enum MemberType {
 
 """A secret that a fetch returned."""
 type ReadEventSecretType {
-  id: ID!
+  secretId: ID!
   key: String!
   path: String
   version: Int!

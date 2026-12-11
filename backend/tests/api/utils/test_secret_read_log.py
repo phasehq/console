@@ -1,7 +1,7 @@
 """The read log: one event per fetch, and the per-secret fallback."""
 
 import hashlib
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -53,10 +53,39 @@ class TestEventRef:
         assert srl.parse_event_ref(ref) == (_NOW, 42)
 
     @pytest.mark.parametrize(
-        "ref", ["", None, "nope", "re-x-1", "xx-1-1", "re-1", S1, "re-1-2-3"]
+        "ref",
+        [
+            "",
+            None,
+            "nope",
+            "re-x-1",
+            "xx-1-1",
+            "re-1",
+            S1,
+            "re-1-2-3",
+            "re-9223372036854775807000000-1",
+            "re-99999999999999999999999-1",
+        ],
     )
     def test_anything_else_is_refused(self, ref):
         assert srl.parse_event_ref(ref) is None
+
+
+class _Transaction:
+    """Runs on_commit callbacks when an atomic block ends without an error."""
+
+    def __init__(self):
+        self.pending = []
+
+    @contextmanager
+    def atomic(self, *args, **kwargs):
+        self.pending = []
+        yield
+        for callback in self.pending:
+            callback()
+
+    def on_commit(self, callback):
+        self.pending.append(callback)
 
 
 class _Log:
@@ -75,7 +104,9 @@ class _Log:
         connection.cursor.return_value.__enter__.return_value = self.cursor
         with ExitStack() as stack:
             stack.enter_context(patch.object(srl, "connection", connection))
-            stack.enter_context(patch.object(srl, "transaction"))
+            stack.enter_context(patch.object(srl, "transaction", _Transaction()))
+            stack.enter_context(patch.object(srl, "_create_failed", self.create_failed))
+            stack.enter_context(patch.object(srl, "_failure_logged_at", None))
             stack.enter_context(
                 patch.object(srl.timezone, "now", return_value=_NOW)
             )
@@ -88,15 +119,26 @@ class _Log:
                 patch.object(srl, "log_secret_events_bulk")
             )
             self.ensure = stack.enter_context(
-                patch.object(srl, "ensure_leaves", return_value=["leaf"])
+                patch.object(
+                    srl,
+                    "ensure_leaves",
+                    return_value=["leaf"],
+                    side_effect=self.ensure_effect,
+                )
             )
             self.events.objects.create.side_effect = self.create_effect
             self.per_secret.side_effect = self.per_secret_effect
-            srl.log_secret_read(secrets, **kwargs)
+            try:
+                srl.log_secret_read(secrets, **kwargs)
+            finally:
+                self.ensure_calls += self.ensure.call_count
         return self
 
     stored = None
+    create_failed = None
     create_effect = None
+    ensure_effect = None
+    ensure_calls = 0
     per_secret_effect = None
 
     def created(self):
@@ -113,6 +155,7 @@ class _Log:
 def _log(**options):
     log = _Log(**options)
     log.stored = srl.OrderedDict()
+    log.create_failed = {}
     return log
 
 
@@ -182,12 +225,12 @@ class TestLogSecretRead:
         assert lookup[0].endswith("FOR KEY SHARE OF e")
         assert lookup[1] == [ENV]
 
-    def test_an_environment_deleted_meanwhile_logs_nothing(self):
+    def test_an_environment_deleted_meanwhile_is_left_to_the_fallback(self):
         log = _log(plan=None)([_secret(S1)])
 
         assert log.created() == []
         assert log.set_inserts() == []
-        log.per_secret.assert_not_called()
+        log.per_secret.assert_called_once()
 
     def test_no_secrets_log_nothing(self):
         log = _log()([])
@@ -209,6 +252,23 @@ class TestLogSecretRead:
         log([_secret(S1)])
 
         assert len(log.stored) == 0
+
+    def test_a_set_is_remembered_when_the_transaction_commits(self):
+        registered = []
+        fake = _Transaction()
+        fake.on_commit = registered.append
+        with patch.object(srl, "connection") as connection, patch.object(
+            srl, "transaction", fake
+        ), patch.object(srl, "SecretReadEvent"), patch.object(
+            srl, "_stored_sets", srl.OrderedDict()
+        ) as stored:
+            cursor = connection.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = ("FR",)
+            srl._write(ENV, [_secret(S1)], {}, _NOW, {})
+
+            assert len(stored) == 0
+            registered[0]()
+            assert len(stored) == 1
 
     def test_the_memory_of_stored_sets_is_bounded(self):
         with patch.object(srl, "_STORED_SETS_MAX", 2), patch.object(
@@ -305,6 +365,16 @@ class TestMissingPartition:
         log.ensure.assert_not_called()
         log.per_secret.assert_called_once()
 
+    def test_a_failed_creation_is_not_retried_at_once(self):
+        log = _log()
+        log.create_effect = lambda **fields: (_ for _ in ()).throw(_missing_partition())
+        log.ensure_effect = RuntimeError("permission denied")
+        log([_secret(S1)])
+        log([_secret(S1)])
+
+        assert log.ensure_calls == 1
+        assert log.per_secret.call_count == 1
+
     def test_another_integrity_error_creates_nothing(self):
         log = _log()
         log.create_effect = lambda **fields: (_ for _ in ()).throw(IntegrityError("x"))
@@ -334,29 +404,82 @@ def _statements(cursor, prefix):
     return [c for c in cursor.execute.call_args_list if c.args[0].startswith(prefix)]
 
 
-class TestDeleteEnvironmentReadLogs:
-    def test_events_go_in_batches_then_the_sets(self):
-        cursor, connection = _cursor(rowcounts=[2, 2, 1])
-        with patch.object(srl, "connection", connection):
-            assert srl.delete_environment_read_logs(ENV, batch_size=2) is True
+class _DeleteCursor:
+    """`batch_ends` are what the batch-end lookups return, in turn."""
 
-        events = _statements(cursor, "DELETE FROM api_secretreadevent")
-        assert len(events) == 3
-        assert events[0].args[1] == [ENV, 2, ENV]
-        last = cursor.execute.call_args_list[-1]
-        assert last.args[0].startswith("DELETE FROM api_secretreadset")
-        assert last.args[1] == [ENV]
+    def __init__(self, batch_ends, rowcounts):
+        self.cursor = MagicMock()
+        self.cursor.fetchone.side_effect = [
+            (end,) if end is not None else None for end in batch_ends
+        ]
+        counts = iter(rowcounts)
+
+        def execute(statement, params=None):
+            if statement.startswith("DELETE FROM api_secretreadevent"):
+                self.cursor.rowcount = next(counts)
+
+        self.cursor.execute.side_effect = execute
+        self.connection = MagicMock()
+        self.connection.cursor.return_value.__enter__.return_value = self.cursor
+
+    def calls(self, prefix):
+        return [
+            c.args
+            for c in self.cursor.execute.call_args_list
+            if c.args[0].startswith(prefix)
+        ]
+
+
+class TestDeleteEnvironmentReadLogs:
+    first_end = _NOW - timedelta(days=3)
+
+    def test_each_batch_is_bounded_by_the_timestamp_it_ends_at(self):
+        db = _DeleteCursor(batch_ends=[self.first_end, None], rowcounts=[2, 1])
+        with patch.object(srl, "connection", db.connection):
+            result = srl.delete_environment_read_logs(ENV, batch_size=2)
+
+        assert result == (3, True)
+        lookups = db.calls('SELECT "timestamp"')
+        assert lookups[0][1] == [ENV, 1]
+        deletes = db.calls("DELETE FROM api_secretreadevent")
+        assert deletes[0][0].endswith('WHERE environment_id = %s AND "timestamp" <= %s')
+        assert deletes[0][1] == [ENV, self.first_end]
+        assert deletes[1][1] == [ENV]
+
+    def test_the_sets_go_last(self):
+        db = _DeleteCursor(batch_ends=[None], rowcounts=[1])
+        with patch.object(srl, "connection", db.connection):
+            srl.delete_environment_read_logs(ENV)
+
+        last = db.cursor.execute.call_args_list[-1].args
+        assert last[0] == "DELETE FROM api_secretreadset WHERE environment_id = %s"
+        assert last[1] == [ENV]
+
+    def test_with_a_cutoff_only_older_reads_and_earlier_days_sets_go(self):
+        cutoff = _NOW - timedelta(days=30)
+        db = _DeleteCursor(batch_ends=[None], rowcounts=[4])
+        with patch.object(srl, "connection", db.connection):
+            result = srl.delete_environment_read_logs(ENV, before=cutoff)
+
+        assert result == (4, True)
+        (lookup,) = db.calls('SELECT "timestamp"')
+        assert 'AND "timestamp" < %s' in lookup[0]
+        assert lookup[1] == [ENV, cutoff, srl.DELETE_BATCH_SIZE - 1]
+        (delete,) = db.calls("DELETE FROM api_secretreadevent")
+        assert delete[1] == [ENV, cutoff]
+        (sets,) = db.calls("DELETE FROM api_secretreadset")
+        assert sets[0].endswith("AND bucket < %s")
+        assert sets[1] == [ENV, date(2026, 11, 11)]
 
     def test_stops_at_the_deadline_with_the_sets_still_there(self):
-        cursor, connection = _cursor(rowcounts=[2, 2])
-        with patch.object(srl, "connection", connection), patch.object(
+        db = _DeleteCursor(batch_ends=[self.first_end, self.first_end], rowcounts=[2, 2])
+        with patch.object(srl, "connection", db.connection), patch.object(
             srl.time, "monotonic", side_effect=[0, 100]
         ):
-            finished = srl.delete_environment_read_logs(ENV, batch_size=2, deadline=50)
+            result = srl.delete_environment_read_logs(ENV, batch_size=2, deadline=50)
 
-        assert finished is False
-        assert len(_statements(cursor, "DELETE FROM api_secretreadevent")) == 1
-        assert _statements(cursor, "DELETE FROM api_secretreadset") == []
+        assert result == (2, False)
+        assert db.calls("DELETE FROM api_secretreadset") == []
 
 
 class TestKeepsLonger:
@@ -482,31 +605,46 @@ class TestPlanChanges:
 
 
 class TestReadSets:
-    def test_each_key_is_spelled_out_so_it_prunes_to_one_partition(self):
+    def _event(self, digest, when, retention_class="FR", environment_id=ENV):
+        return SimpleNamespace(
+            environment_id=environment_id,
+            digest=digest,
+            timestamp=when,
+            retention_class=retention_class,
+        )
+
+    def test_one_statement_per_partition(self):
+        yesterday = _NOW - timedelta(days=1)
         events = [
-            SimpleNamespace(
-                environment_id=ENV,
-                digest=memoryview(b"\x01"),
-                timestamp=_NOW,
-                retention_class="FR",
-            ),
-            SimpleNamespace(
-                environment_id=ENV,
-                digest=b"\x02",
-                timestamp=_NOW - timedelta(days=1),
-                retention_class="PR",
-            ),
+            self._event(memoryview(b"\x01"), _NOW),
+            self._event(b"\x02", _NOW),
+            self._event(b"\x03", yesterday, "PR"),
         ]
-        rows = [(ENV, memoryview(b"\x01"), date(2026, 12, 11), "FR", [S1], [3])]
-        cursor, connection = _cursor(fetchall=rows)
+        cursor, connection = _cursor()
+        cursor.fetchall.side_effect = [
+            [(ENV, memoryview(b"\x01"), [S1], [3])],
+            [],
+        ]
         with patch.object(srl, "connection", connection):
             found = srl.read_sets(events)
 
-        statement, params = cursor.execute.call_args.args
-        assert statement.count("retention_class = %s") == 2
-        assert len(params) == 8
+        calls = {c.args[1][0]: c.args[1] for c in cursor.execute.call_args_list}
+        assert sorted(calls) == ["FR", "PR"]
+        assert calls["FR"][1] == date(2026, 12, 11)
+        assert sorted(calls["FR"][2]) == [(ENV, b"\x01"), (ENV, b"\x02")]
+        assert calls["PR"][1:] == [date(2026, 12, 10), ((ENV, b"\x03"),)]
         assert found == {(ENV, b"\x01", date(2026, 12, 11), "FR"): ([S1], [3])}
-        assert srl.set_key(events[1]) not in found
+        assert srl.set_key(events[2]) not in found
+
+    def test_many_keys_are_looked_up_in_chunks(self):
+        events = [self._event(bytes([n]), _NOW) for n in range(5)]
+        cursor, connection = _cursor()
+        with patch.object(srl, "connection", connection), patch.object(
+            srl, "READ_SETS_CHUNK", 2
+        ):
+            srl.read_sets(events)
+
+        assert [len(c.args[1][2]) for c in cursor.execute.call_args_list] == [2, 2, 1]
 
     def test_no_events_run_no_query(self):
         cursor, connection = _cursor()
@@ -514,3 +652,41 @@ class TestReadSets:
             assert srl.read_sets([]) == {}
 
         cursor.execute.assert_not_called()
+
+
+class TestPageAfter:
+    last = _NOW.replace(microsecond=442865)
+
+    def test_after_a_fetch_come_older_fetches_and_secret_events_of_that_instant(self):
+        events, reads = srl.page_after(self.last, srl.event_ref(
+            SimpleNamespace(id=36, timestamp=self.last)
+        ))
+
+        assert str(events) == str(srl.Q(timestamp__lte=self.last))
+        assert "('id__lt', 36)" in str(reads)
+        assert "timestamp__lte" in str(reads)
+
+    def test_after_a_secret_event_fetches_of_that_instant_are_already_shown(self):
+        events, reads = srl.page_after(self.last, S1)
+
+        assert str(reads) == str(srl.Q(timestamp__lt=self.last))
+        assert f"('id__lt', '{S1}')" in str(events)
+        assert "timestamp__lte" in str(events)
+
+    def test_without_an_id_it_is_what_is_strictly_older(self):
+        events, reads = srl.page_after(self.last, None)
+
+        assert str(events) == str(reads) == str(srl.Q(timestamp__lt=self.last))
+
+
+def test_a_failure_that_persists_is_logged_once_a_minute(caplog):
+    with patch.object(srl, "_failure_logged_at", None), patch.object(
+        srl.time, "monotonic", side_effect=[100, 130, 161]
+    ):
+        for _ in range(3):
+            try:
+                raise RuntimeError("lock timeout")
+            except RuntimeError:
+                srl._log_failure(ENV)
+
+    assert caplog.text.count("Could not write the read log") == 2

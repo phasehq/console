@@ -22,14 +22,17 @@ def init_log_partition_maintenance():
 
 
 def create_upcoming_partitions():
+    failed = []
     for tables in PARTITIONED_GROUPS:
+        names = ", ".join(table.name for table in tables)
         try:
             created = ensure_partitions(tables)
         except Exception:
-            logger.exception(
-                "Could not create partitions for %s",
-                ", ".join(table.name for table in tables),
-            )
+            logger.exception("Could not create partitions for %s", names)
+            failed.append(names)
             continue
         if created:
             logger.info("Created partitions: %s", ", ".join(created))
+    if failed:
+        # So the job is recorded as failed
+        raise RuntimeError(f"Could not create partitions for {'; '.join(failed)}")

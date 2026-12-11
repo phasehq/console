@@ -11,12 +11,15 @@ from datetime import timezone as dt_timezone
 
 from django.conf import settings
 from django.db import IntegrityError, connection, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from api.models import App, Environment, Organisation, SecretEvent, SecretReadEvent
 from api.utils.audit_logging import log_secret_events_bulk
 from api.utils.partitions import (
     RETENTION_CLASSES,
+    SECRET_READ_EVENTS,
+    SECRET_READ_SETS,
     SECRET_READ_TABLES,
     Leaf,
     ensure_leaves,
@@ -29,14 +32,22 @@ from api.utils.partitions import (
 
 logger = logging.getLogger(__name__)
 
-EVENTS_TABLE = "api_secretreadevent"
-SETS_TABLE = "api_secretreadset"
+EVENTS_TABLE = SECRET_READ_EVENTS.name
+SETS_TABLE = SECRET_READ_SETS.name
 
 DELETE_BATCH_SIZE = 10_000
+# Keys looked up per statement in read_sets
+READ_SETS_CHUNK = 200
+# How long a window whose leaf could not be created is left alone
+CREATE_RETRY_SECONDS = 300
+FAILURE_LOG_SECONDS = 60
 
 # Primary keys of the sets this process has already stored
 _STORED_SETS_MAX = 20_000
 _stored_sets = OrderedDict()
+# (retention class, window start) -> time.monotonic() of a failed creation
+_create_failed = {}
+_failure_logged_at = None
 
 
 def _plan_sql():
@@ -90,12 +101,13 @@ def _write(environment_id, secrets, actor, now, written):
             cursor.execute(_plan_sql(), [environment_id])
             row = cursor.fetchone()
             if row is None:
-                # Environment deleted meanwhile
-                return
+                raise Environment.DoesNotExist(environment_id)
             retention_class = written["retention_class"] = row[0]
             key = (environment_id, digest, utc_date(now), retention_class)
             if key not in _stored_sets:
                 cursor.execute(_INSERT_SET, [*key, secret_ids, versions])
+                # Once the outermost transaction commits, not before
+                transaction.on_commit(lambda: _remember(key))
         SecretReadEvent.objects.create(
             environment_id=environment_id,
             digest=digest,
@@ -104,8 +116,6 @@ def _write(environment_id, secrets, actor, now, written):
             retention_class=retention_class,
             **actor,
         )
-    # After the commit, so a rolled-back insert isn't remembered
-    _remember(key)
 
 
 def _log_fetch(environment_id, secrets, actor, now):
@@ -119,13 +129,36 @@ def _log_fetch(environment_id, secrets, actor, now):
         ):
             raise
 
+        missing = error
+
     retention_class = written["retention_class"]
     start, end = window_of(retention_class, now)
-    created = ensure_leaves(SECRET_READ_TABLES, retention_class, start, end)
+    failed_at = _create_failed.get((retention_class, start))
+    if failed_at is not None and time.monotonic() - failed_at < CREATE_RETRY_SECONDS:
+        raise missing
+    try:
+        created = ensure_leaves(SECRET_READ_TABLES, retention_class, start, end)
+    except Exception:
+        _create_failed[(retention_class, start)] = time.monotonic()
+        raise
     logger.warning(
         "No %s partition for %s; created %s", retention_class, start, created
     )
     _write(environment_id, secrets, actor, now, written)
+
+
+def _log_failure(environment_id):
+    """Log the exception being handled, at most once a minute: a failure
+    that persists would otherwise log a traceback per fetch."""
+    global _failure_logged_at
+    now = time.monotonic()
+    if _failure_logged_at is None or now - _failure_logged_at >= FAILURE_LOG_SECONDS:
+        _failure_logged_at = now
+        logger.exception(
+            "Could not write the read log for environment %s; "
+            "logging reads per secret",
+            environment_id,
+        )
 
 
 def log_secret_read(
@@ -174,11 +207,7 @@ def log_secret_read(
         try:
             _log_fetch(environment_id, fetched, actor, now)
         except Exception:
-            logger.exception(
-                "Could not write the read log for environment %s; "
-                "logging the read per secret",
-                environment_id,
-            )
+            _log_failure(environment_id)
             log_per_secret(fetched)
 
 
@@ -203,8 +232,25 @@ def parse_event_ref(ref):
         seconds, microsecond = divmod(int(microseconds), 1_000_000)
         moment = datetime.fromtimestamp(seconds, tz=dt_timezone.utc)
         return moment.replace(microsecond=microsecond), int(row_id)
-    except (OverflowError, TypeError, ValueError):
+    except (OSError, OverflowError, TypeError, ValueError):
         return None
+
+
+def page_after(before, before_id):
+    """Filters for the (SecretEvent, SecretReadEvent) rows that follow the
+    entry with that timestamp and id in the logs list. The list is ordered
+    newest first; at one instant, fetches come before secret events, and
+    each kind is ordered by id, descending."""
+    older = Q(timestamp__lt=before)
+    not_newer = Q(timestamp__lte=before)
+    ref = parse_event_ref(before_id)
+    if ref is not None:
+        same_instant = Q(timestamp=before, id__lt=ref[1])
+        return not_newer, (older | same_instant) & not_newer
+    if before_id:
+        same_instant = Q(timestamp=before, id__lt=before_id)
+        return (older | same_instant) & not_newer, older
+    return older, older
 
 
 def set_key(event):
@@ -219,54 +265,88 @@ def set_key(event):
 
 def read_sets(events):
     """{set_key(event): (secret ids, versions)} for the events' sets."""
-    keys = list({set_key(event) for event in events})
-    if not keys:
-        return {}
-    one = "(environment_id = %s AND digest = %s AND bucket = %s AND retention_class = %s)"
-    with connection.cursor() as cursor:
-        # One clause per key, so each prunes to its partition
-        cursor.execute(
-            "SELECT environment_id, digest, bucket, retention_class, "
-            f"secret_ids::text[], versions FROM {SETS_TABLE} WHERE "
-            + " OR ".join([one] * len(keys)),
-            [value for key in keys for value in key],
+    by_partition = {}
+    for environment_id, digest, bucket, retention_class in {
+        set_key(event) for event in events
+    }:
+        by_partition.setdefault((retention_class, bucket), []).append(
+            (environment_id, digest)
         )
-        return {
-            (environment_id, bytes(digest), bucket, retention_class): (ids, versions)
-            for environment_id, digest, bucket, retention_class, ids, versions in cursor.fetchall()
-        }
+
+    found = {}
+    with connection.cursor() as cursor:
+        # A statement per partition, in chunks: one statement for every key
+        # would probe each key in each partition
+        for (retention_class, bucket), pairs in by_partition.items():
+            for start in range(0, len(pairs), READ_SETS_CHUNK):
+                cursor.execute(
+                    "SELECT environment_id, digest, secret_ids::text[], versions "
+                    f"FROM {SETS_TABLE} WHERE retention_class = %s AND bucket = %s "
+                    "AND (environment_id, digest) IN %s",
+                    [
+                        retention_class,
+                        bucket,
+                        tuple(pairs[start : start + READ_SETS_CHUNK]),
+                    ],
+                )
+                for environment_id, digest, ids, versions in cursor.fetchall():
+                    key = (environment_id, bytes(digest), bucket, retention_class)
+                    found[key] = (ids, versions)
+    return found
 
 
 def delete_environment_read_logs(
-    environment_id, *, batch_size=DELETE_BATCH_SIZE, sleep_ms=0, deadline=None
+    environment_id,
+    *,
+    before=None,
+    batch_size=DELETE_BATCH_SIZE,
+    sleep_ms=0,
+    deadline=None,
 ):
-    """Delete an environment's read events, in batches, then its sets. Stops
-    once `deadline` (a `time.monotonic()` value) has passed. Returns True
-    when none are left."""
+    """Delete an environment's read events, oldest first in batches, then
+    its sets. With `before`, only what is older than that time. Stops once
+    `deadline` (a `time.monotonic()` value) has passed. Returns
+    `(events deleted, finished)`."""
+    older = ' AND "timestamp" < %s' if before is not None else ""
+    bound = [before] if before is not None else []
+    deleted = 0
     while True:
         if deadline is not None and time.monotonic() >= deadline:
-            return False
+            return deleted, False
         with connection.cursor() as cursor:
+            # Bounded by the batch's last timestamp, so the delete prunes to
+            # the leaves it touches
             cursor.execute(
-                f"DELETE FROM {EVENTS_TABLE} e USING ("
-                f'  SELECT "timestamp", id, retention_class FROM {EVENTS_TABLE} '
-                f'  WHERE environment_id = %s ORDER BY "timestamp" LIMIT %s'
-                ") batch WHERE e.environment_id = %s "
-                'AND e."timestamp" = batch."timestamp" AND e.id = batch.id '
-                "AND e.retention_class = batch.retention_class",
-                [environment_id, batch_size, environment_id],
+                f'SELECT "timestamp" FROM {EVENTS_TABLE} '
+                f"WHERE environment_id = %s{older} "
+                'ORDER BY "timestamp" OFFSET %s LIMIT 1',
+                [environment_id, *bound, batch_size - 1],
             )
-            deleted = cursor.rowcount
-        if deleted < batch_size:
-            break
+            last = cursor.fetchone()
+            if last is None:
+                cursor.execute(
+                    f"DELETE FROM {EVENTS_TABLE} WHERE environment_id = %s{older}",
+                    [environment_id, *bound],
+                )
+                deleted += cursor.rowcount
+                break
+            cursor.execute(
+                f"DELETE FROM {EVENTS_TABLE} "
+                'WHERE environment_id = %s AND "timestamp" <= %s',
+                [environment_id, last[0]],
+            )
+            deleted += cursor.rowcount
         if sleep_ms:
             time.sleep(sleep_ms / 1000.0)
 
     with connection.cursor() as cursor:
+        # The day `before` falls in keeps its sets: later events use them
         cursor.execute(
-            f"DELETE FROM {SETS_TABLE} WHERE environment_id = %s", [environment_id]
+            f"DELETE FROM {SETS_TABLE} WHERE environment_id = %s"
+            + (" AND bucket < %s" if before is not None else ""),
+            [environment_id, *([utc_date(before)] if before is not None else [])],
         )
-    return True
+    return deleted, True
 
 
 def keeps_longer(plan, retention_class, retain_days):

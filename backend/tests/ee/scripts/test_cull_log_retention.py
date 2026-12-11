@@ -112,7 +112,7 @@ class _Drop:
         self.order.drop.side_effect = drop_effect
         self.lock = lock
 
-    def __call__(self, pairs, args=None):
+    def __call__(self, pairs, leftovers=(), args=None):
         with patch.object(cull, "try_drop_lock", return_value=self.lock), patch.object(
             cull, "release_drop_lock"
         ) as self.release, patch.object(
@@ -121,8 +121,10 @@ class _Drop:
             cull, "rescue_upgraded_reads", self.order.rescue
         ), patch.object(
             cull, "drop_leaf", self.order.drop
+        ), patch.object(
+            cull, "drop_detached_leaf", self.order.drop_detached
         ):
-            cull.drop_partitions(pairs, args or _args())
+            self.ok = cull.drop_partitions(pairs, list(leftovers), args or _args())
         return self
 
     def dropped(self):
@@ -134,7 +136,16 @@ class TestDropPartitions:
         run = _Drop()([FREE_OLD, PRO_OLD])
 
         assert run.dropped() == [*FREE_OLD, *PRO_OLD]
+        assert run.ok is True
         run.release.assert_called_once()
+
+    def test_a_table_an_interrupted_run_detached_is_dropped_first(self):
+        run = _Drop()([FREE_OLD], leftovers=["api_secretreadevent_fr_20261201"])
+
+        assert run.order.mock_calls[0] == call.drop_detached(
+            "api_secretreadevent_fr_20261201"
+        )
+        assert run.dropped() == [*FREE_OLD]
 
     def test_upgraded_organisations_reads_are_moved_out_first(self):
         upgraded = {"PR": {"env-1": 3}}
@@ -171,6 +182,7 @@ class TestDropPartitions:
 
         assert run.dropped() == [FREE_OLD[0], *PRO_OLD]
         assert "FAILED on api_secretreadevent_fr_20261208" in capsys.readouterr().err
+        assert run.ok is False
         run.release.assert_called_once()
 
     def test_a_failed_move_drops_nothing_of_that_window(self):
@@ -179,6 +191,7 @@ class TestDropPartitions:
         run([FREE_OLD])
 
         assert run.dropped() == []
+        assert run.ok is False
 
     def test_another_run_holding_the_lock_is_left_to_it(self):
         run = _Drop(lock=False)([FREE_OLD])
@@ -188,13 +201,15 @@ class TestDropPartitions:
 
 
 class TestCullPartitions:
-    def _cull(self, *argv, pairs=(FREE_OLD,)):
+    def _cull(self, *argv, pairs=(FREE_OLD,), leftovers=()):
         with patch.object(
             cull, "expired_partitions", return_value=list(pairs)
-        ) as expired, patch.object(cull, "report_partitions") as report, patch.object(
+        ) as expired, patch.object(
+            cull, "leftover_leaves", return_value=list(leftovers)
+        ), patch.object(cull, "report_partitions") as report, patch.object(
             cull, "drop_partitions"
         ) as drop:
-            cull.cull_partitions(_args(*argv))
+            self.ok = cull.cull_partitions(_args(*argv))
         return expired, report, drop
 
     def test_without_apply_it_only_reports(self):
@@ -218,6 +233,17 @@ class TestCullPartitions:
         _, _, drop = self._cull("--apply", pairs=())
 
         drop.assert_not_called()
+        assert self.ok is True
+
+    def test_leftovers_alone_are_still_dropped(self):
+        _, _, drop = self._cull("--apply", pairs=(), leftovers=["leftover"])
+
+        assert drop.call_args.args[:2] == ([], ["leftover"])
+
+    def test_it_reports_whether_every_drop_succeeded(self):
+        _, _, drop = self._cull("--apply")
+
+        assert self.ok is drop.return_value
 
 
 def test_the_report_says_what_would_be_moved(capsys):
@@ -225,12 +251,41 @@ def test_the_report_says_what_would_be_moved(capsys):
     with patch.object(cull, "_size", return_value=(1200, 5 * 1024**2)), patch.object(
         cull, "upgraded_reads", return_value=upgraded
     ):
-        cull.report_partitions([FREE_OLD], _args())
+        cull.report_partitions([FREE_OLD], ["api_secretreadset_fr_20261201"], _args())
 
     out = capsys.readouterr().out
+    assert "api_secretreadset_fr_20261201  (detached by an earlier run" in out
     assert "api_secretreadevent_fr_20261208" in out
     assert "~1,200 rows" in out
     assert "7 read(s) of 2 environment(s) now on Pro would be moved there first" in out
+
+
+def test_one_partition_that_cant_be_read_does_not_stop_the_report(capsys):
+    with patch.object(cull, "_size", return_value=(0, 0)), patch.object(
+        cull, "upgraded_reads", side_effect=[RuntimeError("gone"), {}]
+    ):
+        cull.report_partitions([FREE_OLD, PRO_OLD], [], _args())
+
+    out = capsys.readouterr().out
+    assert "Could not read api_secretreadevent_fr_20261208" in out
+    assert "api_secretreadevent_pr_20260803" in out
+
+
+def test_the_old_tables_purge_leaves_the_read_log_to_the_partition_drops():
+    org = SimpleNamespace(id="org-1", name="acme", plan="FR")
+    with patch.object(cull, "call_command") as command:
+        cull.apply_purge([org], _args("--apply"))
+
+    assert command.call_args.kwargs["skip_read_log"] is True
+
+
+def test_a_failed_drop_fails_the_run():
+    with patch.object(cull.sys, "argv", ["cull_log_retention.py", "--apply"]), patch.object(
+        cull.settings, "APP_HOST", "cloud"
+    ), patch.object(cull, "select_orgs", return_value=[]), patch.object(
+        cull, "cull_partitions", return_value=False
+    ):
+        assert cull.main() == 1
 
 
 @pytest.mark.parametrize("apply", [False, True])
@@ -241,7 +296,7 @@ def test_partitions_are_culled_even_when_no_organisation_matches(apply):
     ), patch.object(cull, "select_orgs", return_value=[]), patch.object(
         cull, "apply_purge"
     ) as purge, patch.object(
-        cull, "cull_partitions"
+        cull, "cull_partitions", return_value=True
     ) as partitions:
         assert cull.main() == 0
 

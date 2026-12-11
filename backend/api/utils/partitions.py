@@ -132,7 +132,9 @@ def leaf_sql(table, retention_class, start, end, quote):
     parent = quote(table.class_table(retention_class))
     leaf = quote(table.leaf_name(retention_class, start))
     return [
-        f"CREATE TABLE IF NOT EXISTS {leaf} "
+        # Not IF NOT EXISTS: a table left over under this name must not be
+        # attached with whatever rows it holds
+        f"CREATE TABLE {leaf} "
         f"(LIKE {parent} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)",
         f"ALTER TABLE {parent} ATTACH PARTITION {leaf} "
         f"FOR VALUES FROM ('{table.bound(start)}') TO ('{table.bound(end)}')",
@@ -160,15 +162,13 @@ def is_missing_partition(error, tables):
     return getattr(diag, "table_name", None) in parents
 
 
-def _attached(cursor, parents):
-    cursor.execute(
-        "SELECT c.relname FROM pg_inherits i "
-        "JOIN pg_class c ON c.oid = i.inhrelid "
-        "JOIN pg_class p ON p.oid = i.inhparent "
-        "WHERE p.relname = ANY(%s)",
-        [list(parents)],
-    )
-    return {row[0] for row in cursor.fetchall()}
+_LEAVES = (
+    "SELECT c.relname, p.relname, pg_get_expr(c.relpartbound, c.oid), "
+    "i.inhdetachpending FROM pg_inherits i "
+    "JOIN pg_class c ON c.oid = i.inhrelid "
+    "JOIN pg_class p ON p.oid = i.inhparent "
+    "WHERE p.relname = ANY(%s) AND pg_table_is_visible(p.oid)"
+)
 
 
 def ensure_leaves(tables, retention_class, start, end, using="default"):
@@ -181,13 +181,18 @@ def ensure_leaves(tables, retention_class, start, end, using="default"):
             with connection.cursor() as cursor:
                 cursor.execute(f"SET LOCAL lock_timeout = '{CREATE_LOCK_TIMEOUT}'")
                 cursor.execute("SELECT pg_advisory_xact_lock(%s)", [CREATE_LOCK_ID])
-                attached = _attached(
-                    cursor, [table.class_table(retention_class) for table in tables]
+                cursor.execute(
+                    _LEAVES, [[table.class_table(retention_class) for table in tables]]
                 )
+                attached = {row[0]: row[2] for row in cursor.fetchall()}
                 created = []
                 for table in tables:
                     name = table.leaf_name(retention_class, start)
                     if name in attached:
+                        if f"TO ('{table.bound(end)}')" not in attached[name]:
+                            logger.warning(
+                                "%s exists with other bounds: %s", name, attached[name]
+                            )
                         continue
                     for statement in leaf_sql(
                         table, retention_class, start, end, quote
@@ -197,7 +202,7 @@ def ensure_leaves(tables, retention_class, start, end, using="default"):
     except Exception as error:
         if pg_code(error) == OVERLAP:
             logger.warning(
-                "No %s leaf created for %s to %s: a leaf of another size covers it",
+                "No %s leaf created for %s to %s: it overlaps a leaf of another size",
                 retention_class,
                 start,
                 end,
@@ -236,14 +241,7 @@ def leaves(table, using="default"):
         for retention_class in RETENTION_CLASSES
     }
     with connections[using].cursor() as cursor:
-        cursor.execute(
-            "SELECT c.relname, p.relname, pg_get_expr(c.relpartbound, c.oid), "
-            "i.inhdetachpending FROM pg_inherits i "
-            "JOIN pg_class c ON c.oid = i.inhrelid "
-            "JOIN pg_class p ON p.oid = i.inhparent "
-            "WHERE p.relname = ANY(%s)",
-            [list(by_parent)],
-        )
+        cursor.execute(_LEAVES, [list(by_parent)])
         rows = cursor.fetchall()
 
     found = []
@@ -256,6 +254,27 @@ def leaves(table, using="default"):
             continue
         found.append(Leaf(table, by_parent[parent], name, start, end, detach_pending))
     return sorted(found, key=lambda leaf: (leaf.retention_class, leaf.start))
+
+
+def detached_leaves(table, using="default"):
+    """Names of leaves that were detached and never dropped: a drop run that
+    was interrupted between the two."""
+    pattern = f"^{table.name}_({'|'.join(RETENTION_CLASSES).lower()})_[0-9]{{8}}$"
+    with connections[using].cursor() as cursor:
+        cursor.execute(
+            "SELECT c.relname FROM pg_class c "
+            "WHERE c.relkind = 'r' AND c.relname ~ %s AND pg_table_is_visible(c.oid) "
+            "AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid) "
+            "ORDER BY c.relname",
+            [pattern],
+        )
+        return [row[0] for row in cursor.fetchall()]
+
+
+def drop_detached_leaf(name, using="default"):
+    connection = connections[using]
+    with connection.cursor() as cursor:
+        cursor.execute(f"DROP TABLE {connection.ops.quote_name(name)}")
 
 
 def is_expired(leaf, now, retain_days):

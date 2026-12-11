@@ -1762,7 +1762,7 @@ class TestScopedPurgeSteps:
             purge, "delete_secret_events", return_value=(10, True)
         ) as delete, patch(
             "api.utils.secret_read_log.delete_environment_read_logs",
-            return_value=True,
+            return_value=(0, True),
         ) as delete_read_logs:
             assert purge.delete_environment_secret_events({"id": "env-1"}) is True
 

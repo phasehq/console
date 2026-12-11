@@ -666,6 +666,14 @@ class ReadLogEntry:
         self.path = None
 
 
+def log_entry_order(entry):
+    """Sort key of the logs list, the order `page_after` continues: by time,
+    then a fetch ahead of a secret event, then by id."""
+    if isinstance(entry, ReadLogEntry):
+        return (entry.timestamp, True, entry.event.id)
+    return (entry.timestamp, False, entry.id)
+
+
 def read_log_entries(events):
     """ReadLogEntry for each read event, with the secret of every
     single-secret fetch attached."""
@@ -707,12 +715,12 @@ def read_event_secrets(event):
         secret = secrets.get(read.secret_id)
         found.append(
             ReadEventSecretType(
-                id=read.secret_id,
+                secret_id=read.secret_id,
                 version=read.version,
                 key=getattr(read, "_key_when_read", None)
                 or (secret.key if secret is not None else ""),
                 path=secret.path if secret is not None else None,
-                deleted=secret is None,
+                deleted=secret is None or secret.deleted_at is not None,
             )
         )
     return found
@@ -721,7 +729,8 @@ def read_event_secrets(event):
 class ReadEventSecretType(ObjectType):
     """A secret that a fetch returned."""
 
-    id = graphene.ID(required=True)
+    # Not `id`: a client cache would merge two fetches' entries for one secret
+    secret_id = graphene.ID(required=True)
     key = graphene.String(required=True)
     path = graphene.String()
     version = graphene.Int(required=True)

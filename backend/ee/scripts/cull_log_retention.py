@@ -48,6 +48,8 @@ from api.models import Organisation, SecretEvent  # noqa: E402
 from api.utils.partitions import (  # noqa: E402
     SECRET_READ_EVENTS,
     SECRET_READ_SETS,
+    detached_leaves,
+    drop_detached_leaf,
     drop_leaf,
     is_expired,
     leaves,
@@ -256,6 +258,8 @@ def apply_purge(orgs, args):
                 retain=retain,
                 batch_size=args.batch_size,
                 sleep_ms=args.sleep_ms,
+                # Its partitions are dropped below, not deleted from
+                skip_read_log=True,
                 stdout=captured,
             )
             output = captured.getvalue()
@@ -306,7 +310,7 @@ def _size(leaf):
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT greatest(reltuples, 0)::bigint, pg_total_relation_size(oid) "
-            "FROM pg_class WHERE relname = %s",
+            "FROM pg_class WHERE relname = %s AND pg_table_is_visible(oid)",
             [leaf.name],
         )
         return cursor.fetchone() or (0, 0)
@@ -318,8 +322,19 @@ def _upgraded(event_leaf, args):
     return upgraded_reads(event_leaf, retain_days(args))
 
 
-def report_partitions(pairs, args):
+def leftover_leaves():
+    """Partitions an interrupted run detached and did not drop."""
+    return [
+        name
+        for table in (SECRET_READ_EVENTS, SECRET_READ_SETS)
+        for name in detached_leaves(table)
+    ]
+
+
+def report_partitions(pairs, leftovers, args):
     print(f"\nRead log — {len(pairs)} expired partition window(s)")
+    for name in leftovers:
+        print(f"  {name}  (detached by an earlier run, not dropped)")
     for event_leaf, set_leaf in pairs:
         for leaf in (event_leaf, set_leaf):
             if leaf is None:
@@ -331,7 +346,12 @@ def report_partitions(pairs, args):
                 f"{size / 1024**2:,.1f} MB"
                 + ("  (detach pending)" if leaf.detach_pending else "")
             )
-        for plan, environments in _upgraded(event_leaf, args).items():
+        try:
+            upgraded = _upgraded(event_leaf, args)
+        except Exception as e:
+            print(f"    Could not read {event_leaf.name}: {type(e).__name__}: {e}")
+            continue
+        for plan, environments in upgraded.items():
             print(
                 f"    {sum(environments.values()):,} read(s) of "
                 f"{len(environments)} environment(s) now on {PLAN_LABEL[plan]} "
@@ -339,12 +359,29 @@ def report_partitions(pairs, args):
             )
 
 
-def drop_partitions(pairs, args):
+def drop_partitions(pairs, leftovers, args):
+    """Returns False if any partition could not be dropped."""
     if not try_drop_lock():
         print("\nAnother run is dropping read log partitions; skipping them.")
-        return
+        return True
     dropped, failures = 0, []
+
+    def failed(name, error):
+        print(
+            f"  FAILED on {name}: {type(error).__name__}: {error}",
+            file=sys.stderr,
+            flush=True,
+        )
+        failures.append(name)
+
     try:
+        for name in leftovers:
+            try:
+                drop_detached_leaf(name)
+                dropped += 1
+                print(f"  Dropped {name}", flush=True)
+            except Exception as e:
+                failed(name, e)
         for event_leaf, set_leaf in pairs:
             try:
                 upgraded = _upgraded(event_leaf, args)
@@ -365,29 +402,27 @@ def drop_partitions(pairs, args):
                     dropped += 1
                     print(f"  Dropped {leaf.name}", flush=True)
             except Exception as e:
-                name = (event_leaf or set_leaf).name
-                print(
-                    f"  FAILED on {name}: {type(e).__name__}: {e}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                failures.append(name)
+                failed((event_leaf or set_leaf).name, e)
     finally:
         release_drop_lock()
     print(f"\nDropped {dropped} read log partition(s)")
     if failures:
         print(f"Failures ({len(failures)}): {', '.join(failures)}")
+    return not failures
 
 
 def cull_partitions(args):
+    """Returns False if any partition could not be dropped."""
     if args.org_id:
         print("\nRead log partitions are not culled with --org-id.")
-        return
+        return True
     pairs = expired_partitions(args, timezone.now())
-    report_partitions(pairs, args)
-    if args.apply and pairs:
+    leftovers = leftover_leaves()
+    report_partitions(pairs, leftovers, args)
+    if args.apply and (pairs or leftovers):
         print()
-        drop_partitions(pairs, args)
+        return drop_partitions(pairs, leftovers, args)
+    return True
 
 
 def main():
@@ -411,11 +446,11 @@ def main():
             print()
             apply_purge(orgs, args)
 
-    cull_partitions(args)
+    dropped_all = cull_partitions(args)
 
     if not args.apply:
         print("\nReport-only run. Pass --apply to execute the purge.")
-    return 0
+    return 0 if dropped_all else 1
 
 
 if __name__ == "__main__":

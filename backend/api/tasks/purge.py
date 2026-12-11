@@ -249,12 +249,13 @@ def delete_environment_secret_events(environments):
         )
         if not finished:
             return False
-        if not delete_environment_read_logs(
+        _, finished = delete_environment_read_logs(
             environment_id,
             batch_size=SECRET_EVENT_BATCH_SIZE,
             sleep_ms=SECRET_EVENT_SLEEP_MS,
             deadline=deadline,
-        ):
+        )
+        if not finished:
             return False
     return True
 

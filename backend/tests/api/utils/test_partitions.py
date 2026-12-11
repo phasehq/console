@@ -126,10 +126,11 @@ class TestStatements:
             SECRET_READ_EVENTS, "FR", date(2026, 12, 11), date(2026, 12, 12), _quote
         )
         assert create == (
-            'CREATE TABLE IF NOT EXISTS "api_secretreadevent_fr_20261211" '
+            'CREATE TABLE "api_secretreadevent_fr_20261211" '
             '(LIKE "api_secretreadevent_fr" INCLUDING DEFAULTS INCLUDING CONSTRAINTS)'
         )
         assert "PARTITION OF" not in create
+        assert "IF NOT EXISTS" not in create
         assert attach == (
             'ALTER TABLE "api_secretreadevent_fr" ATTACH PARTITION '
             '"api_secretreadevent_fr_20261211" FOR VALUES '
@@ -200,15 +201,28 @@ class TestEnsureLeaves:
         assert statements[1] == "SELECT pg_advisory_xact_lock(%s)"
         assert sum("ATTACH PARTITION" in s for s in statements) == 2
 
-    def test_a_leaf_that_is_attached_already_is_left_alone(self):
-        attached = [("api_secretreadevent_fr_20261211",)]
-        with _connection(fetchall=attached) as cursor:
+    def _attached(self, bounds):
+        return [
+            ("api_secretreadevent_fr_20261211", "api_secretreadevent_fr", bounds, False)
+        ]
+
+    def test_a_leaf_that_is_attached_already_is_left_alone(self, caplog):
+        bounds = "FOR VALUES FROM ('2026-12-11 00:00:00+00') TO ('2026-12-12 00:00:00+00')"
+        with _connection(fetchall=self._attached(bounds)) as cursor:
             created = partitions.ensure_leaves(SECRET_READ_TABLES, *self.window)
 
         assert created == ["api_secretreadset_fr_20261211"]
         assert not any(
             "api_secretreadevent_fr_20261211" in s for s in _statements(cursor)
         )
+        assert "other bounds" not in caplog.text
+
+    def test_a_leaf_of_that_name_with_other_bounds_is_reported(self, caplog):
+        month = "FOR VALUES FROM ('2026-12-11 00:00:00+00') TO ('2027-01-11 00:00:00+00')"
+        with _connection(fetchall=self._attached(month)):
+            partitions.ensure_leaves(SECRET_READ_TABLES, *self.window)
+
+        assert "api_secretreadevent_fr_20261211 exists with other bounds" in caplog.text
 
     def test_a_window_another_size_of_leaf_covers_creates_nothing(self):
         def execute(statement, *args):
@@ -307,6 +321,49 @@ class TestLeaves:
         rows = [("api_secretreadevent_fr_x", "api_secretreadevent_fr", bounds, False)]
         with _connection(fetchall=rows):
             assert partitions.leaves(SECRET_READ_EVENTS) == []
+
+
+class TestDetachedLeaves:
+    def test_finds_tables_named_like_a_leaf_that_are_no_partition(self):
+        rows = [("api_secretreadevent_fr_20261208",)]
+        with _connection(fetchall=rows) as cursor:
+            found = partitions.detached_leaves(SECRET_READ_EVENTS)
+
+        assert found == ["api_secretreadevent_fr_20261208"]
+        statement, (pattern,) = cursor.execute.call_args.args
+        assert "NOT EXISTS (SELECT 1 FROM pg_inherits" in statement
+        assert pattern == "^api_secretreadevent_(fr|pr|en)_[0-9]{8}$"
+
+    def test_the_pattern_matches_leaves_only(self):
+        import re
+
+        with _connection() as cursor:
+            partitions.detached_leaves(SECRET_READ_EVENTS)
+        pattern = re.compile(cursor.execute.call_args.args[1][0])
+
+        assert pattern.match("api_secretreadevent_en_20270101")
+        for other in (
+            "api_secretreadevent",
+            "api_secretreadevent_fr",
+            "api_secretreadevent_fr_pkey",
+            "api_secretreadset_fr_20270101",
+            "api_secretreadevent_fr_20270101_pkey",
+        ):
+            assert not pattern.match(other)
+
+    def test_dropping_one_drops_that_table(self):
+        with _connection() as cursor:
+            partitions.drop_detached_leaf("api_secretreadevent_fr_20261208")
+
+        assert _statements(cursor) == ['DROP TABLE "api_secretreadevent_fr_20261208"']
+
+
+def test_retention_classes_are_the_organisation_plans():
+    from api.models import Organisation
+
+    assert set(partitions.RETENTION_CLASSES) == {
+        code for code, _ in Organisation.PLAN_TIERS
+    }
 
 
 def _leaf(retention_class, start, end, detach_pending=False):

@@ -132,7 +132,7 @@ class OrgAuditLogSource(LogSource):
 class SecretEventLogSource(LogSource):
     id = "secrets"
     name = "App secret logs"
-    description = "Create, read, update and delete events for secrets across all apps."
+    description = "Create, update and delete events for secrets across all apps."
 
     def _queryset(self, organisation):
         SecretEvent = apps.get_model("api", "SecretEvent")
@@ -174,6 +174,10 @@ class SecretReadLogSource(LogSource):
     def _cursor_id(self, cursor):
         # A new stream's cursor has "" for an id
         return int(cursor.get("id") or 0)
+
+    def cursor_of(self, event):
+        # Padded: the engine compares cursor ids as text
+        return {"ts": event.timestamp.isoformat(), "id": f"{event.id:020d}"}
 
     def fetch(self, organisation, cursor, limit):
         return self._with_secrets(super().fetch(organisation, cursor, limit))

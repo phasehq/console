@@ -722,6 +722,7 @@ class TestDeleteSecretEvents:
         ) as delete, patch(
             "api.utils.secret_read_log.delete_environment_read_logs",
             side_effect=self.read_logs_finished,
+            return_value=(0, True),
         ) as self.delete_read_logs:
             result = jobs._delete_secret_events(self.org)
         return result, delete, secret_event_model, environment_model
@@ -741,7 +742,7 @@ class TestDeleteSecretEvents:
         assert options["sleep_ms"] == purge.SECRET_EVENT_SLEEP_MS
 
     def test_stops_when_the_budget_runs_out_in_the_read_log(self):
-        self.read_logs_finished = [False]
+        self.read_logs_finished = [(0, False)]
         try:
             result, delete, _, _ = self._run(finished=[True, True])
         finally:

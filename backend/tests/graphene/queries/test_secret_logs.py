@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import DatabaseError
+from django.db.models import Q
 from graphql import GraphQLNonNull, parse, validate
 
 from api.models import SecretEvent
@@ -216,14 +218,14 @@ class TestReadEventSecrets:
 
     def test_each_secret_has_the_key_of_the_version_that_was_read(self):
         secrets = {
-            "s-1": SimpleNamespace(key="ph:v1:now-1", path="/"),
-            "s-2": SimpleNamespace(key="ph:v1:now-2", path="/api"),
+            "s-1": SimpleNamespace(key="ph:v1:now-1", path="/", deleted_at=None),
+            "s-2": SimpleNamespace(key="ph:v1:now-2", path="/api", deleted_at=None),
         }
         found = self._secrets(
             (["s-1", "s-2"], [3, 1]), secrets, {("s-1", 3): "ph:v1:then-1"}
         )
 
-        assert [(s.id, s.key, s.path, s.version, s.deleted) for s in found] == [
+        assert [(s.secret_id, s.key, s.path, s.version, s.deleted) for s in found] == [
             ("s-1", "ph:v1:then-1", "/", 3, False),
             ("s-2", "ph:v1:now-2", "/api", 1, False),
         ]
@@ -231,14 +233,42 @@ class TestReadEventSecrets:
     def test_a_secret_that_no_longer_exists_is_listed_as_deleted(self):
         (gone,) = self._secrets((["s-1"], [3]), {}, {})
 
-        assert (gone.id, gone.key, gone.path, gone.deleted) == ("s-1", "", None, True)
+        assert (gone.secret_id, gone.key, gone.path, gone.deleted) == (
+            "s-1",
+            "",
+            None,
+            True,
+        )
+
+    def test_a_secret_deleted_the_usual_way_keeps_its_name_and_is_marked(self):
+        secrets = {"s-1": SimpleNamespace(key="ph:v1:now", path="/", deleted_at=_NOW)}
+        (deleted,) = self._secrets((["s-1"], [3]), secrets, {})
+
+        assert (deleted.key, deleted.deleted) == ("ph:v1:now", True)
+
+    def test_the_type_has_no_id_field_for_a_client_cache_to_merge_on(self):
+        fields = schema.graphql_schema.type_map["ReadEventSecretType"].fields
+
+        assert "id" not in fields
+        assert "secretId" in fields
 
     def test_a_list_that_is_no_longer_stored_is_none(self):
         assert self._secrets(None, {}, {}) is None
 
 
-def _row(seconds_ago, **fields):
-    return SimpleNamespace(timestamp=_NOW - timedelta(seconds=seconds_ago), **fields)
+def _event(event_id, seconds_ago=0):
+    return SimpleNamespace(id=event_id, timestamp=_NOW - timedelta(seconds=seconds_ago))
+
+
+def _fetch(row_id, seconds_ago=0):
+    return _read_event(row_id=row_id, timestamp=_NOW - timedelta(seconds=seconds_ago))
+
+
+def _listed(result):
+    return [
+        f"fetch-{entry.event.id}" if isinstance(entry, ReadLogEntry) else entry.id
+        for entry in result.logs
+    ]
 
 
 class _Logs:
@@ -249,11 +279,22 @@ class _Logs:
         self.env_ids = list(env_ids)
         self.can_read_logs = can_read_logs
 
-    def _query(self, rows):
+    read_error = None
+
+    def _query(self, rows, error=None):
         model = MagicMock()
         per_env = iter([rows] + [[]] * 10)
-        page = model.objects.filter.return_value.select_related.return_value
-        page.order_by.return_value.__getitem__.side_effect = lambda _: next(per_env)
+
+        def failing():
+            raise error
+            yield
+
+        def page(_):
+            # A queryset runs when it is iterated, not when it is sliced
+            return failing() if error else next(per_env)
+
+        related = model.objects.filter.return_value.select_related.return_value
+        related.order_by.return_value.__getitem__.side_effect = page
         return model
 
     def __call__(self, **arguments):
@@ -270,10 +311,18 @@ class _Logs:
             enter("user_has_permission", return_value=self.can_read_logs)
             self.events = enter("SecretEvent", new=self._query(self.old))
             self.events.READ = "R"
-            self.read_events = enter("SecretReadEvent", new=self._query(self.reads))
+            self.read_events = enter(
+                "SecretReadEvent", new=self._query(self.reads, self.read_error)
+            )
             enter("get_approximate_count", side_effect=[40, 2])
-            self.entries = enter("read_log_entries", side_effect=lambda events: list(events))
+            enter(
+                "read_log_entries",
+                side_effect=lambda events: [ReadLogEntry(event) for event in events],
+            )
             self.attach = enter("attach_keys_when_read")
+            self.page_after = enter(
+                "page_after", return_value=(Q(id="after-events"), Q(id="after-reads"))
+            )
             return Query.resolve_secret_logs(None, info, app_id="app-1", **arguments)
 
     def read_filters(self):
@@ -282,27 +331,37 @@ class _Logs:
 
 class TestResolveSecretLogs:
     def test_both_stores_are_merged_newest_first(self):
-        old = [_row(10, name="create"), _row(30, name="old read")]
-        reads = [_row(5, name="fetch b"), _row(20, name="fetch a")]
+        old = [_event("create", 10), _event("old-read", 30)]
+        reads = [_fetch(2, 5), _fetch(1, 20)]
 
         result = _Logs(old, reads)()
 
-        assert [entry.name for entry in result.logs] == [
-            "fetch b",
-            "create",
-            "fetch a",
-            "old read",
-        ]
+        assert _listed(result) == ["fetch-2", "create", "fetch-1", "old-read"]
         assert result.count == 42
 
+    def test_at_one_instant_fetches_come_first_and_each_kind_goes_by_id(self):
+        # The order page_after continues from
+        old = [_event("b"), _event("a")]
+        reads = [_fetch(8), _fetch(7)]
+
+        result = _Logs(old, reads)()
+
+        assert _listed(result) == ["fetch-8", "fetch-7", "b", "a"]
+
     def test_a_page_is_twenty_five_whatever_each_store_holds(self):
-        old = [_row(2 * i, name="old") for i in range(25)]
-        reads = [_row(2 * i + 1, name="read") for i in range(25)]
+        old = [_event(f"old-{i:02d}", 2 * i) for i in range(25)]
+        reads = [_fetch(100 - i, 2 * i + 1) for i in range(25)]
 
         result = _Logs(old, reads)()
 
         assert len(result.logs) == 25
-        assert {entry.name for entry in result.logs} == {"old", "read"}
+        assert sum(isinstance(entry, ReadLogEntry) for entry in result.logs) == 12
+
+    def test_names_are_attached_to_the_page_that_is_returned(self):
+        logs = _Logs([_event("create", 10)], [_fetch(1, 5)])
+        result = logs()
+
+        logs.attach.assert_called_once_with(result.logs)
 
     def test_the_read_log_is_asked_per_environment_with_the_same_range(self):
         logs = _Logs()
@@ -314,35 +373,38 @@ class TestResolveSecretLogs:
         assert filters[0]["timestamp__lte"] == datetime.fromtimestamp(2, tz=timezone.utc)
         assert "event_type__in" not in filters[0]
 
-    def test_the_next_page_is_what_is_older_than_the_last_entry_shown(self):
+    def test_the_next_page_follows_the_last_entry_shown_in_both_stores(self):
         last_shown = _NOW.replace(microsecond=442865)
         logs = _Logs()
-        logs(before=last_shown)
+        logs(before=last_shown, before_id="re-1-36")
 
-        assert logs.read_filters()[0]["timestamp__lt"] == last_shown
-        assert (
-            logs.events.objects.filter.call_args_list[0].kwargs["timestamp__lt"]
-            == last_shown
+        logs.page_after.assert_called_once_with(last_shown, "re-1-36")
+        assert logs.events.objects.filter.call_args_list[0].args == (
+            Q(id="after-events"),
+        )
+        assert logs.read_events.objects.filter.call_args_list[0].args == (
+            Q(id="after-reads"),
         )
 
     def test_the_first_page_has_no_such_bound(self):
         logs = _Logs()
         logs()
 
-        assert "timestamp__lt" not in logs.read_filters()[0]
+        logs.page_after.assert_not_called()
+        assert logs.read_events.objects.filter.call_args_list[0].args == (Q(),)
 
     def test_a_filter_on_writes_leaves_the_read_log_alone(self):
-        logs = _Logs(reads=[_row(1, name="fetch")])
+        logs = _Logs(reads=[_fetch(1)])
         result = logs(event_types=["C", "U"])
 
         logs.read_events.objects.filter.assert_not_called()
         assert result.logs == []
 
     def test_a_filter_that_includes_reads_asks_it(self):
-        logs = _Logs(reads=[_row(1, name="fetch")])
+        logs = _Logs(reads=[_fetch(1)])
         result = logs(event_types=["R"])
 
-        assert [entry.name for entry in result.logs] == ["fetch"]
+        assert _listed(result) == ["fetch-1"]
 
     def test_a_member_filter_applies_to_both_stores(self):
         from backend.schema import MemberType
@@ -356,11 +418,19 @@ class TestResolveSecretLogs:
         ] == "sa-1"
 
     def test_without_the_logs_permission_nothing_is_read(self):
-        logs = _Logs(reads=[_row(1, name="fetch")], can_read_logs=False)
+        logs = _Logs(reads=[_fetch(1)], can_read_logs=False)
         result = logs()
 
         assert (result.logs, result.count) == ([], 0)
         logs.read_events.objects.filter.assert_not_called()
+
+    def test_a_read_log_that_cant_be_read_still_shows_secret_events(self):
+        logs = _Logs([_event("create", 10)], [_fetch(1, 5)])
+        logs.read_error = DatabaseError("relation does not exist")
+        result = logs()
+
+        assert _listed(result) == ["create"]
+        assert result.count == 40
 
 
 class _FetchSecrets:
@@ -371,8 +441,8 @@ class _FetchSecrets:
         with ExitStack() as stack:
             enter = lambda name, **kw: stack.enter_context(patch(f"{_M}.{name}", **kw))
             enter("user_can_access_app", return_value=True)
-            enter("App")
-            enter("OrganisationMember")
+            self.apps = enter("App")
+            self.members = enter("OrganisationMember")
             keys = enter("EnvironmentKey")
             keys.objects.filter.return_value.exists.return_value = self.has_key
             self.keys = keys
@@ -405,6 +475,10 @@ class TestSecretsOfOneFetch:
         scope = fetch.keys.objects.filter.call_args.kwargs
         assert scope["environment_id"] == "env-1"
         assert scope["deleted_at"] is None
+        # The viewer's own key, to an environment of the app they were checked for
+        assert scope["user"] is fetch.members.objects.get.return_value
+        assert scope["environment__app"] is fetch.apps.objects.get.return_value
+        assert scope["environment__deleted_at"] is None
 
     def test_the_viewer_needs_the_logs_permission(self):
         fetch = _FetchSecrets(can_read_logs=False)

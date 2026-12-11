@@ -177,10 +177,10 @@ export default function SecretLogs(props: { app: string }) {
   const loadMore = () => {
     if (loading || isFetchingMore) return
 
-    const before = logs.length > 0 ? logs[logs.length - 1].timestamp : null
+    const last = logs[logs.length - 1]
 
     fetchMore({
-      variables: { before },
+      variables: { before: last?.timestamp ?? null, beforeId: last?.id ?? null },
       updateQuery: (prev, { fetchMoreResult }) => {
         if (!fetchMoreResult?.secretLogs?.logs?.length) {
           return prev
@@ -250,34 +250,40 @@ export default function SecretLogs(props: { app: string }) {
     })
 
     const [secrets, setSecrets] = useState<ReadEventSecretType[] | null>(null)
+    const [decryptFailed, setDecryptFailed] = useState(false)
 
     useEffect(() => {
       const decryptKeys = async () => {
         const envKeyPair = envKeys.find((envKey) => envKey.envId === log.environment.id)
-        if (!envKeyPair) return
+        if (!envKeyPair) return setDecryptFailed(true)
 
         const { publicKey, privateKey } = envKeyPair.keys
         const fetched: ReadEventSecretType[] = data.secretReadEventSecrets ?? []
 
-        const decrypted = await Promise.all(
-          fetched.map(async (secret) => ({
-            ...secret,
-            key: secret.key ? await decryptAsymmetric(secret.key, privateKey, publicKey) : '',
-          }))
-        )
-        const name = (secret: ReadEventSecretType) => `${secret.path ?? ''}/${secret.key}`
-        setSecrets(
-          decrypted.sort(
-            (a, b) => Number(a.deleted) - Number(b.deleted) || name(a).localeCompare(name(b))
+        try {
+          const decrypted = await Promise.all(
+            fetched.map(async (secret) => ({
+              ...secret,
+              key: secret.key ? await decryptAsymmetric(secret.key, privateKey, publicKey) : '',
+            }))
           )
-        )
+          const name = (secret: ReadEventSecretType) => `${secret.path ?? ''}/${secret.key}`
+          setSecrets(
+            decrypted.sort(
+              (a, b) => Number(a.deleted) - Number(b.deleted) || name(a).localeCompare(name(b))
+            )
+          )
+        } catch {
+          setDecryptFailed(true)
+        }
       }
 
       if (data && envKeys.length > 0) decryptKeys()
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [data])
 
-    if (error) return <span className="text-red-500">Could not load the secrets.</span>
+    if (error || decryptFailed)
+      return <span className="font-sans text-red-500">Could not load the secrets.</span>
 
     if (loading || !secrets)
       return (
@@ -300,25 +306,33 @@ export default function SecretLogs(props: { app: string }) {
 
     return (
       <ul className="max-h-64 overflow-y-auto space-y-1 ph-no-capture">
-        {secrets.map((secret) => (
-          <li key={secret.id} className="flex items-center gap-2">
-            {secret.deleted ? (
-              <span className="font-sans text-neutral-500">Deleted secret</span>
-            ) : (
-              <Link
-                className="hover:text-emerald-500 transition ease"
-                href={appSecretsUrl(team, appId, {
-                  envId: log.environment.id,
-                  path: secret.path ?? '/',
-                  secretId: secret.id,
-                })}
-              >
-                {`${secret.path && secret.path !== '/' ? `${secret.path}/` : ''}${secret.key}`}
-              </Link>
-            )}
-            <span className="text-neutral-500">v{secret.version}</span>
-          </li>
-        ))}
+        {secrets.map((secret) => {
+          const name = `${secret.path && secret.path !== '/' ? `${secret.path}/` : ''}${secret.key}`
+          return (
+            <li key={secret.secretId} className="flex items-center gap-2">
+              {secret.deleted ? (
+                <>
+                  {secret.key && <span className="line-through">{name}</span>}
+                  <span className="font-sans text-neutral-500">
+                    {secret.key ? '(Deleted)' : 'Deleted secret'}
+                  </span>
+                </>
+              ) : (
+                <Link
+                  className="hover:text-emerald-500 transition ease"
+                  href={appSecretsUrl(team, appId, {
+                    envId: log.environment.id,
+                    path: secret.path ?? '/',
+                    secretId: secret.secretId,
+                  })}
+                >
+                  {name}
+                </Link>
+              )}
+              <span className="text-neutral-500">v{secret.version}</span>
+            </li>
+          )
+        })}
       </ul>
     )
   }
