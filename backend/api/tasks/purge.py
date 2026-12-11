@@ -229,8 +229,11 @@ def stop_syncs(environments):
 
 def delete_environment_secret_events(environments):
     """Delete the secret events in throttled batches per environment, ahead of
-    the cascade, which skips them. Returns False when the time budget runs out
+    the cascade, which skips them, and the read log, which no cascade reaches:
+    it has no foreign keys. Returns False when the time budget runs out
     first."""
+    from api.utils.secret_read_log import delete_environment_read_logs
+
     Environment = apps.get_model("api", "Environment")
     SecretEvent = apps.get_model("api", "SecretEvent")
 
@@ -247,6 +250,13 @@ def delete_environment_secret_events(environments):
         )
         if not finished:
             return False
+        if not delete_environment_read_logs(
+            environment_id,
+            batch_size=SECRET_EVENT_BATCH_SIZE,
+            sleep_ms=SECRET_EVENT_SLEEP_MS,
+            deadline=deadline,
+        ):
+            return False
     return True
 
 
@@ -256,6 +266,8 @@ def delete_late_secret_events(environments):
     `lock_environments` holds the rows: no more can then be written, and the
     cascade, which skips them, finds none left to fail on. Returns False when
     one is left: a row another transaction holds is skipped, not waited for."""
+    from api.utils.secret_read_log import delete_environment_read_logs
+
     Environment = apps.get_model("api", "Environment")
     SecretEvent = apps.get_model("api", "SecretEvent")
 
@@ -270,7 +282,29 @@ def delete_late_secret_events(environments):
         )
         if not finished:
             return False
+        # The read log too. Nothing would fail on a row left there: it has
+        # no foreign keys.
+        delete_environment_read_logs(
+            environment_id, batch_size=SECRET_EVENT_BATCH_SIZE, sleep_ms=0
+        )
     return True
+
+
+def delete_late_read_logs(environments):
+    """Delete the reads logged since the batched delete, by a request that
+    was already under way. For a purge that does not go through
+    `delete_late_secret_events`. A row left behind would fail nothing, and
+    stay as a read of an environment that no longer exists."""
+    from api.utils.secret_read_log import delete_environment_read_logs
+
+    Environment = apps.get_model("api", "Environment")
+
+    for environment_id in Environment.all_objects.filter(**environments).values_list(
+        "id", flat=True
+    ):
+        delete_environment_read_logs(
+            environment_id, batch_size=SECRET_EVENT_BATCH_SIZE, sleep_ms=0
+        )
 
 
 class EventlessCollector(Collector):

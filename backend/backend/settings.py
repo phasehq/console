@@ -491,6 +491,14 @@ try:
 except:
     APP_HOST = "self"
 
+# Secret reads are logged one row per fetch, in api_secretreadevent. Set to
+# "false" to log them as before, one SecretEvent row per secret. The logs page
+# and log streams read both, so this can change at any time.
+SECRET_READ_LOG_ENABLED = os.getenv("SECRET_READ_LOG_ENABLED", "True").lower() in (
+    "true",
+    "1",
+)
+
 
 PHASE_LICENSE = check_license(get_secret("PHASE_LICENSE_OFFLINE"))
 
