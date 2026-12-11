@@ -8,12 +8,15 @@ import django_rq
 from api.management.commands import rqworker
 
 
-def _start(command, init_session_purge=None):
+def _start(command, init_session_purge=None, init_log_partitions=None):
     with patch.object(rqworker.multiprocessing, "Process") as process, patch.object(
         rqworker, "wait", side_effect=KeyboardInterrupt
     ), patch.object(command, "bootstrap_log_stream_schedule"), patch(
         "api.tasks.sessions.init_expired_session_purge",
         init_session_purge or MagicMock(),
+    ), patch(
+        "api.tasks.log_partitions.init_log_partition_maintenance",
+        init_log_partitions or MagicMock(),
     ):
         command.handle(queue="default", num_workers=1)
     return process
@@ -97,4 +100,22 @@ def test_a_failed_session_purge_registration_does_not_stop_the_workers():
         process = _start(command, init_session_purge=init)
 
     init.assert_called_once_with()
+    assert process.return_value.start.called
+
+
+def test_registers_log_partition_maintenance_at_startup():
+    init = MagicMock()
+    with patch.object(rqworker.Command, "bootstrap_org_deletion_schedule"):
+        _start(rqworker.Command(), init_log_partitions=init)
+
+    init.assert_called_once_with()
+
+
+def test_a_failed_partition_registration_does_not_stop_the_workers():
+    with patch.object(rqworker.Command, "bootstrap_org_deletion_schedule"):
+        process = _start(
+            rqworker.Command(),
+            init_log_partitions=MagicMock(side_effect=ConnectionError("Redis is down")),
+        )
+
     assert process.return_value.start.called

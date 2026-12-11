@@ -1,0 +1,44 @@
+"""A recurring job creates the partitions of upcoming windows, so a write
+finds its partition there."""
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from api.tasks import log_partitions as jobs
+from api.tasks import recurring
+
+
+def test_it_is_scheduled_every_six_hours_on_the_maintenance_queue():
+    scheduler = MagicMock()
+    scheduler.__contains__.return_value = False
+    with patch.object(recurring.django_rq, "get_scheduler", return_value=scheduler):
+        jobs.init_log_partition_maintenance()
+
+    kwargs = scheduler.schedule.call_args.kwargs
+    assert kwargs["id"] == jobs.MAINTENANCE_JOB_ID
+    assert kwargs["func"] == jobs.create_upcoming_partitions
+    assert kwargs["interval"] == 6 * 60 * 60
+    assert kwargs["queue_name"] == "maintenance"
+    # rq refuses ":" in a job id
+    assert ":" not in jobs.MAINTENANCE_JOB_ID
+
+
+def test_it_creates_partitions_for_every_group():
+    groups = (("events", "sets"), ("audit",))
+    with patch.object(jobs, "PARTITIONED_GROUPS", groups), patch.object(
+        jobs, "ensure_partitions", return_value=[]
+    ) as ensure:
+        jobs.create_upcoming_partitions()
+
+    assert [call.args[0] for call in ensure.call_args_list] == list(groups)
+
+
+def test_one_group_failing_does_not_stop_the_others():
+    first = (SimpleNamespace(name="api_secretreadevent"),)
+    second = (SimpleNamespace(name="api_auditevent"),)
+    with patch.object(jobs, "PARTITIONED_GROUPS", (first, second)), patch.object(
+        jobs, "ensure_partitions", side_effect=[RuntimeError("lock timeout"), ["leaf"]]
+    ) as ensure:
+        jobs.create_upcoming_partitions()
+
+    assert ensure.call_count == 2
