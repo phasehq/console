@@ -12,8 +12,7 @@ delivery history — follows automatically from the registry entry.
 Cursors are ``{"ts": "<iso8601>", "id": "<pk>"}`` pairs. Events are totally
 ordered by ``(timestamp, id)``; the id tiebreak makes pagination stable when
 multiple events share a timestamp (ids are uuid strings, so intra-timestamp
-order is arbitrary but consistent; a source whose ids are numbers overrides
-``_cursor_id``).
+order is arbitrary but consistent).
 """
 
 from datetime import timedelta
@@ -50,7 +49,6 @@ class LogSource:
         raise NotImplementedError
 
     def _cursor_id(self, cursor):
-        """The id to resume after, as the event model's key compares it."""
         return cursor.get("id") or ""
 
     def _cursor_filter(self, cursor):
@@ -156,18 +154,12 @@ class SecretEventLogSource(LogSource):
 
 
 class SecretReadLogSource(LogSource):
-    """Fetches of secrets, one event each however many secrets came back.
-    Reads logged per secret (before the read log, or as its fallback) are
-    SecretEvent rows and ship from the source above."""
-
     id = "secret_reads"
     name = "App secret reads"
     description = "One event for each fetch of secrets, across all apps."
 
     def _queryset(self, organisation):
         SecretReadEvent = apps.get_model("api", "SecretReadEvent")
-        # The table has no foreign keys. An actor deleted since is None here,
-        # and an event whose environment is gone is left out by the join.
         return SecretReadEvent.objects.filter(
             environment__app__organisation=organisation
         ).select_related(
@@ -180,7 +172,7 @@ class SecretReadLogSource(LogSource):
         )
 
     def _cursor_id(self, cursor):
-        # A number, and a stream that has shipped none yet has "" stored
+        # A new stream's cursor has "" for an id
         return int(cursor.get("id") or 0)
 
     def fetch(self, organisation, cursor, limit):
@@ -192,7 +184,6 @@ class SecretReadLogSource(LogSource):
         )
 
     def _with_secrets(self, events):
-        """Attach the ids each fetch returned, in one query for the chunk."""
         from api.utils.secret_read_log import read_sets, set_key
 
         sets = read_sets(events)

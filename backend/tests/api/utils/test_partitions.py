@@ -1,8 +1,4 @@
-"""Partitioned log tables: which window a row falls in, how a leaf is created
-and dropped without blocking the table, and which leaves count as expired.
-
-The statements themselves were proven by hand on Postgres 14 and 15; no
-database runs here, so these pin their text and their order."""
+"""Partitioned log tables: windows, leaf creation and dropping, expiry."""
 
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -66,7 +62,6 @@ class TestWindows:
         )
 
     def test_a_week_starts_on_monday(self):
-        # 11 December 2026 is a Friday
         assert partitions.window(WEEK, date(2026, 12, 11)) == (
             date(2026, 12, 7),
             date(2026, 12, 14),
@@ -84,7 +79,6 @@ class TestWindows:
         assert partitions.window(MONTH, day) == (start, end)
 
     def test_the_day_is_taken_in_utc(self):
-        # Still the 11th in UTC, already the 12th in Kolkata
         ist = timezone(timedelta(hours=5, minutes=30))
         late = datetime(2026, 12, 12, 1, 0, tzinfo=ist)
         with _host("cloud"):
@@ -128,7 +122,6 @@ class TestStatements:
         )
 
     def test_a_leaf_is_created_on_its_own_and_then_attached(self):
-        # CREATE TABLE ... PARTITION OF would lock the parent against reads
         create, attach = partitions.leaf_sql(
             SECRET_READ_EVENTS, "FR", date(2026, 12, 11), date(2026, 12, 12), _quote
         )
@@ -137,7 +130,6 @@ class TestStatements:
             '(LIKE "api_secretreadevent_fr" INCLUDING DEFAULTS INCLUDING CONSTRAINTS)'
         )
         assert "PARTITION OF" not in create
-        # Bounds are explicitly UTC, whatever the session's time zone
         assert attach == (
             'ALTER TABLE "api_secretreadevent_fr" ATTACH PARTITION '
             '"api_secretreadevent_fr_20261211" FOR VALUES '
@@ -219,7 +211,6 @@ class TestEnsureLeaves:
         )
 
     def test_a_window_another_size_of_leaf_covers_creates_nothing(self):
-        # A monthly leaf made while self-hosted, then a daily one asked for
         def execute(statement, *args):
             if "ATTACH PARTITION" in statement:
                 raise _db_error(ProgrammingError, "42P17")
@@ -307,14 +298,12 @@ class TestLeaves:
     @pytest.mark.parametrize(
         "bounds",
         [
-            # Printed by a session that is not in UTC
             "FOR VALUES FROM ('2026-12-10 05:30:00+05:30') TO ('2026-12-11 05:30:00+05:30')",
             "DEFAULT",
             None,
         ],
     )
     def test_a_leaf_whose_bounds_cant_be_read_is_left_out(self, bounds):
-        # Left out, so nothing decides to drop it
         rows = [("api_secretreadevent_fr_x", "api_secretreadevent_fr", bounds, False)]
         with _connection(fetchall=rows):
             assert partitions.leaves(SECRET_READ_EVENTS) == []
@@ -342,7 +331,6 @@ class TestExpiry:
         assert self._expired(_leaf("FR", date(2026, 12, 8), date(2026, 12, 9)), {"FR": 1})
 
     def test_never_the_current_window_or_the_one_before_it(self):
-        # Whatever the retention says
         today = _leaf("FR", date(2026, 12, 11), date(2026, 12, 12))
         yesterday = _leaf("FR", date(2026, 12, 10), date(2026, 12, 11))
         assert not self._expired(today, {"FR": 0})
@@ -350,7 +338,6 @@ class TestExpiry:
         assert self._expired(_leaf("FR", date(2026, 12, 9), date(2026, 12, 10)), {"FR": 0})
 
     def test_the_whole_window_must_be_past_retention(self):
-        # A week that ended 26 days ago still holds rows younger than 30 days
         ended_26_days_ago = _leaf("PR", date(2026, 11, 9), date(2026, 11, 16))
         ended_33_days_ago = _leaf("PR", date(2026, 11, 2), date(2026, 11, 9))
         assert not self._expired(ended_26_days_ago, {"PR": 30})
@@ -385,7 +372,6 @@ class TestDropLeaf:
         assert _statements(cursor)[1].endswith("FINALIZE")
 
     def test_a_detach_that_times_out_drops_nothing(self):
-        # Waiting on a long-running reader. The leaf stays pending.
         def execute(statement, *args):
             if "DETACH PARTITION" in statement:
                 raise _db_error(ProgrammingError, "55P03")
@@ -398,7 +384,6 @@ class TestDropLeaf:
         assert statements[-1] == "RESET lock_timeout"
 
     def test_refuses_inside_a_transaction(self):
-        # DETACH ... CONCURRENTLY can't run in one
         with _connection(in_atomic_block=True) as cursor, pytest.raises(RuntimeError):
             partitions.drop_leaf(self.leaf)
 

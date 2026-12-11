@@ -72,7 +72,6 @@ def test_logs_the_secrets_that_were_found_in_one_call():
     result = read(["s-prod", "s-gone", "s-dev", "s-prod"])
 
     assert result.ok is True
-    # An id that matches nothing is skipped. The read log counts a repeat once.
     assert read.logged() == ["s-prod", "s-dev", "s-prod"]
     read.log.assert_called_once()
     secrets, member, token = read.log.call_args.args[:3]

@@ -493,13 +493,10 @@ class Query(graphene.ObjectType):
         member_id=graphene.ID(),
         member_type=MemberType(),
         environment_id=graphene.ID(),
-        # The timestamp of the last entry of the page before: the next page
-        # is what is older. `end` is in milliseconds, and entries written
-        # together share one.
+        # Timestamp of the last entry shown: the next page is what is older
         before=graphene.DateTime(),
     )
 
-    # The secrets one fetch in `secret_logs` returned
     secret_read_event_secrets = graphene.List(
         graphene.NonNull(ReadEventSecretType),
         app_id=graphene.ID(required=True),
@@ -1455,7 +1452,7 @@ class Query(graphene.ObjectType):
             elif member_type == MemberType.SERVICE:
                 base_filter["service_account_id"] = member_id
 
-        # Per-env small scans: each walks its environment's index in order
+        # Per-env small scans + merge
         per_env_qs = [
             SecretEvent.objects.filter(environment_id=env_id, **base_filter)
             .select_related("secret")
@@ -1469,8 +1466,7 @@ class Query(graphene.ObjectType):
         count_qs = SecretEvent.objects.filter(environment_id__in=env_ids, **base_filter)
         count = get_approximate_count(count_qs)
 
-        # Reads are logged per fetch in their own table. SecretEvent still
-        # holds the reads from before that, so the page shows both.
+        # Reads logged per fetch
         if not event_types or SecretEvent.READ in event_types:
             read_filter = {
                 key: value
@@ -1520,7 +1516,6 @@ class Query(graphene.ObjectType):
     def resolve_secret_read_event_secrets(root, info, app_id, environment_id, log_id):
         user = info.context.user
 
-        # The same checks as the list the entry was taken from
         if not user_can_access_app(user.userId, app_id):
             raise GraphQLError("You don't have access to this app")
 
@@ -1544,7 +1539,6 @@ class Query(graphene.ObjectType):
         if parts is None:
             return []
         timestamp, row_id = parts
-        # By the table's primary key: one index probe per plan partition
         event = SecretReadEvent.objects.filter(
             environment_id=environment_id, timestamp=timestamp, id=row_id
         ).first()

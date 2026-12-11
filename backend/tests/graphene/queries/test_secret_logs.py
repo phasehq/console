@@ -1,6 +1,4 @@
-"""The logs page lists SecretEvent rows and fetches from the read log as one
-list, newest first. A fetch of several secrets is one entry with a count;
-its secrets are loaded when the entry is opened."""
+"""The logs list merges SecretEvent rows and fetches from the read log."""
 
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
@@ -18,8 +16,6 @@ from backend.schema import Query, schema
 _M = "backend.schema"
 _NOW = datetime(2026, 12, 11, 10, 30, tzinfo=timezone.utc)
 
-# The logs query as the frontend of v2.85.0 sends it. A browser tab that was
-# open through the deploy keeps sending this, so it has to stay valid.
 V2_85_QUERY = """
 query GetAppSecretsLogs($appId: ID!, $start: BigInt, $end: BigInt, $eventTypes: [String],
     $memberId: ID, $memberType: MemberType, $environmentId: ID) {
@@ -101,7 +97,6 @@ class TestReadLogEntry:
         assert entry.service_token is None
 
     def test_an_actor_whose_row_is_gone_is_a_deleted_actor(self):
-        # No foreign key nulls the id, as SET_NULL does on SecretEvent
         member_gone = ReadLogEntry(_read_event(user_id="member-1", user=None))
         account_gone = ReadLogEntry(_read_event(service_account_id="sa-1"))
         member_there = ReadLogEntry(
@@ -195,7 +190,6 @@ class TestEntryResolvers:
         assert SecretLogEntryType.resolve_value(row, self.info) == "ph:v1:value"
         assert SecretLogEntryType.resolve_user(row, self.info) == "member"
         assert SecretLogEntryType.resolve_actor_deleted(row, self.info) is False
-        # A row per secret
         assert SecretLogEntryType.resolve_secret_count(row, self.info) == 1
 
     def test_members_are_withheld_from_a_viewer_who_may_not_see_them(self):
@@ -231,7 +225,6 @@ class TestReadEventSecrets:
 
         assert [(s.id, s.key, s.path, s.version, s.deleted) for s in found] == [
             ("s-1", "ph:v1:then-1", "/", 3, False),
-            # No write event of that version left: the current key
             ("s-2", "ph:v1:now-2", "/api", 1, False),
         ]
 
@@ -257,7 +250,6 @@ class _Logs:
         self.can_read_logs = can_read_logs
 
     def _query(self, rows):
-        # filter(...).select_related(...).order_by(...)[:25], once per environment
         model = MagicMock()
         per_env = iter([rows] + [[]] * 10)
         page = model.objects.filter.return_value.select_related.return_value
@@ -320,12 +312,9 @@ class TestResolveSecretLogs:
         assert [f["environment_id"] for f in filters[:2]] == ["env-1", "env-2"]
         assert filters[0]["timestamp__gte"] == datetime.fromtimestamp(1, tz=timezone.utc)
         assert filters[0]["timestamp__lte"] == datetime.fromtimestamp(2, tz=timezone.utc)
-        # The read log has no event type column
         assert "event_type__in" not in filters[0]
 
     def test_the_next_page_is_what_is_older_than_the_last_entry_shown(self):
-        # To the microsecond. Paging by `end`, which is in milliseconds, skips
-        # the entries that share the last one's millisecond.
         last_shown = _NOW.replace(microsecond=442865)
         logs = _Logs()
         logs(before=last_shown)

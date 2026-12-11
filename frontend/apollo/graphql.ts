@@ -4060,12 +4060,7 @@ export type SecretInput = {
   value: Scalars['String']['input'];
 };
 
-/**
- * A line of an app's secret logs: a SecretEvent row (a create, update or
- * delete, or a read logged per secret), or a fetch from the read log
- * (ReadLogEntry), which can cover many secrets. Field for field what
- * SecretEventType gives the logs page, plus the count.
- */
+/** An entry of an app's secret logs: a SecretEvent, or a ReadLogEntry. */
 export type SecretLogEntryType = {
   __typename?: 'SecretLogEntryType';
   actorDeleted?: Maybe<Scalars['Boolean']['output']>;

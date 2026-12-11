@@ -1,17 +1,5 @@
-"""Reads of secrets, logged one row per fetch.
-
-A fetch writes one `SecretReadEvent` per environment it touched. The secrets
-it returned are not copied onto that row: their ids and versions go to
-`api_secretreadset` once per environment and UTC day, under a digest of the
-list, and every fetch that returned the same list points at that one row.
-
-Both tables are partitioned by retention class and time with the same
-bounds (see `api.utils.partitions`), so a window's events and sets expire
-together when their leaves are dropped.
-
-Create, update and delete events are not logged here. They are a secret's
-history and stay in `SecretEvent`.
-"""
+"""Secret reads, logged as one event per fetch. The ids and versions a fetch
+returned are stored once per environment and day in `api_secretreadset`."""
 
 import hashlib
 import logging
@@ -46,17 +34,14 @@ SETS_TABLE = "api_secretreadset"
 
 DELETE_BATCH_SIZE = 10_000
 
-# The sets this process has stored, so a client fetching the same list over
-# and over costs one insert per fetch and not two. Keyed by the set's primary
-# key, added only once its transaction has committed.
+# Primary keys of the sets this process has already stored
 _STORED_SETS_MAX = 20_000
 _stored_sets = OrderedDict()
 
 
 def _plan_sql():
-    # KEY SHARE on the environment, as a foreign key check would take: a
-    # purge locks the environment before its final delete, so it waits for
-    # this write, and this write finds no row once the purge has committed.
+    # KEY SHARE, as a foreign key check takes: a purge of the environment
+    # waits for this write
     return (
         f"SELECT o.plan FROM {Environment._meta.db_table} e "
         f"JOIN {App._meta.db_table} a ON a.id = e.app_id "
@@ -74,7 +59,6 @@ _INSERT_SET = (
 
 
 def _is_canonical_uuid(value):
-    # An object just created holds its id as a UUID; one loaded, as text
     try:
         return str(uuid.UUID(str(value))) == str(value)
     except ValueError:
@@ -82,9 +66,7 @@ def _is_canonical_uuid(value):
 
 
 def read_set(secrets):
-    """What a fetch returned, as stored: the secret ids sorted, the version
-    of each in the same order, and the digest that identifies the list. A
-    secret sent twice counts once."""
+    """(sorted secret ids, their versions, digest of the pairs)"""
     pairs = sorted({str(secret.id): secret.version for secret in secrets}.items())
     text = "\n".join(f"{secret_id}:{version}" for secret_id, version in pairs)
     return (
@@ -102,16 +84,13 @@ def _remember(key):
 
 
 def _write(environment_id, secrets, actor, now, written):
-    """Store the set, unless stored already, and the event, together. Fills
-    `written` with the retention class as soon as it is known, so a caller
-    whose write failed for want of a partition knows which to create."""
     secret_ids, versions, digest = read_set(secrets)
     with transaction.atomic():
         with connection.cursor() as cursor:
             cursor.execute(_plan_sql(), [environment_id])
             row = cursor.fetchone()
             if row is None:
-                # The environment was deleted while the request ran
+                # Environment deleted meanwhile
                 return
             retention_class = written["retention_class"] = row[0]
             key = (environment_id, digest, utc_date(now), retention_class)
@@ -125,7 +104,7 @@ def _write(environment_id, secrets, actor, now, written):
             retention_class=retention_class,
             **actor,
         )
-    # Only now: a rolled-back insert must not be remembered as stored
+    # After the commit, so a rolled-back insert isn't remembered
     _remember(key)
 
 
@@ -135,14 +114,11 @@ def _log_fetch(environment_id, secrets, actor, now):
         _write(environment_id, secrets, actor, now, written)
         return
     except IntegrityError as error:
-        # Inside a caller's transaction the new leaf would hold its locks
-        # until that transaction ends, so leave it to the fallback.
         if connection.in_atomic_block or not is_missing_partition(
             error, SECRET_READ_TABLES
         ):
             raise
 
-    # The worker creates leaves ahead of time; this is for when it hasn't.
     retention_class = written["retention_class"]
     start, end = window_of(retention_class, now)
     created = ensure_leaves(SECRET_READ_TABLES, retention_class, start, end)
@@ -159,13 +135,8 @@ def log_secret_read(
     ip_address=None,
     user_agent=None,
 ):
-    """Record that `secrets` were returned to the caller: one event per
-    environment they belong to.
-
-    If the read log can't be written, the read is logged as it was before,
-    one `SecretEvent` per secret. If that fails too it raises, and the
-    request with it: a read is never served unlogged.
-    """
+    """Log one read event per environment the secrets belong to. Falls back
+    to one SecretEvent per secret if the read log can't be written."""
     secrets = list(secrets)
     if not secrets:
         return
@@ -189,7 +160,6 @@ def log_secret_read(
         "ip_address": ip_address,
         "user_agent": user_agent,
     }
-    # One timestamp for the whole request
     now = timezone.now()
 
     by_environment = {}
@@ -197,7 +167,7 @@ def log_secret_read(
         by_environment.setdefault(str(secret.environment_id), []).append(secret)
 
     for environment_id, fetched in by_environment.items():
-        # The set stores ids as uuid. Every id the server generates is one.
+        # The set stores ids as uuid
         if not all(_is_canonical_uuid(secret.id) for secret in fetched):
             log_per_secret(fetched)
             continue
@@ -216,10 +186,8 @@ EVENT_REF_PREFIX = "re"
 
 
 def event_ref(event):
-    """The id an event is known by outside the database: on the logs page
-    and in log streams. It carries the timestamp because the row is found
-    again through its primary key (environment, timestamp, id); `id` alone
-    would search every partition."""
+    """The event's id on the logs page and in log streams. Carries the
+    timestamp, which the primary key lookup needs."""
     microseconds = (
         int(event.timestamp.timestamp()) * 1_000_000 + event.timestamp.microsecond
     )
@@ -250,14 +218,13 @@ def set_key(event):
 
 
 def read_sets(events):
-    """The secrets each event's fetch returned: {set_key(event): (secret ids,
-    versions)}. An event whose set is gone has no entry."""
+    """{set_key(event): (secret ids, versions)} for the events' sets."""
     keys = list({set_key(event) for event in events})
     if not keys:
         return {}
     one = "(environment_id = %s AND digest = %s AND bucket = %s AND retention_class = %s)"
     with connection.cursor() as cursor:
-        # Spelled out per key, so each prunes to its own partition
+        # One clause per key, so each prunes to its partition
         cursor.execute(
             "SELECT environment_id, digest, bucket, retention_class, "
             f"secret_ids::text[], versions FROM {SETS_TABLE} WHERE "
@@ -273,14 +240,13 @@ def read_sets(events):
 def delete_environment_read_logs(
     environment_id, *, batch_size=DELETE_BATCH_SIZE, sleep_ms=0, deadline=None
 ):
-    """Delete an environment's read events and sets, events first, in short
-    transactions. Stops before the next batch once `deadline` (a
-    `time.monotonic()` value) has passed. Returns True when none are left."""
+    """Delete an environment's read events, in batches, then its sets. Stops
+    once `deadline` (a `time.monotonic()` value) has passed. Returns True
+    when none are left."""
     while True:
         if deadline is not None and time.monotonic() >= deadline:
             return False
         with connection.cursor() as cursor:
-            # By primary key, oldest first
             cursor.execute(
                 f"DELETE FROM {EVENTS_TABLE} e USING ("
                 f'  SELECT "timestamp", id, retention_class FROM {EVENTS_TABLE} '
@@ -297,7 +263,6 @@ def delete_environment_read_logs(
             time.sleep(sleep_ms / 1000.0)
 
     with connection.cursor() as cursor:
-        # A set per distinct list and day: few rows next to the events
         cursor.execute(
             f"DELETE FROM {SETS_TABLE} WHERE environment_id = %s", [environment_id]
         )
@@ -305,8 +270,8 @@ def delete_environment_read_logs(
 
 
 def keeps_longer(plan, retention_class, retain_days):
-    """Whether `plan` keeps reads longer than `retention_class` does.
-    `retain_days` maps a class to its days; None, or no entry, is forever."""
+    """Whether `plan` keeps reads longer than `retention_class`. In
+    `retain_days`, None or a missing class is forever."""
     if plan not in RETENTION_CLASSES or plan == retention_class:
         return False
     kept = retain_days.get(retention_class)
@@ -317,10 +282,8 @@ def keeps_longer(plan, retention_class, retain_days):
 
 
 def upgraded_reads(leaf, retain_days):
-    """The reads in an event leaf whose organisation has since moved to a
-    plan that keeps them longer: {plan: {environment id: rows}}. A row keeps
-    the class it was written under, so without `rescue_upgraded_reads` these
-    would go when the leaf is dropped."""
+    """Reads in an event leaf whose organisation is now on a plan that keeps
+    them longer: {plan: {environment id: rows}}."""
     with connection.cursor() as cursor:
         cursor.execute(
             f"SELECT o.plan, e.environment_id, count(*) "
@@ -339,9 +302,8 @@ def upgraded_reads(leaf, retain_days):
 
 
 def rescue_upgraded_reads(leaf, upgraded, retain_days, now=None):
-    """Move the reads `upgraded_reads` found out of a leaf that is about to
-    be dropped, into the partitions of the plan their organisation is on
-    now. Returns the number of events moved."""
+    """Move the reads `upgraded_reads` found into their organisation's
+    current plan's partitions. Returns the number of events moved."""
     now = now or timezone.now()
     events, sets = SECRET_READ_TABLES
     moved = 0
@@ -351,13 +313,12 @@ def rescue_upgraded_reads(leaf, upgraded, retain_days, now=None):
         for start, end in windows_between(plan, leaf.start, last_day):
             target = Leaf(events, plan, events.leaf_name(plan, start), start, end)
             if is_expired(target, now, retain_days):
-                # Too old for the new plan as well
                 continue
             ensure_leaves(SECRET_READ_TABLES, plan, start, end)
             first, after = max(start, leaf.start), min(end, leaf.end)
             with transaction.atomic():
                 with connection.cursor() as cursor:
-                    # Sets first, so a moved event never lacks its set
+                    # Sets before the events that point at them
                     cursor.execute(
                         f"INSERT INTO {SETS_TABLE} (environment_id, digest, "
                         "bucket, retention_class, secret_ids, versions) "
@@ -367,7 +328,6 @@ def rescue_upgraded_reads(leaf, upgraded, retain_days, now=None):
                         "AND environment_id = ANY(%s) ON CONFLICT DO NOTHING",
                         [plan, leaf.retention_class, first, after, environment_ids],
                     )
-                    # Changing the class moves the row to that class's leaf
                     cursor.execute(
                         f"UPDATE {EVENTS_TABLE} SET retention_class = %s "
                         'WHERE retention_class = %s AND "timestamp" >= %s '

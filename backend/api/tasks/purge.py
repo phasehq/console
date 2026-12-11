@@ -229,9 +229,8 @@ def stop_syncs(environments):
 
 def delete_environment_secret_events(environments):
     """Delete the secret events in throttled batches per environment, ahead of
-    the cascade, which skips them, and the read log, which no cascade reaches:
-    it has no foreign keys. Returns False when the time budget runs out
-    first."""
+    the cascade, which skips them, and the read log, which no cascade reaches.
+    Returns False when the time budget runs out first."""
     from api.utils.secret_read_log import delete_environment_read_logs
 
     Environment = apps.get_model("api", "Environment")
@@ -282,8 +281,6 @@ def delete_late_secret_events(environments):
         )
         if not finished:
             return False
-        # The read log too. Nothing would fail on a row left there: it has
-        # no foreign keys.
         delete_environment_read_logs(
             environment_id, batch_size=SECRET_EVENT_BATCH_SIZE, sleep_ms=0
         )
@@ -292,9 +289,7 @@ def delete_late_secret_events(environments):
 
 def delete_late_read_logs(environments):
     """Delete the reads logged since the batched delete, by a request that
-    was already under way. For a purge that does not go through
-    `delete_late_secret_events`. A row left behind would fail nothing, and
-    stay as a read of an environment that no longer exists."""
+    was already under way."""
     from api.utils.secret_read_log import delete_environment_read_logs
 
     Environment = apps.get_model("api", "Environment")

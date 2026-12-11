@@ -729,7 +729,6 @@ class TestDeleteSecretEvents:
     read_logs_finished = None
 
     def test_the_read_log_is_deleted_too_under_the_same_deadline(self):
-        # No cascade reaches it: it has no foreign keys
         _, delete, _, _ = self._run(finished=[True, True])
 
         assert [c.args for c in self.delete_read_logs.call_args_list] == [

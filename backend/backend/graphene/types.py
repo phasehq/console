@@ -636,10 +636,8 @@ class SecretEventType(DjangoObjectType):
 
 
 class ReadLogEntry:
-    """A fetch from the read log, for the logs list it shares with
-    SecretEvent rows. A fetch of one secret carries that secret, so it reads
-    like the per-secret row it used to be. A fetch of several carries only
-    their count: `read_event_secrets` loads the list when it is asked for."""
+    """A SecretReadEvent, shaped like the SecretEvent rows it is listed with.
+    Carries its secret only when the fetch returned exactly one."""
 
     event_type = SecretEvent.READ
     key = ""
@@ -658,7 +656,7 @@ class ReadLogEntry:
         self.user = event.user
         self.service_account = event.service_account
         self.service_account_token = event.service_account_token
-        # No foreign keys: an actor deleted since is an id with no row
+        # An id with no row: the actor was deleted
         self.actor_deleted = (event.user_id is not None and event.user is None) or (
             event.service_account_id is not None and event.service_account is None
         )
@@ -670,7 +668,7 @@ class ReadLogEntry:
 
 def read_log_entries(events):
     """ReadLogEntry for each read event, with the secret of every
-    single-secret fetch attached, in three queries however many there are."""
+    single-secret fetch attached."""
     entries = [ReadLogEntry(event) for event in events]
     single = [entry for entry in entries if entry.secret_count == 1]
     if single:
@@ -683,7 +681,6 @@ def read_log_entries(events):
             [entry.secret_id for entry in single if entry.secret_id]
         )
         for entry in single:
-            # None if the secret has been hard-deleted since
             entry.secret = secrets.get(entry.secret_id)
             if entry.secret is not None:
                 entry.path = entry.secret.path
@@ -691,8 +688,8 @@ def read_log_entries(events):
 
 
 def read_event_secrets(event):
-    """The secrets a fetch returned, each with the key it had at the version
-    that was read. None if the list is no longer stored."""
+    """The secrets a fetch returned, each with its key at the version read.
+    None if the list is no longer stored."""
     stored = read_sets([event]).get(set_key(event))
     if stored is None:
         return None
@@ -712,11 +709,9 @@ def read_event_secrets(event):
             ReadEventSecretType(
                 id=read.secret_id,
                 version=read.version,
-                # The key at that version, else the current one
                 key=getattr(read, "_key_when_read", None)
                 or (secret.key if secret is not None else ""),
                 path=secret.path if secret is not None else None,
-                # Hard-deleted: only the id is left
                 deleted=secret is None,
             )
         )
@@ -739,13 +734,9 @@ def _secret_event_type_enum():
 
 
 class SecretLogEntryType(ObjectType):
-    """A line of an app's secret logs: a SecretEvent row (a create, update or
-    delete, or a read logged per secret), or a fetch from the read log
-    (ReadLogEntry), which can cover many secrets. Field for field what
-    SecretEventType gives the logs page, plus the count."""
+    """An entry of an app's secret logs: a SecretEvent, or a ReadLogEntry."""
 
     id = graphene.String(required=True)
-    # Null when the entry covers several secrets, or its secret is gone
     secret = graphene.Field(lambda: SecretType)
     environment = graphene.Field(lambda: EnvironmentType, required=True)
     path = graphene.String()
@@ -753,7 +744,6 @@ class SecretLogEntryType(ObjectType):
     service_token = graphene.Field(lambda: LegacyServiceTokenActorType)
     service_account = graphene.Field(lambda: ServiceAccountType)
     service_account_token = graphene.Field(lambda: ServiceAccountTokenType)
-    # Empty when the entry covers several secrets
     key = graphene.String(required=True)
     value = graphene.String(required=True)
     version = graphene.Int()
@@ -763,7 +753,6 @@ class SecretLogEntryType(ObjectType):
     ip_address = graphene.String()
     user_agent = graphene.String()
     actor_deleted = graphene.Boolean()
-    # How many secrets the entry covers. 1 for a SecretEvent row.
     secret_count = graphene.Int(required=True)
 
     def resolve_key(self, info):

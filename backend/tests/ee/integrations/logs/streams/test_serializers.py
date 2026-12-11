@@ -214,7 +214,6 @@ def test_secret_envelope_root_path_omitted_from_description():
     )
 
 
-# --- A fetch of secrets, from the read log ---
 
 from ee.integrations.logs.streams import serializers  # noqa: E402
 from ee.integrations.logs.streams.serializers import (  # noqa: E402
@@ -252,8 +251,6 @@ def _read_event(**overrides):
 def test_a_fetch_is_one_read_event_listing_its_secrets():
     envelope = secret_read_event_to_envelope(_read_event(), _org())
 
-    # The same category and type as a read logged per secret, so a query on
-    # either still finds both
     assert envelope["event"]["category"] == "secrets"
     assert envelope["event"]["type"] == "read"
     assert envelope["schema_version"] == 1
@@ -312,7 +309,6 @@ def test_a_fetch_by_a_member_carries_the_user_block():
 
 
 def test_an_actor_deleted_since_ships_by_id():
-    # The read log has no foreign keys: the id stays, the row is gone
     envelope = secret_read_event_to_envelope(
         _read_event(service_account=None, service_account_token=None), _org()
     )

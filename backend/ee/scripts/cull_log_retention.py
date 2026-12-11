@@ -6,18 +6,10 @@ Cloud-only operational script: cull secret read logs per plan tier.
   Pro orgs    →  retain 90 days
   Enterprise  →  skipped, unless --enterprise-retain-days is given
 
-Reads are kept in two places, and one run covers both with the same
-retention:
-
-  1. SecretEvent READ rows, written before reads were logged per fetch (or
-     since, as a fallback). Deleted per organisation, in batches.
-  2. The read log (api_secretreadevent, api_secretreadset), partitioned by
-     plan and time. A partition is dropped once all of it is older than its
-     plan's retention. Never the current window or the one before it.
-
-A read stays in the partition of the plan it was logged under. Before a
-partition is dropped, the reads of organisations that have since moved to a
-plan with longer retention are moved to that plan's partitions.
+One run culls both stores of reads with the same retention: SecretEvent READ
+rows, deleted per organisation in batches, and the read log's expired
+partitions, which are dropped. Before a partition is dropped, the reads of
+organisations now on a plan with longer retention are moved to that plan's.
 
 Usage (run from /app inside the container):
     python ee/scripts/cull_log_retention.py                  # discover only
@@ -171,7 +163,7 @@ def retain_days(args):
 
 
 def selected_plans(args):
-    """The plans this run culls: those --plan names that have a retention."""
+    """The plans --plan names that have a retention."""
     retain = retain_days(args)
     return [plan for plan in PLANS[args.plan] if retain[plan] is not None]
 
@@ -184,8 +176,6 @@ def select_orgs(args):
 
 
 def retention_for(org, args):
-    # None for a plan with no retention: select_orgs leaves those out, but an
-    # org that slips through is still never culled.
     return retain_days(args).get(org.plan)
 
 
@@ -294,10 +284,8 @@ def apply_purge(orgs, args):
 
 
 def expired_partitions(args, now):
-    """The read log's expired partitions, oldest first, as (event leaf, set
-    leaf) pairs for the same plan and window. Either may be None: a run that
-    was interrupted can have dropped one of the two. A leaf whose detach was
-    begun and not finished is always included."""
+    """The read log's expired partitions as (event leaf, set leaf) pairs per
+    window. Either may be None, after an interrupted run."""
     retain = {plan: retain_days(args)[plan] for plan in selected_plans(args)}
 
     def expired(table):
@@ -325,8 +313,6 @@ def _size(leaf):
 
 
 def _upgraded(event_leaf, args):
-    # A leaf whose detach has begun is no longer read through its table, and
-    # was looked at by the run that began it.
     if event_leaf is None or event_leaf.detach_pending:
         return {}
     return upgraded_reads(event_leaf, retain_days(args))
@@ -371,7 +357,7 @@ def drop_partitions(pairs, args):
                         f"{', '.join(PLAN_LABEL[plan] for plan in upgraded)}",
                         flush=True,
                     )
-                # Events first: an event may never outlive its set
+                # Events before the sets they point at
                 for leaf in (event_leaf, set_leaf):
                     if leaf is None:
                         continue
@@ -390,13 +376,11 @@ def drop_partitions(pairs, args):
         release_drop_lock()
     print(f"\nDropped {dropped} read log partition(s)")
     if failures:
-        # A detach that timed out waiting for a reader is finished next run
         print(f"Failures ({len(failures)}): {', '.join(failures)}")
 
 
 def cull_partitions(args):
     if args.org_id:
-        # A partition holds every organisation on its plan
         print("\nRead log partitions are not culled with --org-id.")
         return
     pairs = expired_partitions(args, timezone.now())
@@ -422,7 +406,6 @@ def main():
     if not orgs:
         print("No orgs match the filter.")
     else:
-        # Before executing too, as a brief preview
         report(orgs, args)
         if args.apply:
             print()

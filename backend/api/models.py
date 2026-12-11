@@ -1451,20 +1451,10 @@ class SecretEvent(models.Model):
 
 
 class SecretReadEvent(models.Model):
-    """One fetch of secrets from one environment: who, from where, when and
-    how many. Which secrets it returned is in `api_secretreadset`, stored
-    once per environment and day under `digest` and read through
-    `api.utils.secret_read_log`.
-
-    The table is partitioned by `retention_class` and then by `timestamp`
-    (see `api.utils.partitions`), which Django can't declare, so migration
-    0150 creates it with SQL and this model is unmanaged. Its primary key in
-    the database is (environment, timestamp, id, retention_class): always
-    filter on the environment and a time range, never on `id` alone, which
-    would search every partition.
-
-    Nothing is a foreign key in the database. A relation whose row is gone
-    raises when read lazily; load it with `select_related`, which gives None.
+    """One fetch of secrets from one environment. Unmanaged: the table is
+    partitioned, and created with SQL in migration 0150. Its primary key is
+    (environment, timestamp, id, retention_class), and it has no foreign keys:
+    load relations with `select_related`, which gives None for a missing row.
     """
 
     id = models.BigAutoField(primary_key=True)
@@ -1475,7 +1465,6 @@ class SecretReadEvent(models.Model):
         db_index=False,
         related_name="+",
     )
-    # SHA-256 over the (secret id, version) pairs returned
     digest = models.BinaryField()
     secret_count = models.PositiveIntegerField()
     user = models.ForeignKey(
@@ -1508,7 +1497,7 @@ class SecretReadEvent(models.Model):
     timestamp = models.DateTimeField()
     ip_address = models.GenericIPAddressField(null=True, blank=True)
     user_agent = models.TextField(null=True, blank=True)
-    # The organisation's plan when the fetch happened
+    # The organisation's plan at the time
     retention_class = models.CharField(max_length=2)
 
     class Meta:

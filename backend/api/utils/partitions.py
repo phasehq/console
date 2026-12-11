@@ -1,21 +1,5 @@
-"""Time partitions for log tables that are written often and expire by age.
-
-A partitioned table is split twice: by retention class (the organisation's
-plan when the row was written), then by time. Rows of one class and one
-window share a leaf table, so expiring them is dropping that leaf: no row
-deletes, no dead tuples, and the space goes back to the filesystem at once.
-
-Tables of one group get leaves with the same bounds, so what belongs
-together expires together.
-
-There is no default partition. With one, a leaf could not be detached
-without blocking the table, and a missing leaf would go unnoticed. An
-insert that finds no leaf fails with SQLSTATE 23514 instead; see
-``is_missing_partition``.
-
-The tables have no foreign keys: with one, attaching a leaf waits for writes
-on the referenced table, and dropping one waits for its readers.
-"""
+"""Log tables partitioned by retention class (the organisation's plan), then
+by time. A window of rows expires by dropping its leaf."""
 
 import logging
 import re
@@ -28,33 +12,24 @@ from django.db import connections, transaction
 
 logger = logging.getLogger(__name__)
 
-# Organisation plan codes
 RETENTION_CLASSES = ("FR", "PR", "EN")
 
 DAY, WEEK, MONTH = "day", "week", "month"
 
-# On cloud a class's window follows how soon its rows expire. Self-hosted
-# instances keep everything, so one size serves all three.
 CLOUD_WINDOWS = {"FR": DAY, "PR": WEEK, "EN": MONTH}
 
-# Windows created ahead of the current one, so a worker that is down for a
-# while does not leave writes without a leaf.
+# Windows created ahead of the current one
 WINDOWS_AHEAD = {DAY: 3, WEEK: 1, MONTH: 1}
 
-# Serialises leaf creation across processes. An arbitrary constant.
+# Advisory lock ids
 CREATE_LOCK_ID = 7441922001
-# Held for a whole drop run, so two purges don't interleave.
 DROP_LOCK_ID = 7441922002
 
-# Attaching takes a lock that only other partition changes conflict with.
 CREATE_LOCK_TIMEOUT = "3s"
-# A detach waits for the transactions that were reading the table when it
-# began. It blocks nobody meanwhile, so it can wait longer.
 DROP_LOCK_TIMEOUT = "30s"
 
-# Postgres: check_violation, which a row with no partition raises
+# SQLSTATE: a row with no partition, and a leaf that overlaps another
 NO_PARTITION = "23514"
-# Postgres: invalid_object_definition, raised when a new leaf would overlap one
 OVERLAP = "42P17"
 
 _BOUNDS = re.compile(r"FROM \('([^']+)'\) TO \('([^']+)'\)")
@@ -63,7 +38,7 @@ _BOUNDS = re.compile(r"FROM \('([^']+)'\) TO \('([^']+)'\)")
 @dataclass(frozen=True)
 class PartitionedTable:
     name: str
-    # The column of the time level
+    # Column the time level is partitioned on
     key: str
     key_is_date: bool = False
 
@@ -74,8 +49,6 @@ class PartitionedTable:
         return f"{self.class_table(retention_class)}_{start:%Y%m%d}"
 
     def bound(self, day):
-        """A window edge as a literal. Explicitly UTC: a bare timestamp
-        would be read in the session's time zone."""
         if self.key_is_date:
             return day.isoformat()
         return f"{day.isoformat()} 00:00:00+00"
@@ -103,7 +76,7 @@ SECRET_READ_EVENTS = PartitionedTable("api_secretreadevent", "timestamp")
 SECRET_READ_SETS = PartitionedTable("api_secretreadset", "bucket", key_is_date=True)
 SECRET_READ_TABLES = (SECRET_READ_EVENTS, SECRET_READ_SETS)
 
-# Every group the maintenance job keeps leaves for
+# Tables in a group get leaves with the same bounds
 PARTITIONED_GROUPS = (SECRET_READ_TABLES,)
 
 
@@ -114,8 +87,7 @@ def window_kind(retention_class):
 
 
 def window(kind, day):
-    """The [start, end) dates of the window that holds `day`. Windows start
-    at midnight UTC; weeks start on Monday."""
+    """The [start, end) dates of the window that holds `day`."""
     if kind == DAY:
         return day, day + timedelta(days=1)
     if kind == WEEK:
@@ -136,7 +108,7 @@ def window_of(retention_class, instant):
 
 
 def windows_between(retention_class, first_day, last_day):
-    """Each window of the class that holds a day in [first_day, last_day]."""
+    """The class's windows that hold a day in [first_day, last_day]."""
     kind = window_kind(retention_class)
     found = []
     start, end = window(kind, first_day)
@@ -147,8 +119,6 @@ def windows_between(retention_class, first_day, last_day):
 
 
 def class_partition_sql(table, retention_class, quote):
-    """The class level: a partition of the root that is itself partitioned by
-    time. Runs once, in the migration, while the table is still unused."""
     return (
         f"CREATE TABLE IF NOT EXISTS {quote(table.class_table(retention_class))} "
         f"PARTITION OF {quote(table.name)} "
@@ -158,9 +128,7 @@ def class_partition_sql(table, retention_class, quote):
 
 
 def leaf_sql(table, retention_class, start, end, quote):
-    """A leaf, in two statements. Created on its own and then attached:
-    `CREATE TABLE ... PARTITION OF` would lock the parent against reads and
-    writes, where attaching leaves both running."""
+    # Attached, not created with PARTITION OF, which locks the parent
     parent = quote(table.class_table(retention_class))
     leaf = quote(table.leaf_name(retention_class, start))
     return [
@@ -176,12 +144,11 @@ def pg_code(error):
 
 
 def is_missing_partition(error, tables):
-    """Whether a write failed because its row has no leaf. The same SQLSTATE
-    covers every CHECK constraint, so the table has to be one of ours and no
-    constraint may be named."""
+    """Whether a write failed because its row has no leaf."""
     cause = getattr(error, "__cause__", None)
     if getattr(cause, "pgcode", None) != NO_PARTITION:
         return False
+    # CHECK constraints share the SQLSTATE, but name a constraint
     diag = getattr(cause, "diag", None)
     if diag is None or getattr(diag, "constraint_name", None):
         return False
@@ -206,8 +173,7 @@ def _attached(cursor, parents):
 
 def ensure_leaves(tables, retention_class, start, end, using="default"):
     """Create the leaf for [start, end) on each table that lacks it. Returns
-    the names created. Nothing is created if a leaf of another size already
-    covers the window."""
+    the names created."""
     connection = connections[using]
     quote = connection.ops.quote_name
     try:
@@ -242,8 +208,7 @@ def ensure_leaves(tables, retention_class, start, end, using="default"):
 
 
 def ensure_partitions(tables, now=None, using="default"):
-    """Create the current window's leaves and the next few, for every class.
-    Returns the names created."""
+    """Create the current and upcoming windows' leaves for every class."""
     today = utc_date(now or datetime.now(dt_timezone.utc))
     created = []
     for retention_class in RETENTION_CLASSES:
@@ -256,8 +221,7 @@ def ensure_partitions(tables, now=None, using="default"):
 
 
 def _bound_date(literal):
-    """The date of a window edge as Postgres prints it, or None unless it is
-    midnight UTC. A session in another time zone prints another instant."""
+    """The date of a bound as Postgres prints it. None unless midnight UTC."""
     if len(literal) == 10:
         return date.fromisoformat(literal)
     if literal[10:] != " 00:00:00+00":
@@ -266,8 +230,7 @@ def _bound_date(literal):
 
 
 def leaves(table, using="default"):
-    """The table's leaves, oldest first. One whose bounds can't be read is
-    left out, so nothing acts on it."""
+    """The table's leaves, oldest first."""
     by_parent = {
         table.class_table(retention_class): retention_class
         for retention_class in RETENTION_CLASSES
@@ -296,9 +259,8 @@ def leaves(table, using="default"):
 
 
 def is_expired(leaf, now, retain_days):
-    """Whether every row the leaf can hold is older than its class's
-    retention. Never the current window or the one before it, whatever the
-    retention: those may still be written to, or be retried from."""
+    """Whether the whole leaf is past its class's retention. Never true for
+    the current window or the one before it."""
     days = retain_days.get(leaf.retention_class)
     if days is None:
         return False
@@ -312,10 +274,8 @@ def is_expired(leaf, now, retain_days):
 
 
 def drop_leaf(leaf, using="default"):
-    """Detach the leaf without blocking the table's readers or writers, then
-    drop it. Can't run in a transaction. If the detach times out waiting for
-    a long-running reader, the leaf is left pending: its rows are no longer
-    visible through the table, and the next run finishes the job."""
+    """Detach the leaf concurrently, then drop it. A detach that times out
+    leaves the leaf pending, for the next call to finish."""
     connection = connections[using]
     if connection.in_atomic_block:
         raise RuntimeError("A leaf can't be dropped inside a transaction")
@@ -334,8 +294,7 @@ def drop_leaf(leaf, using="default"):
 
 
 def try_drop_lock(using="default"):
-    """Take the lock for a drop run, for this session. False if another run
-    holds it."""
+    """Take the session lock for a drop run. False if another run holds it."""
     with connections[using].cursor() as cursor:
         cursor.execute("SELECT pg_try_advisory_lock(%s)", [DROP_LOCK_ID])
         return cursor.fetchone()[0]

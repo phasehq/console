@@ -1,5 +1,4 @@
-"""A recurring job creates the partitions of upcoming windows, so a write
-finds its partition there."""
+"""The recurring job that creates upcoming log partitions."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -19,7 +18,6 @@ def test_it_is_scheduled_every_six_hours_on_the_maintenance_queue():
     assert kwargs["func"] == jobs.create_upcoming_partitions
     assert kwargs["interval"] == 6 * 60 * 60
     assert kwargs["queue_name"] == "maintenance"
-    # rq refuses ":" in a job id
     assert ":" not in jobs.MAINTENANCE_JOB_ID
 
 

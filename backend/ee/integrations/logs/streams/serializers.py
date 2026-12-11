@@ -6,11 +6,6 @@ lives under ``phase.*``. Destination-specific reserved fields and attribute
 remapping (e.g. Datadog's ``network.client.ip`` / ``usr.*``) belong in the
 adapters, never here.
 
-A read is shipped one event per fetch (``secret_read_event_to_envelope``),
-listing the secrets it returned under ``phase.secrets``. A read logged per
-secret, as all were before fetches were logged, ships like any other
-SecretEvent, under ``phase.secret``. Both are ``event.type`` "read".
-
 Hard rule: ``key``, ``key_digest``, ``value`` and ``comment`` from
 SecretEvent are E2EE ciphertext (and the digest is a blind index over the key
 name) — they must never appear in an envelope. Secrets are identified by id,
@@ -202,14 +197,13 @@ def _secret_event_actor(event):
     return actor, user_block
 
 
-# A fetch can return thousands of secrets. The count is always exact; the id
-# list is cut here so one event can't outgrow a destination's size limit.
+# Ids listed per read event; the count is always exact
 MAX_SECRET_IDS = 1000
 
 
 def _read_event_actor(event):
-    """As `_secret_event_actor`, for a row whose actors are ids with no
-    foreign key: one deleted since has no row, and ships by id alone."""
+    """As `_secret_event_actor`, for a SecretReadEvent. An actor deleted
+    since has an id and no row."""
     user_block = None
     if event.user_id:
         user = event.user.user if event.user else None
@@ -241,8 +235,7 @@ def _read_event_actor(event):
 
 
 def secret_read_event_to_envelope(event, organisation):
-    """A fetch of secrets from one environment. `event.secret_ids` holds the
-    ids it returned, attached by the source."""
+    """`event.secret_ids` is attached by the source."""
     environment = event.environment
     app = environment.app
 
@@ -259,7 +252,6 @@ def secret_read_event_to_envelope(event, organisation):
     envelope = {
         "schema_version": SCHEMA_VERSION,
         "event": {
-            # As the console shows it, so an event can be found there
             "id": event_ref(event),
             "category": "secrets",
             "type": EVENT_TYPE_NAMES["R"],

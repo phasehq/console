@@ -1771,7 +1771,6 @@ class TestScopedPurgeSteps:
         assert options["batch_size"] == 10_000
         assert options["sleep_ms"] == 500
         assert options["deadline"] is not None
-        # The read log has no foreign keys, so no cascade would reach it
         delete_read_logs.assert_called_once_with(
             "env-1", batch_size=10_000, sleep_ms=500, deadline=options["deadline"]
         )
@@ -1792,7 +1791,6 @@ class TestScopedPurgeSteps:
         ) as delete_read_logs:
             assert purge.delete_late_secret_events({"app": "app-1"}) is True
 
-        # A read logged meanwhile is deleted with them
         assert delete_read_logs.call_args_list == [
             call("env-1", batch_size=10_000, sleep_ms=0),
             call("env-2", batch_size=10_000, sleep_ms=0),

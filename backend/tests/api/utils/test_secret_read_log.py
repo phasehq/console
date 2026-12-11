@@ -1,6 +1,4 @@
-"""A fetch of secrets is logged as one event per environment, pointing at a
-list of what it returned that is stored once. If that can't be written, the
-read is logged as it was before, one row per secret, and never not at all."""
+"""The read log: one event per fetch, and the per-secret fallback."""
 
 import hashlib
 from contextlib import ExitStack
@@ -58,7 +56,6 @@ class TestEventRef:
         "ref", ["", None, "nope", "re-x-1", "xx-1-1", "re-1", S1, "re-1-2-3"]
     )
     def test_anything_else_is_refused(self, ref):
-        # A SecretEvent id, which is a UUID, among them
         assert srl.parse_event_ref(ref) is None
 
 
@@ -147,7 +144,6 @@ class TestLogSecretRead:
         assert event["retention_class"] == "FR"
         assert (event["user_id"], event["service_account_id"]) == ("member-1", None)
         assert (event["ip_address"], event["user_agent"]) == ("10.0.0.1", "phase-cli")
-        # The list is stored once, under the digest the event carries
         (stored,) = log.set_inserts()
         assert stored[:4] == [ENV, event["digest"], date(2026, 12, 11), "FR"]
         assert stored[4:] == [[S1, S2, S3], [3, 1, 7]]
@@ -174,15 +170,12 @@ class TestLogSecretRead:
 
         events = {e["environment_id"]: e["secret_count"] for e in log.created()}
         assert events == {ENV: 2, OTHER_ENV: 1}
-        # One request, one timestamp
         assert {e["timestamp"] for e in log.created()} == {_NOW}
 
     def test_the_plan_at_the_time_is_the_retention_class(self):
         assert _log(plan="EN")([_secret(S1)]).created()[0]["retention_class"] == "EN"
 
     def test_the_environment_row_is_locked_like_a_foreign_key_would(self):
-        # So a purge's final delete waits for the write, and the write finds
-        # no row once the purge has committed
         log = _log()([_secret(S1)])
 
         lookup = log.cursor.execute.call_args_list[0].args
@@ -207,7 +200,6 @@ class TestLogSecretRead:
         log([_secret(S1), _secret(S2)])
         log([_secret(S2), _secret(S1)])
 
-        # Across both calls: the second found the set remembered
         assert len(log.set_inserts()) == 1
         assert len(log.stored) == 1
 
@@ -242,7 +234,6 @@ class TestFallback:
         log.cursor.execute.assert_not_called()
 
     def test_an_id_that_is_not_a_uuid_logs_per_secret(self):
-        # The set stores ids as uuid
         odd = _secret("not-a-uuid")
         log = _log()([odd, _secret(S1)])
 
@@ -265,13 +256,11 @@ class TestFallback:
         log.create_effect = create
         log([ours, theirs])
 
-        # Only the environment that failed
         log.per_secret.assert_called_once()
         assert log.per_secret.call_args.args[0] == [ours]
         assert [e["environment_id"] for e in log.created()] == [ENV, OTHER_ENV]
 
     def test_a_failed_fallback_fails_the_request(self):
-        # A read is never served unlogged
         log = _log()
         log.create_effect = RuntimeError("lock timeout")
         log.per_secret_effect = RuntimeError("no database")
@@ -309,7 +298,6 @@ class TestMissingPartition:
         log.per_secret.assert_called_once()
 
     def test_no_partition_is_created_inside_a_callers_transaction(self):
-        # It would hold its locks until that transaction ends
         log = _log(in_atomic_block=True)
         log.create_effect = lambda **fields: (_ for _ in ()).throw(_missing_partition())
         log([_secret(S1)])
@@ -355,7 +343,6 @@ class TestDeleteEnvironmentReadLogs:
         events = _statements(cursor, "DELETE FROM api_secretreadevent")
         assert len(events) == 3
         assert events[0].args[1] == [ENV, 2, ENV]
-        # Events first: an event never outlives its set
         last = cursor.execute.call_args_list[-1]
         assert last.args[0].startswith("DELETE FROM api_secretreadset")
         assert last.args[1] == [ENV]
@@ -406,10 +393,6 @@ def _event_leaf(retention_class, start, end):
 
 
 class TestPlanChanges:
-    """A read stays in the partition of the plan it was logged under. Before
-    that partition is dropped, the reads of an organisation that has since
-    moved to a plan with longer retention are moved to that plan's."""
-
     retain = {"FR": 1, "PR": 30, "EN": None}
     free_day = _event_leaf("FR", date(2026, 12, 8), date(2026, 12, 9))
 
@@ -425,7 +408,6 @@ class TestPlanChanges:
         assert params == ["FR"]
 
     def test_a_downgrade_moves_nothing(self):
-        # Pro reads of an organisation now on Free age out as Pro reads
         pro_week = _event_leaf("PR", date(2026, 11, 2), date(2026, 11, 9))
         cursor, connection = _cursor(fetchall=[("FR", "env-down", 5)])
         with patch.object(srl, "connection", connection):
@@ -449,7 +431,6 @@ class TestPlanChanges:
         )
 
         assert moved == 7
-        # The Pro week that holds the Free day
         ensure.assert_called_once_with(
             SECRET_READ_TABLES, "PR", date(2026, 12, 7), date(2026, 12, 14)
         )
@@ -492,7 +473,6 @@ class TestPlanChanges:
         ]
 
     def test_reads_too_old_for_the_new_plan_as_well_stay_put(self):
-        # Free reads from October, of an organisation now on Pro at 30 days
         old_day = _event_leaf("FR", date(2026, 10, 5), date(2026, 10, 6))
         moved, cursor, ensure = self._rescue(old_day, {"PR": {"env-up": 4}}, [])
 
@@ -526,7 +506,6 @@ class TestReadSets:
         assert statement.count("retention_class = %s") == 2
         assert len(params) == 8
         assert found == {(ENV, b"\x01", date(2026, 12, 11), "FR"): ([S1], [3])}
-        # The event whose set is gone simply has no entry
         assert srl.set_key(events[1]) not in found
 
     def test_no_events_run_no_query(self):

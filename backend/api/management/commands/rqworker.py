@@ -164,8 +164,7 @@ class Command(BaseCommand):
             )
 
     def bootstrap_log_partition_schedule(self):
-        """Schedule the creation of upcoming log partitions, as the sweeps
-        above."""
+        """Schedule log partition maintenance, as the sweeps above."""
         try:
             from api.tasks.log_partitions import init_log_partition_maintenance
 

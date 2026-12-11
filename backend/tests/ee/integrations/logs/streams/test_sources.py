@@ -45,8 +45,6 @@ def test_cursor_filter_carries_redundant_sargable_lower_bound():
 
 
 class TestSecretReadLogSource:
-    """Fetches of secrets ship from their own table, whose ids are numbers."""
-
     source = sources_mod.SecretReadLogSource()
 
     def test_it_is_registered(self):
@@ -54,8 +52,6 @@ class TestSecretReadLogSource:
         assert isinstance(sources_mod.SOURCES["secret_reads"], sources_mod.SecretReadLogSource)
 
     def test_a_stream_that_has_shipped_none_starts_from_zero(self):
-        # The stored cursor of a new stream has "" for an id, which a number
-        # can't be compared with
         q = self.source._cursor_filter({"ts": "2026-12-11T12:00:00+00:00", "id": ""})
 
         assert "('id__gt', 0)" in str(q)
@@ -87,7 +83,6 @@ class TestSecretReadLogSource:
 
         read_sets.assert_called_once_with(events)
         assert fetched[0].secret_ids == ["s-1"]
-        # A set that is gone ships the event with no ids, not no event
         assert fetched[1].secret_ids == []
 
     def test_a_retry_of_a_range_loads_them_too(self):

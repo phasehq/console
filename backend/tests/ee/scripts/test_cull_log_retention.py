@@ -1,8 +1,4 @@
-"""The retention script drops the read log's expired partitions, after its
-per-organisation purge of old SecretEvent reads and with the same retention.
-
-Before a partition goes, the reads of organisations that have since moved to
-a plan with longer retention are moved out of it."""
+"""The retention script drops the read log's expired partitions."""
 
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
@@ -60,7 +56,6 @@ class TestRetention:
     def test_plan_narrows_it(self):
         assert cull.selected_plans(_args("--plan", "free")) == ["FR"]
         assert cull.selected_plans(_args("--plan", "both")) == ["FR", "PR"]
-        # Named, but with no retention: still skipped
         assert cull.selected_plans(_args("--plan", "enterprise")) == []
 
     def test_organisations_of_a_plan_with_no_retention_are_not_selected(self):
@@ -97,7 +92,6 @@ class TestExpiredPartitions:
         assert _expired(_args("--plan", "pro"), self.events, self.sets) == [PRO_OLD]
 
     def test_a_half_dropped_window_is_finished(self):
-        # An earlier run dropped the events and was stopped before the sets
         pairs = _expired(_args(), [], [FREE_OLD[1]])
 
         assert pairs == [(None, FREE_OLD[1])]
@@ -107,7 +101,6 @@ class TestExpiredPartitions:
             SECRET_READ_EVENTS, "EN", date(2026, 6, 1), date(2026, 7, 1), True
         )
 
-        # Even though Enterprise has no retention in this run
         assert _expired(_args(), [pending], []) == [(pending, None)]
 
 
@@ -138,7 +131,6 @@ class _Drop:
 
 class TestDropPartitions:
     def test_events_are_dropped_before_their_sets(self):
-        # An event may never outlive the set it points at
         run = _Drop()([FREE_OLD, PRO_OLD])
 
         assert run.dropped() == [*FREE_OLD, *PRO_OLD]
@@ -162,7 +154,6 @@ class TestDropPartitions:
         run.order.rescue.assert_not_called()
 
     def test_a_partition_already_being_detached_is_not_read_again(self):
-        # Its rows are no longer visible through the table
         pending = _leaf(
             SECRET_READ_EVENTS, "FR", date(2026, 12, 8), date(2026, 12, 9), True
         )
@@ -172,14 +163,12 @@ class TestDropPartitions:
         assert run.dropped() == [pending]
 
     def test_a_failure_leaves_that_window_and_carries_on(self, capsys):
-        # A detach that timed out behind a long-running reader, for instance
         def drop(leaf):
             if leaf is FREE_OLD[0]:
                 raise RuntimeError("canceling statement due to lock timeout")
 
         run = _Drop(drop_effect=drop)([FREE_OLD, PRO_OLD])
 
-        # Not the sets of the window whose events are still there
         assert run.dropped() == [FREE_OLD[0], *PRO_OLD]
         assert "FAILED on api_secretreadevent_fr_20261208" in capsys.readouterr().err
         run.release.assert_called_once()
@@ -220,7 +209,6 @@ class TestCullPartitions:
         assert drop.call_args.args[0] == report.call_args.args[0] == [FREE_OLD]
 
     def test_one_organisation_is_not_a_reason_to_drop_a_partition(self):
-        # A partition holds every organisation on its plan
         expired, _, drop = self._cull("--apply", "--org-id", "org-1")
 
         expired.assert_not_called()

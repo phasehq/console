@@ -684,7 +684,6 @@ class TestPublicSecretsResponseAccount:
 
         assert response.status_code == status.HTTP_200_OK
         assert serializer.call_args.kwargs["context"]["account"] is account
-        # One call for the whole fetch, however many secrets it returned
         self.log_read.assert_called_once()
 
     def test_post(self, principal):

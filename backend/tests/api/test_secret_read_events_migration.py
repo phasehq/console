@@ -1,10 +1,4 @@
-"""Migration 0150 creates the read log: two partitioned tables with no
-foreign keys, their plan-level partitions and the first windows. Migration
-0151 points existing log streams at it.
-
-Django can't declare a partitioned table, so the SQL is the migration's own
-and the model is unmanaged. Nothing else would notice the two drifting
-apart, so one test holds the model to the table."""
+"""Migrations 0150 and 0151: the read log tables, and the log stream source."""
 
 import importlib
 import re
@@ -65,9 +59,6 @@ def test_the_first_windows_are_created_once_the_tables_exist():
 
 
 def test_there_are_no_foreign_keys_and_no_default_partition():
-    # With a foreign key, attaching or dropping a leaf waits on the table it
-    # references. With a default partition, a leaf can't be detached without
-    # blocking the table.
     executed, _ = _create()
 
     assert not any("REFERENCES" in s.upper() for s in executed)
@@ -82,7 +73,6 @@ def test_every_statement_can_be_repeated():
 
 
 def test_the_primary_keys_hold_both_partition_keys():
-    # A key on a partitioned table must
     assert 'PRIMARY KEY (environment_id, "timestamp", id, retention_class)' in tables.EVENTS
     assert "PRIMARY KEY (environment_id, digest, bucket, retention_class)" in tables.SETS
 
@@ -119,7 +109,6 @@ def test_the_model_declares_no_database_constraint_or_cascade():
     }
     for field in relations:
         assert field.db_constraint is False
-        # Deleting an actor or an environment must not go looking for reads
         assert field.remote_field.on_delete.__name__ == "DO_NOTHING"
         assert field.remote_field.related_name == "+"
 

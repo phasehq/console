@@ -1563,8 +1563,7 @@ class ReadSecretMutation(graphene.Mutation):
                 "environment", "folder"
             )
         }
-        # One that matches nothing is skipped. The log counts a secret once
-        # however often its id was sent.
+        # An id that matches nothing is skipped
         secrets = [found[id] for id in ids if id in found]
 
         for environment_id in {secret.environment_id for secret in secrets}:

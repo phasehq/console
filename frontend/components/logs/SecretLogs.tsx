@@ -146,7 +146,7 @@ export default function SecretLogs(props: { app: string }) {
 
   const logs: Array<SecretLogEntryType> = data?.secretLogs.logs || []
   const totalCount = data?.secretLogs.count || 0
-  // The count is an estimate, so the list ends where a page comes back short
+  // The count is an estimate: the list ends where a page comes back short
   const [lastPageShort, setLastPageShort] = useState(false)
   const endOfList = lastPageShort || logs.length < DEFAULT_PAGE_SIZE
 
@@ -177,8 +177,6 @@ export default function SecretLogs(props: { app: string }) {
   const loadMore = () => {
     if (loading || isFetchingMore) return
 
-    // Older than the last entry shown, to the microsecond: entries written
-    // together share a millisecond, and paging by that would skip them
     const before = logs.length > 0 ? logs[logs.length - 1].timestamp : null
 
     fetchMore({
@@ -203,7 +201,6 @@ export default function SecretLogs(props: { app: string }) {
     })
   }
 
-  // A new query starts a new list
   useEffect(() => {
     setLastPageShort(false)
   }, [queryStart, queryEnd, eventTypes, selectedUser, selectedAccount, selectedEnvironment])
@@ -242,10 +239,7 @@ export default function SecretLogs(props: { app: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, keyring])
 
-  /**
-   * The secrets one fetch returned, loaded when its row is opened. A fetch is
-   * logged once however many secrets it returned, so the list is not on the row.
-   */
+  // The secrets one fetch returned, loaded when its row is opened
   const FetchedSecrets = (props: { log: SecretLogEntryType }) => {
     const { log } = props
 
@@ -268,12 +262,10 @@ export default function SecretLogs(props: { app: string }) {
         const decrypted = await Promise.all(
           fetched.map(async (secret) => ({
             ...secret,
-            // A secret that no longer exists has no key left to decrypt
             key: secret.key ? await decryptAsymmetric(secret.key, privateKey, publicKey) : '',
           }))
         )
         const name = (secret: ReadEventSecretType) => `${secret.path ?? ''}/${secret.key}`
-        // As the secrets page lists them: by path and key, deleted ones last
         setSecrets(
           decrypted.sort(
             (a, b) => Number(a.deleted) - Number(b.deleted) || name(a).localeCompare(name(b))
@@ -338,7 +330,6 @@ export default function SecretLogs(props: { app: string }) {
 
     const [decryptedEvent, setDecryptedEvent] = useState<SecretLogEntryType | null>(null)
 
-    // A fetch of several secrets is one entry. Its secrets load when it is opened.
     const isFetch = log.secretCount > 1
 
     useEffect(() => {
@@ -351,8 +342,7 @@ export default function SecretLogs(props: { app: string }) {
 
         const { publicKey, privateKey } = envKeyPair!.keys
 
-        // Decrypt event fields. A fetch of several secrets has no key of its
-        // own, and nor has a read of a secret that no longer exists.
+        // Decrypt event fields
         if (event.key)
           decryptedEvent!.key = await decryptAsymmetric(event!.key, privateKey, publicKey)
 
@@ -362,7 +352,6 @@ export default function SecretLogs(props: { app: string }) {
       if (log && envKeys.length > 0) decryptSecretEvent()
     }, [log])
 
-    // What the entry is about: the secret's path and key, or how many secrets
     const subject = () => {
       if (isFetch) return `${log.secretCount} secrets`
       if (!decryptedEvent?.key) return 'Deleted secret'
