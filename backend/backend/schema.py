@@ -493,6 +493,10 @@ class Query(graphene.ObjectType):
         member_id=graphene.ID(),
         member_type=MemberType(),
         environment_id=graphene.ID(),
+        # The timestamp of the last entry of the page before: the next page
+        # is what is older. `end` is in milliseconds, and entries written
+        # together share one.
+        before=graphene.DateTime(),
     )
 
     # The secrets one fetch in `secret_logs` returned
@@ -1381,6 +1385,7 @@ class Query(graphene.ObjectType):
         member_id=None,
         member_type=None,
         environment_id=None,
+        before=None,
     ):
         PAGE_SIZE = 25
         start_time = time.time()
@@ -1440,6 +1445,8 @@ class Query(graphene.ObjectType):
             "timestamp__gte": start_dt,
             "timestamp__lte": end_dt,
         }
+        if before is not None:
+            base_filter["timestamp__lt"] = before
         if event_types:
             base_filter["event_type__in"] = event_types
         if member_id:

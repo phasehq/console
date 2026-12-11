@@ -323,6 +323,25 @@ class TestResolveSecretLogs:
         # The read log has no event type column
         assert "event_type__in" not in filters[0]
 
+    def test_the_next_page_is_what_is_older_than_the_last_entry_shown(self):
+        # To the microsecond. Paging by `end`, which is in milliseconds, skips
+        # the entries that share the last one's millisecond.
+        last_shown = _NOW.replace(microsecond=442865)
+        logs = _Logs()
+        logs(before=last_shown)
+
+        assert logs.read_filters()[0]["timestamp__lt"] == last_shown
+        assert (
+            logs.events.objects.filter.call_args_list[0].kwargs["timestamp__lt"]
+            == last_shown
+        )
+
+    def test_the_first_page_has_no_such_bound(self):
+        logs = _Logs()
+        logs()
+
+        assert "timestamp__lt" not in logs.read_filters()[0]
+
     def test_a_filter_on_writes_leaves_the_read_log_alone(self):
         logs = _Logs(reads=[_row(1, name="fetch")])
         result = logs(event_types=["C", "U"])
