@@ -6,8 +6,9 @@ from datetime import timedelta
 
 import pytest
 from django.utils import timezone
+from rest_framework.test import APIClient
 
-from api.models import AgentConnection
+from api.models import AgentConnection, UserToken
 from api.utils import agent_credentials
 from api.utils.agent_config import get_config_registry
 from api.utils.agent_credentials import (
@@ -18,6 +19,7 @@ from api.utils.agents import mint_agent_token
 from api.views.agents.base import AgentCaller
 
 from .custom_connections import (
+    fetch_config,
     grant,
     provider_credential,
     use_test_server_keypair,
@@ -295,3 +297,106 @@ def test_a_grant_whose_end_moved_is_given_new_keys(role, monkeypatch):
     assert len(asked) == 2 and asked[0] is None
     assert 30 * 60 - 5 <= asked[1] <= 30 * 60
     assert resolved.expires_at <= role.grant.expires_at + timedelta(seconds=1)
+
+
+# How long the keys last, beside when the caller's token ends
+
+
+def _token_ending_in(space, **left):
+    token, _, _ = mint_agent_token(
+        agent=space.agent,
+        workflow=space.workflow,
+        name="ending",
+        expires_at=timezone.now() + timedelta(**left),
+        created_by=space.member,
+    )
+    return token
+
+
+def test_keys_for_a_token_that_ends_within_the_hour_end_with_it(role, monkeypatch):
+    asked = _timed_aws(monkeypatch)
+    token = _token_ending_in(role, minutes=20)
+
+    resolved = resolve_agent_credential(
+        role.credential, _caller(role, token=token), grant=role.grant
+    )
+
+    [seconds] = asked
+    assert 20 * 60 - 5 <= seconds <= 20 * 60
+    assert resolved.expires_at <= token.expires_at + timedelta(seconds=1)
+
+
+@pytest.mark.parametrize("grant_minutes, token_minutes", [(30, 50), (50, 20)])
+def test_keys_end_with_the_token_or_the_grant_whichever_ends_first(
+    role, monkeypatch, grant_minutes, token_minutes
+):
+    asked = _timed_aws(monkeypatch)
+    _end_grant_in(role, minutes=grant_minutes)
+    token = _token_ending_in(role, minutes=token_minutes)
+
+    resolve_agent_credential(role.credential, _caller(role, token=token), grant=role.grant)
+
+    [seconds] = asked
+    first = min(grant_minutes, token_minutes) * 60
+    assert first - 5 <= seconds <= first
+
+
+def test_keys_that_last_to_the_tokens_end_are_not_renewed(role, monkeypatch):
+    asked = _timed_aws(monkeypatch)
+    token = _token_ending_in(role, minutes=20)
+    caller = _caller(role, token=token)
+    first = resolve_agent_credential(role.credential, caller, grant=role.grant)
+
+    # Inside the last ten minutes, where keys for a longer-lived token are renewed.
+    [cached] = agent_credentials._ASSUMED_ROLES.values()
+    cached["Expiration"] = token.expires_at
+    late = token.expires_at - timedelta(minutes=2)
+    monkeypatch.setattr(timezone, "now", lambda: late)
+    again = resolve_agent_credential(role.credential, caller, grant=role.grant)
+
+    assert len(asked) == 1
+    assert again.material == first.material
+
+
+def test_keys_for_a_token_with_no_end_follow_the_grant_alone(role, monkeypatch):
+    asked = _timed_aws(monkeypatch)
+    caller = _caller(role, token=_token(role, "open-ended"))
+
+    resolve_agent_credential(role.credential, caller, grant=role.grant)
+    _end_grant_in(role, minutes=40)
+    resolve_agent_credential(role.credential, caller, grant=role.grant)
+
+    assert len(asked) == 2 and asked[0] is None
+    assert 40 * 60 - 5 <= asked[1] <= 40 * 60
+
+
+def test_keys_released_to_a_persons_login_end_with_its_token(role, monkeypatch):
+    asked = _timed_aws(monkeypatch)
+    login = UserToken.objects.create(
+        user=role.member,
+        name="cli",
+        identity_key="",
+        token="0" * 64,
+        wrapped_key_share="",
+        expires_at=timezone.now() + timedelta(minutes=20),
+    )
+    client = APIClient()
+    client.force_authenticate(
+        user=role.member.user,
+        token={
+            "auth_type": "User",
+            "org_member": role.member,
+            "user_token": login,
+            "service_account": None,
+            "agent": None,
+            "agent_token": None,
+            "workflow": None,
+            "organisation": role.organisation,
+            "org_only": True,
+        },
+    )
+
+    fetch_config(client, role.workflow)
+
+    [seconds] = asked
+    assert 20 * 60 - 5 <= seconds <= 20 * 60

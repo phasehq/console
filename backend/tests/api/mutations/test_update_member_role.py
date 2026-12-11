@@ -16,8 +16,10 @@ import pytest
 @pytest.fixture(autouse=True)
 def _no_agent_tokens():
     """These tests stand mocks in for the database, where there is no Agent
-    token to retire."""
-    with patch("backend.graphene.mutations.organisation.retire_unusable_agent_tokens", return_value=0):
+    token to retire and no transaction to open."""
+    with patch("backend.graphene.mutations.organisation.retire_unusable_agent_tokens", return_value=0), patch(
+        "backend.graphene.mutations.organisation.transaction"
+    ):
         yield
 
 

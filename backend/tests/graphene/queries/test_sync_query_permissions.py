@@ -274,10 +274,14 @@ def _patch_credential_read(monkeypatch, *, permission=True, exists=True):
     mock_permission = MagicMock(return_value=permission)
     monkeypatch.setattr(queries, "user_has_permission", mock_permission)
 
+    network_access = MagicMock()
+    monkeypatch.setattr(queries, "require_credential_network_access", network_access)
+
     return SimpleNamespace(
         credential=credential,
         creds_model=mock_creds_model,
         permission=mock_permission,
+        network_access=network_access,
     )
 
 
@@ -305,15 +309,17 @@ def test_credential_read_rejects_unknown_credential_with_same_error(monkeypatch)
 
 def test_credential_read_returns_the_credential_when_permitted(monkeypatch):
     mocks = _patch_credential_read(monkeypatch)
+    info = _make_info()
 
     credential = queries.resolve_provider_credential(
-        None, _make_info(), credential_id="cred-1"
+        None, info, credential_id="cred-1"
     )
 
     assert credential is mocks.credential
     mocks.creds_model.objects.filter.assert_called_once_with(
         id="cred-1", deleted_at=None
     )
+    mocks.network_access.assert_called_once_with(info, mocks.credential)
 
 
 def test_every_credential_query_field_is_covered():

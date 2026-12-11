@@ -5,6 +5,7 @@ Railway and Supabase, each using the provider's stored integration credential.
 import re
 
 import pytest
+from django.test import TestCase
 from graphql import GraphQLError
 
 from api.models import (
@@ -730,17 +731,19 @@ def test_changing_the_credential_of_a_connection_moves_it(space):
 
 
 def _edit_credential(space, credential, material):
-    return UpdateProviderCredentials.mutate(
-        None,
-        space.info,
-        credential_id=credential.id,
-        expected_revision=credential.revision,
-        name=credential.name,
-        credentials={
-            field: encrypt_asymmetric(value, SERVER_KEYPAIR[0].hex())
-            for field, value in material.items()
-        },
-    ).credential
+    # The generation moves on commit, which the test transaction never reaches.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        return UpdateProviderCredentials.mutate(
+            None,
+            space.info,
+            credential_id=credential.id,
+            expected_revision=credential.revision,
+            name=credential.name,
+            credentials={
+                field: encrypt_asymmetric(value, SERVER_KEYPAIR[0].hex())
+                for field, value in material.items()
+            },
+        ).credential
 
 
 def test_editing_a_bound_credentials_endpoint_moves_its_connection(space):

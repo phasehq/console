@@ -7,6 +7,7 @@ knows nothing about what an action changes.
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 import re
+import unicodedata
 
 
 ACTION_VERSION = 1
@@ -47,6 +48,8 @@ class AppliedAction:
     runtime_action: str
     # Identifiers of what the action touched, for the request's resolution.
     references: dict = field(default_factory=dict)
+    # More for the audit entry only, never stored on the request.
+    audit: dict = field(default_factory=dict)
 
 
 class ActionHandler:
@@ -87,6 +90,13 @@ class ActionHandler:
 
         return None
 
+    def current(self, request):
+        """The target as it is now, for leaving out of a stored action what a
+        viewer who may not read the target would see repeated from it. None
+        when the action keeps nothing of it."""
+
+        return None
+
     def apply(self, request, action, member, inputs):
         """Carry out an approved action and return an ``AppliedAction``.
 
@@ -104,6 +114,12 @@ class ActionHandler:
         """
 
         raise NotImplementedError
+
+    def out_of_date(self, request):
+        """Whether ``apply`` would refuse a pending request because its target changed since it
+        was made, so that only a new request can ask again. Reads only; takes no lock."""
+
+        return False
 
 
 _HANDLERS = {}
@@ -150,6 +166,13 @@ def contains_credential_text(value):
 
 def fit_title(text, maximum=120):
     return text if len(text) <= maximum else f"{text[: maximum - 1].rstrip()}…"
+
+
+def has_format_character(text):
+    """Whether text holds an invisible formatting character (Unicode category
+    Cf), such as a bidi control or a zero-width space."""
+
+    return any(unicodedata.category(character) == "Cf" for character in text)
 
 
 # Importing a handler module registers its action types.

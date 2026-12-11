@@ -237,6 +237,69 @@ def test_overdue_requests_are_closed_before_listing(agent_org):
     assert overdue.connection.deleted_at is not None
 
 
+_REQUESTS_AND_COUNT = """
+query Requests($organisationId: ID!) {
+  pending: agentRequests(organisationId: $organisationId, status: "pending") { id }
+  listed: agentRequests(organisationId: $organisationId) { id status }
+  agentRequestQueue(organisationId: $organisationId) { pendingCount }
+}
+"""
+
+
+def _overdue_requests(agent_org, count):
+    workflow = agent_org["agent"].workflows.get()
+    overdue_at = timezone.now() - timedelta(minutes=1)
+    return AgentRequest.objects.bulk_create(
+        AgentRequest(
+            organisation=agent_org["organisation"],
+            workflow=workflow,
+            kind=AgentRequest.CONTEXT_UPDATE,
+            markdown="Overdue.",
+            expires_at=overdue_at,
+        )
+        for _ in range(count)
+    )
+
+
+@pytest.mark.django_db
+def test_no_overdue_request_is_listed_as_pending_however_many_there_are(agent_org):
+    overdue = _overdue_requests(agent_org, 205)
+
+    result = _execute(
+        _REQUESTS_AND_COUNT,
+        agent_org["member"],
+        {"organisationId": str(agent_org["organisation"].id)},
+    )
+
+    assert result.errors is None, result.errors
+    assert result.data["pending"] == []
+    assert {item["status"] for item in result.data["listed"]} == {"expired"}
+    assert result.data["agentRequestQueue"]["pendingCount"] == 0
+    assert not AgentRequest.objects.filter(
+        id__in=[item.id for item in overdue], status=AgentRequest.PENDING
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_overdue_requests_left_open_are_not_listed_as_pending(agent_org, monkeypatch):
+    monkeypatch.setattr(agent_queries, "AGENT_REQUEST_EXPIRY_BATCHES", 1)
+    _overdue_requests(agent_org, 105)
+    current = _setup_request(agent_org, expires_at=timezone.now() + timedelta(days=1))
+
+    result = _execute(
+        _REQUESTS_AND_COUNT,
+        agent_org["member"],
+        {"organisationId": str(agent_org["organisation"].id)},
+    )
+
+    assert result.errors is None, result.errors
+    assert result.data["pending"] == [{"id": str(current.id)}]
+    assert [
+        item["id"] for item in result.data["listed"] if item["status"] == "pending"
+    ] == [str(current.id)]
+    assert result.data["agentRequestQueue"]["pendingCount"] == 1
+
+
 @pytest.mark.django_db
 def test_request_lists_are_capped_with_pending_requests_first(agent_org, monkeypatch):
     monkeypatch.setattr(agent_queries, "AGENT_REQUEST_LIST_LIMIT", 2)

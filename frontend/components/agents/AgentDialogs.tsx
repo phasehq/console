@@ -932,6 +932,7 @@ export function GrantWorkflowDialog({
   }, [connections, connectionId, startId])
   // Why the last click was refused, until the choice changes.
   const [refused, setRefused] = useState('')
+  const [failure, setFailure] = useState('')
   const problem = accessEndsValue(ends).problem || refused
   const changeEnds = (next: AccessEnds) => {
     setRefused('')
@@ -940,6 +941,7 @@ export function GrantWorkflowDialog({
   const reset = () => changeEnds(UNTIL_REVOKED)
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    setFailure('')
     // Worked out again now, so "1 hour" counts from the click, and a custom time that has
     // passed while the dialog was open is refused.
     const fresh = accessEndsGrantArgs(ends)
@@ -951,7 +953,13 @@ export function GrantWorkflowDialog({
       await grant({
         // An expiry left out is left alone, which for a new grant means none: only
         // "until revoked" leaves it out.
-        variables: { workflowId, connectionId, ...fresh.args },
+        variables: {
+          workflowId,
+          connectionId,
+          // Refused if the Workflow was given this Connection since the dialog opened.
+          createOnly: true,
+          ...fresh.args,
+        },
         refetchQueries: ['GetAgentDetail'],
         awaitRefetchQueries: true,
       })
@@ -960,7 +968,7 @@ export function GrantWorkflowDialog({
       reset()
       dialogRef.current?.closeModal()
     } catch (error) {
-      showError(error)
+      setFailure(error instanceof Error ? error.message : 'The operation could not be completed')
     }
   }
   return (
@@ -973,6 +981,7 @@ export function GrantWorkflowDialog({
       buttonProps={{ icon: FaPlus, disabled: !connections.length }}
       onOpen={() => {
         reset()
+        setFailure('')
         cleared.current = false
         if (initialConnectionId || !connectionId) setConnectionId(startId)
       }}
@@ -999,9 +1008,9 @@ export function GrantWorkflowDialog({
             ? `This Workflow can use the app's secrets in the Connection's environments, as its access rules allow. ${TOKEN_HOLDERS_LINE}`
             : 'This Workflow uses the third-party credentials bound to the selected Connection.'}
         </p>
-        {problem && (
+        {(problem || failure) && (
           <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-            {problem}
+            {problem || failure}
           </p>
         )}
         <div className="flex justify-end">

@@ -7,6 +7,7 @@ identifier fields hold a value the Agent may see.
 from __future__ import annotations
 
 from copy import deepcopy
+from ipaddress import ip_address, ip_network
 import re
 from typing import Any, Mapping
 
@@ -51,6 +52,7 @@ _ENVIRONMENT_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _DECOY_PREFIX = re.compile(r"^[A-Za-z0-9_-]{0,16}$")
 _HEADER_TOKEN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_EXPORTED_IDENTIFIER = re.compile(r"^[A-Za-z0-9._@+-]{1,256}$")
 
 _REFUSED_HEADERS = frozenset(
     {
@@ -63,6 +65,15 @@ _REFUSED_HEADERS = frozenset(
         "upgrade",
         "te",
         "trailer",
+        # The proxy strips, refuses or rewrites these, so a secret there never arrives.
+        "keep-alive",
+        "proxy-authenticate",
+        "expect",
+        "accept-encoding",
+        # The proxy's access rules read the method from these before it adds anything.
+        "x-http-method-override",
+        "x-http-method",
+        "x-method-override",
     }
 )
 _RESERVED_ENVIRONMENT_NAMES = frozenset(
@@ -117,6 +128,21 @@ _RESERVED_ENVIRONMENT_NAMES = frozenset(
         "GOPRIVATE",
         "GOINSECURE",
         "GONOSUMDB",
+        "SHELLOPTS",
+        "BASHOPTS",
+        "PS1",
+        "PS2",
+        "PS3",
+        "PS4",
+        # The proxy sets these itself and refuses a plan that also sets them.
+        "AWS_CA_BUNDLE",
+        "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH",
+        "NIX_SSL_CERT_FILE",
+        "DENO_CERT",
+        "PGSSLROOTCERT",
+        "PGHOST",
+        "PGPORT",
+        "PGSSLMODE",
     }
 )
 _RESERVED_ENVIRONMENT_PREFIXES = (
@@ -146,6 +172,20 @@ _REDIRECTING_ENVIRONMENT_SUFFIXES = (
     "_CONFIG",
     "_FLAGS",
 )
+
+_THIS_MACHINE_NAMES = frozenset(
+    {
+        "localhost",
+        "localhost4",
+        "localhost6",
+        "localhost.localdomain",
+        "localhost4.localdomain4",
+        "localhost6.localdomain6",
+        "ip6-localhost",
+        "ip6-loopback",
+    }
+)
+_THIS_NETWORK = ip_network("0.0.0.0/8")
 
 # Decoys reuse the registry's format machinery: a literal prefix and one random
 # macro. 32 alphanumeric characters carry about 190 bits.
@@ -329,6 +369,14 @@ def _validate_fields(value, location):
             environment_name = _environment_name(
                 raw["env"], f"{field_location}.env", kind
             )
+            # Every process of the Agent inherits it, so it must not read as code or a URL.
+            if kind == "identifier" and not _EXPORTED_IDENTIFIER.fullmatch(
+                field["value"]
+            ):
+                raise DefinitionError(
+                    f"{field_location}.value: a value exported as {environment_name} "
+                    "can only contain letters, digits, '.', '_', '@', '+' and '-'"
+                )
             if environment_name in environment_names:
                 raise DefinitionError(
                     f"{field_location}.env: duplicate environment name "
@@ -421,6 +469,16 @@ def _validate_injections(value, fields, location):
                 "identifier",
                 f"{injection_location}.usernameField",
             )
+            username = next(
+                field["value"]
+                for field in fields
+                if field["name"] == injection["usernameField"]
+            )
+            if ":" in username:
+                raise DefinitionError(
+                    f"{injection_location}.usernameField: an HTTP Basic username "
+                    "cannot contain ':'"
+                )
         else:
             header = None
             name = _text(raw["name"], f"{injection_location}.name")
@@ -495,6 +553,20 @@ def _validate_hosts(value, location):
     return hosts
 
 
+def _names_this_machine(value):
+    """Whether a host rule names the machine it is read on, by name or by address."""
+
+    name = value.removeprefix(".")
+    try:
+        address = ip_address(name)
+    except ValueError:
+        return name in _THIS_MACHINE_NAMES or name.endswith(
+            (".localhost", ".localhost.localdomain")
+        )
+    address = getattr(address, "ipv4_mapped", None) or address
+    return address.is_loopback or address.is_unspecified or address in _THIS_NETWORK
+
+
 def validate_definition(definition: Any) -> dict[str, Any]:
     """Validate a definition and return it canonical, in the latest version.
 
@@ -528,6 +600,20 @@ def validate_definition(definition: Any) -> dict[str, Any]:
     if not isinstance(allow_plain_http, bool):
         raise DefinitionError("definition.allowPlainHttp: expected a boolean")
     if allow_plain_http:
+        # An Agent can listen on its own machine, and on any port a rule leaves open.
+        for index, host in enumerate(checked["hosts"]):
+            location = f"definition.hosts[{index}]"
+            if _names_this_machine(host["value"]):
+                raise DefinitionError(
+                    f"{location}.value: plain HTTP cannot be allowed for "
+                    f"{host['value']}, the machine that runs the Agent, which could "
+                    "listen there and receive the secret; use HTTPS"
+                )
+            if "port" not in host:
+                raise DefinitionError(
+                    f"{location}.port: enter a port; with plain HTTP allowed, a host "
+                    "without one gets the secret on every port"
+                )
         # Written only when set, so the default has one stored spelling.
         checked["allowPlainHttp"] = True
     return checked
@@ -542,7 +628,8 @@ def load_definition(config: Any) -> dict[str, Any]:
 def reduce_hosts(hosts: Any) -> list[dict[str, Any]]:
     """Host rules reduced to what a sealed value binds: match, value and port.
 
-    Paths are not bound. The result is sorted and deduplicated.
+    Paths are not bound; widening one asks for the secret again. The result is
+    sorted and deduplicated.
     """
 
     reduced = {}

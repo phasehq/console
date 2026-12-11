@@ -187,6 +187,14 @@ def get_actor_info_from_graphql(info, organisation=None):
         from api.models import OrganisationMember
 
         org_member = getattr(info.context, "_org_member", None)
+        # One GraphQL document can act in more than one organisation
+        if (
+            org_member is not None
+            and organisation is not None
+            and str(org_member.organisation_id)
+            != str(getattr(organisation, "pk", organisation))
+        ):
+            org_member = None
         if org_member is None:
             lookup = {"user": user, "deleted_at": None}
             if organisation is not None:

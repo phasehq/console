@@ -705,6 +705,33 @@ def test_a_stored_definition_that_no_longer_validates_fails_closed(space):
 
     assert response["error"]["code"] == "invalid_workflow_configuration"
     assert "specVersion" in response["error"]["message"]
+    # Which of the Workflow's Connections to repair.
+    assert "Example API" in response["error"]["message"]
+    assert response["error"]["details"] == {
+        "connectionId": str(space.connection.id),
+        "connectionName": "Example API",
+    }
+
+
+def test_a_stored_definition_that_no_longer_validates_is_recorded_once(space):
+    broken = definition()
+    broken["specVersion"] = 99
+    type(space.connection).objects.filter(pk=space.connection.pk).update(config=broken)
+    client = member_client(space)
+
+    fetch_config(client, space.workflow, expect=400)
+    _again(client, expect=400, refresh=True)
+    _again(client, "context", expect=400)
+
+    [event] = AgentEvent.objects.filter(
+        workflow=space.workflow, event_type="connection_configuration_error"
+    )
+    assert str(event.connection_id) == str(space.connection.id)
+    assert event.proxy_decision == AgentEvent.ERROR
+    assert event.reason == "invalid_connection_configuration"
+    assert event.provider == "http"
+    assert "specVersion" in event.detail["message"]
+    assert event.run == ""
 
 
 def test_context_describes_a_custom_connection_without_its_secret(space):

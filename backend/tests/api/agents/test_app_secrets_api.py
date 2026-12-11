@@ -789,6 +789,70 @@ def test_a_local_reference_needs_read_access_to_the_environment_itself(lab):
     assert client.post(url, {"secrets": [{"key": "K", "value": "plain"}]}, format="json").status_code == 200
 
 
+def _references(count):
+    return " ".join(f"${{KEY_{index}}}" for index in range(count))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("method", ["post", "put"])
+def test_an_agent_may_write_a_value_holding_100_different_references(writer, method):
+    # A reference that occurs twice counts once.
+    value = _references(100) + " ${KEY_0}"
+
+    response = _write(writer, method, [value])
+
+    assert response.status_code == 200, response.content
+    assert value in _stored_values(writer.dev)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("method", ["post", "put"])
+def test_an_agent_may_not_write_a_value_holding_more_than_100_different_references(
+    writer, method
+):
+    response = _write(writer, method, ["plain", _references(101)])
+
+    body = refusal(response, 400, "agent_too_many_references")
+    assert set(body) == {"error", "code"}
+    assert body["error"] == "A value can hold at most 100 different secret references."
+    assert not {"plain", _references(101)} & set(_stored_values(writer.dev))
+    assert not SecretEvent.objects.filter(environment=writer.dev).exists()
+    [event] = [e for e in _events(writer) if e.reason == "agent_too_many_references"]
+    assert (event.proxy_decision, event.outcome) == (AgentEvent.BLOCK, "denied")
+    assert event.detail["class"] == ("create" if method == "post" else "update")
+
+
+@pytest.mark.django_db
+def test_members_still_write_a_value_holding_any_number_of_references(lab):
+    from rest_framework.test import APIClient
+
+    client = APIClient()
+    client.force_authenticate(
+        user=lab.approver.user,
+        token={
+            "auth_type": "User",
+            "org_member": lab.approver,
+            "service_account": None,
+            "service_account_token": None,
+            "agent": None,
+            "agent_token": None,
+            "workflow": None,
+            "organisation": lab.organisation,
+            "environment": lab.dev,
+            "app": lab.app,
+        },
+    )
+
+    response = client.post(
+        secrets_url(lab.app, "Development"),
+        {"secrets": [{"key": "K", "value": _references(101)}]},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    assert _stored_values(lab.dev) == [_references(101)]
+
+
 @pytest.mark.django_db
 def test_an_update_without_a_value_is_not_checked_for_references(writer):
     response = writer.client.put(

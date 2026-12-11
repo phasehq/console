@@ -2,6 +2,8 @@
 
 from collections import Counter
 from copy import deepcopy
+from datetime import timedelta
+import hashlib
 import re
 from types import SimpleNamespace
 from uuid import uuid4
@@ -14,6 +16,7 @@ from api.models import (
     AgentConnection,
     AgentWorkflowGrant,
 )
+from api.utils.access.ip import get_client_ip
 from api.utils.agent_access import (
     end_lapsed_access,
     expired_connections,
@@ -288,6 +291,50 @@ def reject_duplicate_connections(prepared):
         )
 
 
+def _record_configuration_error(registry, workflow, connection, exc):
+    """Name in the activity log a Connection whose stored configuration no
+    longer loads, once an hour while it keeps failing the same way."""
+
+    message = str(exc)
+    now = timezone.now()
+    try:
+        if AgentEvent.objects.filter(
+            # Lets the Agent's time index bound the lookup to the last hour.
+            agent_id=workflow.agent_id,
+            workflow=workflow,
+            connection=connection,
+            event_type="connection_configuration_error",
+            detail__message=message,
+            proxy_created_at__gte=now - timedelta(hours=1),
+        ).exists():
+            return
+        if is_custom_service(connection.service_type):
+            protocol = "http"
+        else:
+            protocol = (registry.services.get(connection.service_type) or {}).get(
+                "protocol", ""
+            )
+        AgentEvent.objects.create(
+            event_id=f"server-configuration-error-{uuid4()}",
+            organisation_id=workflow.organisation_id,
+            agent_id=workflow.agent_id,
+            workflow=workflow,
+            connection=connection,
+            proxy_created_at=now,
+            event_type="connection_configuration_error",
+            protocol=protocol,
+            host="",
+            provider=connection.service_type,
+            proxy_decision=AgentEvent.ERROR,
+            outcome="error",
+            reason="invalid_connection_configuration",
+            detail={"message": message},
+        )
+    except Exception:
+        # A logging failure must never hide the real error.
+        pass
+
+
 def prepare_workflow(workflow, *, service_type=None):
     registry = get_config_registry()
     # Nothing schedules the end of an expired grant: it happens here, the next
@@ -361,8 +408,14 @@ def prepare_workflow(workflow, *, service_type=None):
                     connection.service_type, connection.config or {}
                 )
         except (ConfigRegistryError, ConfigCompatibilityError) as exc:
+            _record_configuration_error(registry, workflow, connection, exc)
             raise AgentRuntimeError(
-                "invalid_workflow_configuration", str(exc)
+                "invalid_workflow_configuration",
+                f"The Connection {connection.name!r} cannot be used: {exc}",
+                details={
+                    "connection_id": str(connection.id),
+                    "connection_name": connection.name,
+                },
             ) from exc
         if not connection_host_rules_are_approved(connection, service):
             raise AgentRuntimeError(
@@ -728,6 +781,72 @@ def resolve_workflow_config(caller, prepared_grants):
         # open the values that were released still sealed.
         config["agent_key"] = {"wrapped_key_share": key_shares[0]}
     return config
+
+
+def record_releases(request, caller, config):
+    """One activity log row for each Connection value a config releases,
+    naming who received it and how, never the value.
+
+    A proxy run's refreshes add a row only when a value or the client's
+    address changes.
+    """
+
+    principal_type = "member" if caller.agent_token is None else "agent_token"
+    user_token_id = getattr(caller.user_token, "pk", None)
+    ip_address = get_client_ip(request) or ""
+    now = timezone.now()
+    rows = []
+    for connection in config["connections"]:
+        if "sealed_material" in connection:
+            lane = "sealed"
+        elif "secret_material" in connection:
+            lane = "plain"
+        else:
+            continue
+        detail = {
+            "principal_type": principal_type,
+            "principal_id": caller.id,
+            "lane": lane,
+            "grant_id": connection["grant_id"],
+            "material_generation": connection["material_generation"],
+            "run": caller.run,
+        }
+        if user_token_id is not None:
+            detail["user_token_id"] = str(user_token_id)
+        if ip_address:
+            detail["ip_address"] = ip_address
+        key = "|".join(
+            [
+                principal_type,
+                caller.id,
+                str(user_token_id or ""),
+                caller.run,
+                connection["grant_id"],
+                connection["material_generation"],
+                ip_address,
+            ]
+        )
+        rows.append(
+            AgentEvent(
+                event_id="console-release-"
+                + hashlib.blake2b(key.encode(), digest_size=16).hexdigest(),
+                organisation=caller.organisation,
+                agent=caller.agent,
+                workflow=caller.workflow,
+                connection_id=connection["connection_id"],
+                proxy_created_at=now,
+                event_type="credential_release",
+                protocol=connection["protocol"],
+                host="",
+                provider=connection["service_type"],
+                proxy_decision=AgentEvent.ALLOW,
+                outcome="released",
+                credential_action=connection["credential_provider"],
+                detail=detail,
+            )
+        )
+    # The same event id for the same release, so a repeat adds nothing.
+    AgentEvent.objects.bulk_create(rows, ignore_conflicts=True)
 
 
 _CONTEXT_PLACEHOLDER = re.compile(r"\{\{\s*([a-z][a-z0-9_.]*)\s*\}\}")

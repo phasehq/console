@@ -1,0 +1,11 @@
+fragment AgentConnectionHostRulesFields on AgentConnectionType {
+  config
+  hostRulesVersion
+  hostRulesApprovedVersion
+  hostRulesAuthoredBy {
+    id
+  }
+  hostRulesApprovedBy {
+    id
+  }
+}

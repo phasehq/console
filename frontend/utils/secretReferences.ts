@@ -119,79 +119,57 @@ export function secretIdKey(envName: string, path: string, keyName: string): str
   return `${envName.toLowerCase()}|${path}|${keyName}`
 }
 
-// --- Regex patterns (matching backend) ---
+// --- Regex pattern (matching backend) ---
 
-// The capture groups exclude `{` and `}` so a single reference can never span
-// across an adjacent ${...} reference. Without this, a dot-less local ref placed
-// before a dotted ref (e.g. "${LOCAL}-${env.KEY}") makes the dotted pattern's
-// leading group greedily consume up to the later dot, producing a bogus match
-// (and overlapping refs that double the highlight overlay). Mirrors the backend
-// patterns in backend/api/utils/secrets.py.
-
-// Cross-app: ${app::env.path/KEY} — must contain ::
-const CROSS_APP_RE = /\$\{(?!\{)([^{}]+?)::([^{}]+?)\.([^{}]+?)\}/g
-
-// Cross-env: ${env.path/KEY} — must contain . but not ::
-const CROSS_ENV_RE = /\$\{(?!\{)(?![^{}]*::)([^{}.]+?)\.([^{}]+?)\}/g
-
-// Local: ${KEY} or ${path/KEY} — no . allowed
-const LOCAL_REF_RE = /\$\{(?!\{)([^{}.]+?)\}/g
+// One linear scan: a pattern per reference type backtracks in cubic time on some values
+const REFERENCE_BODY_RE = /\$\{([^{}]+)\}/g
 
 // --- Parsing ---
 
+/** Each reference's body is read as the backend's `_classify_reference` reads it */
 export function parseAllReferences(value: string): ParsedReference[] {
   const refs: ParsedReference[] = []
-  const consumed = new Set<string>() // track consumed ranges to avoid double-matching
 
-  const rangeKey = (s: number, e: number) => `${s}:${e}`
+  for (const m of value.matchAll(REFERENCE_BODY_RE)) {
+    const body = m[1]
+    const startIndex = m.index!
+    const endIndex = startIndex + m[0].length
 
-  // Cross-app first (highest specificity)
-  for (const m of value.matchAll(CROSS_APP_RE)) {
-    const start = m.index!
-    const end = start + m[0].length
-    consumed.add(rangeKey(start, end))
-    refs.push({
-      type: 'cross-app',
-      fullMatch: m[0],
-      app: m[1],
-      env: m[2],
-      pathAndKey: m[3],
-      startIndex: start,
-      endIndex: end,
-    })
+    if (!body.includes('.')) {
+      refs.push({ type: 'local', fullMatch: m[0], pathAndKey: body, startIndex, endIndex })
+      continue
+    }
+
+    const separator = body.indexOf('::', 1)
+    if (separator !== -1) {
+      const dot = body.indexOf('.', separator + 3)
+      if (dot !== -1 && dot + 1 < body.length)
+        refs.push({
+          type: 'cross-app',
+          fullMatch: m[0],
+          app: body.slice(0, separator),
+          env: body.slice(separator + 2, dot),
+          pathAndKey: body.slice(dot + 1),
+          startIndex,
+          endIndex,
+        })
+      continue
+    }
+    if (body.includes('::')) continue
+
+    const dot = body.indexOf('.')
+    if (dot > 0 && dot < body.length - 1)
+      refs.push({
+        type: 'cross-env',
+        fullMatch: m[0],
+        env: body.slice(0, dot),
+        pathAndKey: body.slice(dot + 1),
+        startIndex,
+        endIndex,
+      })
   }
 
-  // Cross-env second
-  for (const m of value.matchAll(CROSS_ENV_RE)) {
-    const start = m.index!
-    const end = start + m[0].length
-    if (consumed.has(rangeKey(start, end))) continue
-    consumed.add(rangeKey(start, end))
-    refs.push({
-      type: 'cross-env',
-      fullMatch: m[0],
-      env: m[1],
-      pathAndKey: m[2],
-      startIndex: start,
-      endIndex: end,
-    })
-  }
-
-  // Local last
-  for (const m of value.matchAll(LOCAL_REF_RE)) {
-    const start = m.index!
-    const end = start + m[0].length
-    if (consumed.has(rangeKey(start, end))) continue
-    refs.push({
-      type: 'local',
-      fullMatch: m[0],
-      pathAndKey: m[1],
-      startIndex: start,
-      endIndex: end,
-    })
-  }
-
-  return refs.sort((a, b) => a.startIndex - b.startIndex)
+  return refs
 }
 
 // --- Active reference detection (for autocomplete) ---

@@ -2366,7 +2366,14 @@ type Mutation {
   updateAgent(agentId: ID!, detectCredentialFormats: Boolean, harnessType: String, name: String, status: String): UpdateAgentMutation
   deleteAgent(agentId: ID!): DeleteAgentMutation
   assignAgentMember(agentId: ID!, memberId: ID!, workflowIds: [ID!]!): AssignAgentMemberMutation
-  updateAgentMemberWorkflows(membershipId: ID!, workflowIds: [ID!]!): UpdateAgentMemberWorkflowsMutation
+
+  """
+  Set the Workflows a member is assigned to.
+  
+  With ``expectedWorkflowIds`` it refuses unless those are still the member's
+  Workflows.
+  """
+  updateAgentMemberWorkflows(expectedWorkflowIds: [ID!], membershipId: ID!, workflowIds: [ID!]!): UpdateAgentMemberWorkflowsMutation
   removeAgentMember(membershipId: ID!): RemoveAgentMemberMutation
   createAgentWorkflow(agentId: ID!, name: String!): CreateAgentWorkflowMutation
   updateAgentWorkflow(name: String, workflowId: ID!): UpdateAgentWorkflowMutation
@@ -2393,7 +2400,7 @@ type Mutation {
   
   Each granted Workflow is held to the new environments from its next call.
   """
-  updateAgentAppConnection(connectionId: ID!, environmentIds: [ID!], name: String): UpdateAgentAppConnectionMutation
+  updateAgentAppConnection(connectionId: ID!, environmentIds: [ID!], expectedEnvironmentIds: [ID!], name: String): UpdateAgentAppConnectionMutation
 
   """
   Rename a custom Connection, change its definition, replace its secret, or any of these.
@@ -2409,16 +2416,19 @@ type Mutation {
   Give a Workflow a Connection, or change the grant it already has.
   
   A given ``expiresAt`` replaces the grant's expiry; an explicit null removes it.
+  With ``grantId`` it only changes that grant, and refuses once it is no longer
+  the one in force. With ``createOnly`` it refuses if a grant is in force.
   """
-  grantAgentWorkflow(connectionId: ID!, expiresAt: String, workflowId: ID!): GrantAgentWorkflowMutation
+  grantAgentWorkflow(connectionId: ID!, createOnly: Boolean, expiresAt: String, grantId: ID, workflowId: ID!): GrantAgentWorkflowMutation
   revokeAgentWorkflowGrant(grantId: ID!): RevokeAgentWorkflowGrantMutation
 
   """
   Set the access policy of an HTTP Connection.
   
   ``policy`` is ``{version: 1, default, rules}``; null or an empty object clears it.
+  Given ``expectedPolicy``, a save is refused once the stored policy differs from it.
   """
-  setAgentConnectionPolicy(connectionId: ID!, policy: GenericScalar): SetAgentConnectionPolicyMutation
+  setAgentConnectionPolicy(connectionId: ID!, expectedPolicy: GenericScalar, policy: GenericScalar): SetAgentConnectionPolicyMutation
 
   """
   End one temporary allow of a grant early.
@@ -3336,6 +3346,12 @@ type AssignAgentMemberMutation {
   membership: AgentMembershipType!
 }
 
+"""
+Set the Workflows a member is assigned to.
+
+With ``expectedWorkflowIds`` it refuses unless those are still the member's
+Workflows.
+"""
 type UpdateAgentMemberWorkflowsMutation {
   membership: AgentMembershipType!
 }
@@ -3418,6 +3434,8 @@ type DeleteAgentConnectionMutation {
 Give a Workflow a Connection, or change the grant it already has.
 
 A given ``expiresAt`` replaces the grant's expiry; an explicit null removes it.
+With ``grantId`` it only changes that grant, and refuses once it is no longer
+the one in force. With ``createOnly`` it refuses if a grant is in force.
 """
 type GrantAgentWorkflowMutation {
   grant: AgentWorkflowGrantType!
@@ -3431,6 +3449,7 @@ type RevokeAgentWorkflowGrantMutation {
 Set the access policy of an HTTP Connection.
 
 ``policy`` is ``{version: 1, default, rules}``; null or an empty object clears it.
+Given ``expectedPolicy``, a save is refused once the stored policy differs from it.
 """
 type SetAgentConnectionPolicyMutation {
   connection: AgentConnectionType!

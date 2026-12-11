@@ -40,13 +40,18 @@ describe('editing the access rules of a Connection', () => {
   let container: HTMLDivElement
   let root: Root
   let save: jest.Mock
+  let refetchQueries: jest.Mock
 
   beforeEach(() => {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
     save = jest.fn().mockResolvedValue({ data: {} })
-    ;(useMutation as jest.Mock).mockReturnValue([save, { loading: false }])
+    refetchQueries = jest.fn().mockResolvedValue([])
+    ;(useMutation as jest.Mock).mockReturnValue([
+      save,
+      { loading: false, client: { refetchQueries } },
+    ])
   })
 
   afterEach(async () => {
@@ -197,6 +202,7 @@ describe('editing the access rules of a Connection', () => {
               { class: 'delete', effect: 'block' },
             ],
           },
+          expectedPolicy: null,
         },
       })
     )
@@ -209,7 +215,49 @@ describe('editing the access rules of a Connection', () => {
     await choose('Delete calls', 'Default · Allow')
     await submit()
 
-    expect(save.mock.calls[0][0].variables).toEqual({ connectionId: 'connection-1', policy: null })
+    expect(save.mock.calls[0][0].variables).toEqual({
+      connectionId: 'connection-1',
+      policy: null,
+      expectedPolicy: {
+        version: 1,
+        default: 'allow',
+        rules: [{ class: 'delete', effect: 'block' }],
+      },
+    })
+  })
+
+  test('saves with the rules it opened with, so rules changed meanwhile are not overwritten', async () => {
+    const stored = { version: 1, default: 'allow', rules: [{ class: 'delete', effect: 'block' }] }
+    await open(connection(stored))
+    await choose('Read calls', 'Ask')
+    await submit()
+
+    expect(save.mock.calls[0][0].variables.expectedPolicy).toBe(stored)
+  })
+
+  test('a save refused because the rules changed says so and starts again from the rules now stored', async () => {
+    const message =
+      'The access rules changed after you opened them. Review the current rules and make your change again.'
+    save.mockRejectedValueOnce(new Error(message))
+    await open(connection(null))
+    await choose('Read calls', 'Ask')
+    await submit()
+    await settle(() => container.textContent!.includes(message))
+    expect(refetchQueries).toHaveBeenCalledWith({ include: ['GetAgentAssets', 'GetAgentDetail'] })
+
+    // The rules fetched again reach the editor, which shows them in place of the change.
+    const current = { version: 1, default: 'allow', rules: [{ class: 'delete', effect: 'block' }] }
+    await act(async () =>
+      root.render(<EditConnectionPolicyDialog connection={connection(current)} />)
+    )
+    expect(checked('Delete calls')).toBe('Block')
+    expect(checked('Read calls')).toBe('Default · Allow')
+    expect(container.textContent).toContain(message)
+    expect(saveButton().disabled).toBe(true)
+
+    await choose('Read calls', 'Ask')
+    await submit()
+    expect(save.mock.calls[1][0].variables.expectedPolicy).toBe(current)
   })
 
   test('a policy that names credential_minting is never sent back with it', async () => {
@@ -226,7 +274,7 @@ describe('editing the access rules of a Connection', () => {
     await choose('Update calls', 'Ask')
     await submit()
 
-    const sent = JSON.stringify(save.mock.calls[0][0].variables)
+    const sent = JSON.stringify(save.mock.calls[0][0].variables.policy)
     expect(sent).not.toContain('credential_minting')
     expect(sent).toContain('"update"')
   })
@@ -557,8 +605,9 @@ describe('the access blocks in the details of a Connection', () => {
     ).toBeTruthy()
     const guard = container.querySelector('[data-managed-policy="secret_guard"]')!
     expect(guard.textContent).toContain('Secret guard')
-    expect(guard.textContent).toContain('mint new credentials or assume another identity')
-    expect(guard.textContent).toContain('cannot be turned off')
+    expect(guard.textContent).toContain(
+      'Blocks the calls Phase knows create a new credential on this service, such as new API tokens or keys. The Agent can still do anything else this credential allows, so give this Connection the narrowest credential. Always on and cannot be turned off.'
+    )
     expect(guard.querySelector('button, input, [role="radiogroup"]')).toBeNull()
   })
 
@@ -572,10 +621,10 @@ describe('the access blocks in the details of a Connection', () => {
     })
     const guard = container.querySelector('[data-managed-policy="secret_guard"]')!
     expect(guard.textContent).toContain('Secret guard')
-    expect(guard.textContent).not.toContain('mint')
+    expect(guard.textContent).not.toContain('create a new credential')
 
     await render({ connection: { ...connection(null), takesPolicy: true, managedPolicies: [] } })
-    expect(container.textContent).not.toContain('mint')
+    expect(container.textContent).not.toContain('create a new credential')
     expect(container.textContent).not.toContain('Managed by Phase')
   })
 

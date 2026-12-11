@@ -2,6 +2,7 @@ import {
   buildMeshModel,
   chipMeshModel,
   filterMeshModel,
+  meshEdgeMiddle,
   meshEdgePath,
   meshFilterOptions,
   meshFocusKeys,
@@ -398,5 +399,50 @@ describe('Agent mesh presentation helpers', () => {
       '1h ago'
     )
     expect(meshEdgePath({ x: 0, y: 10 }, { x: 100, y: 30 })).toBe('M 0 10 C 48 10, 52 30, 100 30')
+  })
+
+  test('the middle of a connector is a point on its curve', () => {
+    const from = { x: 0, y: 10 }
+    const to = { x: 100, y: 30 }
+    // Halfway along the curve M 0 10 C 48 10, 52 30, 100 30.
+    const halfway = (start: number, first: number, second: number, end: number) =>
+      (start + 3 * first + 3 * second + end) / 8
+
+    expect(meshEdgeMiddle(from, to)).toEqual({
+      x: halfway(0, 48, 52, 100),
+      y: halfway(10, 10, 30, 30),
+    })
+  })
+})
+
+describe('Agent mesh grant expiry', () => {
+  const connection = { id: 'connection-1', name: 'AWS production', serviceType: 'aws' }
+  const edgeOf = (grants: Array<{ expiresAt?: string | null }>) =>
+    buildMeshModel({
+      agents: [deployBot],
+      workflows: [
+        {
+          id: 'workflow-1',
+          name: 'Deploy',
+          agentId: 'agent-1',
+          grants: grants.map((grant) => ({ ...grant, connection })),
+        },
+      ],
+    }).edges[0]
+
+  test('a connector carries when its grant ends', () => {
+    expect(edgeOf([{ expiresAt: '2026-12-09T15:00:00Z' }]).expiresAt).toBe('2026-12-09T15:00:00Z')
+  })
+
+  test.each([[undefined], [null], ['']])('a grant with no end (%p) gives none', (expiresAt) => {
+    expect(edgeOf([{ expiresAt }]).expiresAt).toBeNull()
+  })
+
+  test('access through several grants ends with the last, or never when one has no end', () => {
+    const sooner = { expiresAt: '2026-12-09T15:00:00Z' }
+    const later = { expiresAt: '2026-12-11T15:00:00Z' }
+
+    expect(edgeOf([later, sooner]).expiresAt).toBe(later.expiresAt)
+    expect(edgeOf([sooner, {}, later]).expiresAt).toBeNull()
   })
 })

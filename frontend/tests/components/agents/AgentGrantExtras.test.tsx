@@ -1,13 +1,15 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { useMutation } from '@apollo/client'
+import { useApolloClient, useMutation } from '@apollo/client'
+import { toast } from 'react-toastify'
 import {
+  EditGrantExpiryDialog,
   ExpiredConnections,
   GrantExpiryText,
   GrantTemporaryAllows,
   readExpiredConnections,
 } from '@/components/agents/AgentGrantExtras'
-import { buttonNamed } from './customConnectionTestKit'
+import { buttonNamed, settle } from './customConnectionTestKit'
 
 jest.mock('@/components/agents/AgentDialogs', () => ({
   ConfirmAgentAction: ({ title, description, triggerProps, onConfirm }: any) => (
@@ -30,6 +32,7 @@ jest.mock('@/graphql/mutations/agents/manageAgents.gql', () => ({
 jest.mock('react-toastify', () => ({ toast: { error: jest.fn(), success: jest.fn() } }))
 jest.mock('@apollo/client', () => ({
   ...jest.requireActual('@apollo/client'),
+  useApolloClient: jest.fn(),
   useMutation: jest.fn(() => [jest.fn(), { loading: false }]),
 }))
 jest.mock('@/components/common/GenericDialog', () =>
@@ -243,5 +246,74 @@ describe('temporary allows on a grant', () => {
     await open(grant([{ id: 'allow-1', class: 'read', expiresAt: soon() }]), false)
     expect(container.textContent).toContain('Read calls')
     expect(container.querySelector('[data-confirm]')).toBeNull()
+  })
+})
+
+describe('changing when a grant ends, for the grant on screen only', () => {
+  let container: HTMLDivElement
+  let root: Root
+  let save: jest.Mock
+  let refetchQueries: jest.Mock
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    save = jest.fn().mockResolvedValue({ data: {} })
+    refetchQueries = jest.fn().mockResolvedValue([])
+    ;(useMutation as jest.Mock).mockReturnValue([save, { loading: false }])
+    ;(useApolloClient as jest.Mock).mockReturnValue({ refetchQueries })
+  })
+
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    container.remove()
+    jest.clearAllMocks()
+  })
+
+  const saveUntilRevoked = async () => {
+    await act(async () =>
+      root.render(
+        <EditGrantExpiryDialog
+          workflowId="workflow-1"
+          grant={{
+            id: 'grant-1',
+            connection: { id: 'connection-1', name: 'GitHub' },
+            expiresAt: '2099-01-01T10:00:00Z',
+          }}
+        />
+      )
+    )
+    await act(async () => buttonNamed(container, 'Expiry')!.click())
+    await act(async () => {
+      const element = container.querySelector<HTMLSelectElement>('select')!
+      element.value = 'forever'
+      element.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => buttonNamed(container, 'Save')!.click())
+    await settle(() => save.mock.calls.length > 0)
+  }
+
+  test('names the grant it changes', async () => {
+    await saveUntilRevoked()
+
+    expect(save.mock.calls[0][0].variables).toEqual({
+      workflowId: 'workflow-1',
+      connectionId: 'connection-1',
+      grantId: 'grant-1',
+      expiresAt: null,
+    })
+  })
+
+  test('a grant removed meanwhile is refused with the reason, and the Workflow is loaded again', async () => {
+    const reason = 'This access has ended. Reload to see the current state.'
+    save.mockRejectedValue(new Error(reason))
+
+    await saveUntilRevoked()
+    await settle(() => refetchQueries.mock.calls.length > 0)
+
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe(reason)
+    expect(refetchQueries).toHaveBeenCalledWith({ include: ['GetAgentDetail'] })
+    expect(toast.success).not.toHaveBeenCalled()
   })
 })

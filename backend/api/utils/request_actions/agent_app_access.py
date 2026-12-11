@@ -12,6 +12,7 @@ from django.utils.dateparse import parse_datetime
 
 from api.models import (
     AgentConnection,
+    AgentConnectionEnvironment,
     AgentOrganisationSettings,
     AgentRequest,
     AgentWorkflowGrant,
@@ -24,9 +25,12 @@ from api.utils.agent_access import (
 )
 from api.utils.agent_app_access import (
     ACCESS_LEVELS,
+    APP_CLASSES,
     DEFAULT_POLICY,
     WRITE_CLASSES,
     AppAccessError,
+    app_grants,
+    class_effect,
     connection_name,
     released_classes,
     require_member_can_release,
@@ -38,18 +42,26 @@ from api.utils.agent_app_access import (
 )
 from api.utils.agent_config import APP_SERVICE_TYPE
 from api.utils.agents import file_action_request
-from api.utils.asset_visibility import WITHHELD_APP, AppView, asset_visibility
+from api.utils.asset_visibility import (
+    WITHHELD_APP,
+    WITHHELD_CONNECTION,
+    AppView,
+    asset_visibility,
+)
 from api.utils.agent_config.access_policy import full_policy, live_temporary_allows
 
 from . import ActionError, ActionHandler, AppliedAction, fit_title, register
 from .agent_connections import (
     _MAX_DISPLAY_NAME_LENGTH,
+    _WITHHELD_OVERRIDE,
     _connection_errors,
     _granted_access,
+    _may_read_connections,
     _members,
     _references,
     _refuse_credential_text,
     _refuse_removed_since,
+    _removed_since,
     _require,
 )
 from .agent_grants import _refresh_after_commit
@@ -92,6 +104,86 @@ def write_expiry(grant, seconds, now):
     if grant.expires_at is not None and grant.expires_at < expires_at:
         expires_at = grant.expires_at
     return expires_at
+
+
+def _overrides(request, app, environments, existing, access, member, view):
+    """Listed whatever level was asked for, since the approver may raise it."""
+
+    if (
+        app is None
+        or not environments
+        or request.workflow_id is None
+        or request.status != AgentRequest.PENDING
+    ):
+        return []
+    covering = AgentConnectionEnvironment.objects.filter(
+        environment__in=environments
+    ).values("connection_id")
+    grants = (
+        app_grants(request.workflow)
+        .filter(connection__app_id=app.id, connection_id__in=covering)
+        .select_related("connection")
+        .order_by("connection__name", "connection_id")
+    )
+    if existing is not None:
+        grants = grants.exclude(connection_id=existing.id)
+    found = []
+    for grant in grants:
+        connection = grant.connection
+        restricted = {}
+        for name in APP_CLASSES:
+            effect = class_effect(connection.policy, name)
+            if effect != "allow":
+                restricted.setdefault(effect, []).append(name)
+        if not restricted:
+            continue
+        covered = {
+            str(value)
+            for value in connection.app_environments.values_list(
+                "environment_id", flat=True
+            )
+        }
+        shared = [
+            environment
+            for environment in environments
+            if str(environment.id) in covered
+        ]
+        seen = [
+            environment for environment in shared if environment in view.environments
+        ]
+        found.extend(
+            {
+                "connectionId": str(connection.id),
+                "name": (
+                    view.connection_name(connection.name)
+                    if view.app is not None
+                    else WITHHELD_CONNECTION
+                ),
+                "effect": effect,
+                "classes": restricted[effect],
+                "environments": [
+                    {
+                        "id": str(environment.id),
+                        "name": environment.name,
+                        "envType": environment.env_type,
+                    }
+                    for environment in seen
+                ],
+                "hiddenEnvironmentCount": len(shared) - len(seen),
+            }
+            for effect in ("block", "ask")
+            if effect in restricted
+        )
+    if found and not _may_read_connections(member):
+        # Only as asked: such a viewer cannot approve, so cannot change the level.
+        overridden = any(
+            entry["effect"] == "block"
+            or access == "read_write"
+            or "read" in entry["classes"]
+            for entry in found
+        )
+        return [dict(_WITHHELD_OVERRIDE)] if overridden else []
+    return found
 
 
 def write_access_ends(grant, now):
@@ -242,6 +334,9 @@ class AppAccess(ActionHandler):
                 "access": action["access"],
                 "durationSeconds": request.duration_seconds,
             },
+            "overrides": _overrides(
+                request, app, environments, existing, action["access"], member, view
+            ),
         }
 
     def _write_seconds(self, request, value):
@@ -335,6 +430,10 @@ class AppAccess(ActionHandler):
             raise _app_error(exc) from exc
         if reusable_connection(request.organisation_id, app, environments) is None:
             _require(member, "create")
+
+    def out_of_date(self, request):
+        app, _ = self._target(request, request.action)
+        return app is not None and _removed_since(request, connection__app_id=app.id)
 
     def apply(self, request, action, member, inputs):
         _require(member, "read")

@@ -1168,6 +1168,8 @@ class Query(graphene.ObjectType):
     def resolve_app_environments(
         root, info, app_id, environment_id, member_id=None, member_type=MemberType.USER
     ):
+        if member_type == MemberType.AGENT:
+            raise GraphQLError("Agents cannot be app members")
 
         app = App.objects.get(id=app_id)
 
@@ -1328,6 +1330,9 @@ class Query(graphene.ObjectType):
         member_id=None,
         member_type=MemberType.USER,
     ):
+        if member_type == MemberType.AGENT:
+            raise GraphQLError("Agents cannot be app members")
+
         if app_id is None and environment_id is None:
             return None
         elif app_id is not None:

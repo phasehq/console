@@ -5,8 +5,9 @@ would let it read the secret's value back."""
 import pytest
 from rest_framework.test import APIClient
 
+import api.views.agents.app_secrets as app_secrets
 from api.models import AgentEvent, Secret, SecretEvent
-from api.utils.crypto import decrypt_asymmetric
+from api.utils.crypto import decrypt_asymmetric, encrypt_asymmetric
 from api.utils.secrets import get_environment_keys
 
 from .app_secrets import (
@@ -64,6 +65,39 @@ def _refusals(lab):
     ]
 
 
+def _member_sets(secret, secret_type, value):
+    """A member's change of the row, committed while the Agent's update runs."""
+
+    public_key, _ = get_environment_keys(secret.environment_id)
+    Secret.objects.filter(pk=secret.pk).update(
+        type=secret_type, value=encrypt_asymmetric(value, public_key)
+    )
+
+
+def _after_the_check(monkeypatch, change):
+    real_check = app_secrets._makes_config_of_a_secret
+
+    def checked(request, environment):
+        refused = real_check(request, environment)
+        change()
+        return refused
+
+    monkeypatch.setattr(app_secrets, "_makes_config_of_a_secret", checked)
+
+
+def _after_the_update_reads_it(monkeypatch, change):
+    real_get = Secret.objects.get
+    changes = [change]
+
+    def read(*args, **kwargs):
+        row = real_get(*args, **kwargs)
+        if changes:
+            changes.pop()()
+        return row
+
+    monkeypatch.setattr(Secret.objects, "get", read)
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize("stored_type", ["secret", "sealed"])
 def test_an_agent_cannot_change_a_secret_into_a_config_value(writer, stored_type):
@@ -118,6 +152,57 @@ def test_one_refused_retype_refuses_the_whole_update(writer):
     refusal(response, 403, REFUSED)
     assert _stored(plain) == ("secret", 1, "before")
     assert _stored(secret) == ("secret", 1, "the-secret-value")
+
+
+@pytest.mark.django_db
+def test_a_retype_is_refused_when_a_member_makes_the_value_a_secret_after_the_check(
+    writer, monkeypatch
+):
+    config = _typed(put_secret(writer.dev, "LOG_LEVEL", "debug"), "config")
+    _after_the_check(
+        monkeypatch, lambda: _member_sets(config, "secret", "the-new-secret-value")
+    )
+
+    response = _change(writer, config, type="config")
+
+    refusal(response, 403, REFUSED)
+    assert _stored(config) == ("secret", 1, "the-new-secret-value")
+    assert not SecretEvent.objects.filter(environment=writer.dev).exists()
+    assert len(_refusals(writer)) == 1
+
+
+@pytest.mark.django_db
+def test_a_retype_is_refused_when_a_member_makes_the_value_a_secret_after_the_update_reads_it(
+    writer, monkeypatch
+):
+    config = _typed(put_secret(writer.dev, "LOG_LEVEL", "debug"), "config")
+    _after_the_update_reads_it(
+        monkeypatch, lambda: _member_sets(config, "secret", "the-new-secret-value")
+    )
+
+    response = _change(writer, config, type="config")
+
+    refusal(response, 403, REFUSED)
+    assert _stored(config) == ("secret", 1, "the-new-secret-value")
+    assert len(_refusals(writer)) == 1
+
+
+@pytest.mark.django_db
+def test_a_retype_never_saves_a_secret_value_read_while_a_member_changes_the_type_twice(
+    writer, monkeypatch
+):
+    config = _typed(put_secret(writer.dev, "LOG_LEVEL", "debug"), "config")
+    _after_the_check(
+        monkeypatch, lambda: _member_sets(config, "secret", "the-new-secret-value")
+    )
+    _after_the_update_reads_it(
+        monkeypatch, lambda: _member_sets(config, "config", "info")
+    )
+
+    response = _change(writer, config, type="config")
+
+    refusal(response, 403, REFUSED)
+    assert _stored(config) == ("config", 1, "info")
 
 
 @pytest.mark.django_db

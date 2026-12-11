@@ -8,7 +8,12 @@ import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import pytest
+
+from api.models import AuditEvent
 from ee.integrations.logs.streams.serializers import (
+    RESOURCE_LABELS,
+    RESOURCE_TYPE_NAMES,
     audit_event_to_envelope,
     secret_event_to_envelope,
 )
@@ -129,6 +134,34 @@ def test_audit_envelope_fallback_description_without_resource_name():
 
     assert envelope["phase"]["resource"]["type"] == "network_access_policy"
     assert envelope["phase"]["description"] == "Deleted network access policy"
+
+
+def test_every_audit_resource_type_has_a_readable_slug_and_label():
+    codes = {code for code, _ in AuditEvent.RESOURCE_TYPES}
+
+    assert codes - RESOURCE_TYPE_NAMES.keys() == set()
+    assert codes - RESOURCE_LABELS.keys() == set()
+
+
+@pytest.mark.parametrize(
+    "resource_type, slug, description",
+    [
+        ("agent", "agent", "Updated Agent 'deploy-bot'"),
+        ("agent_conn", "agent_connection", "Updated Agent Connection 'deploy-bot'"),
+        ("agent_request", "agent_request", "Updated Agent request 'deploy-bot'"),
+    ],
+)
+def test_audit_envelope_names_agent_resource_types(resource_type, slug, description):
+    event = _audit_event(
+        event_type="U",
+        resource_type=resource_type,
+        resource_metadata={"name": "deploy-bot"},
+        description="",
+    )
+    envelope = audit_event_to_envelope(event, _org())
+
+    assert envelope["phase"]["resource"]["type"] == slug
+    assert envelope["phase"]["description"] == description
 
 
 def test_audit_envelope_service_account_actor_has_no_user_block():

@@ -2,9 +2,11 @@
 gives needs, and its replies and refusals tell a member no more than they may
 read."""
 
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from django.utils import timezone
 from graphql import GraphQLError
 
 from api.models import (
@@ -21,6 +23,7 @@ from api.utils.agents import create_agent_workflow
 from api.utils.request_actions import action_handler
 from backend.graphene.agents.mutations import (
     GrantAgentWorkflowMutation,
+    RevokeAgentWorkflowGrantMutation,
     SetAgentConnectionPolicyMutation,
     UpdateAgentAppConnectionMutation,
     UpdateCustomAgentConnectionMutation,
@@ -202,6 +205,109 @@ def test_a_connection_of_another_organisation_cannot_be_granted(space):
         _grant(space.member, space, elsewhere)
 
     assert not AgentWorkflowGrant.objects.filter(connection=elsewhere).exists()
+
+
+# --- Changing when a named grant ends ----------------------------------------
+
+
+def _change_expiry(space, granted, expires_at):
+    return GrantAgentWorkflowMutation.mutate(
+        None,
+        space.info,
+        workflow_id=space.workflow.id,
+        connection_id=granted.connection_id,
+        grant_id=granted.id,
+        expires_at=expires_at,
+    ).grant
+
+
+def _grant_ids(connection):
+    grants = AgentWorkflowGrant.objects.filter(connection=connection)
+    return sorted(str(item.id) for item in grants)
+
+
+def test_an_expiry_change_to_a_revoked_grant_grants_nothing(space):
+    connection = custom_connection(space)
+    revoked = grant(space, connection)
+    RevokeAgentWorkflowGrantMutation.mutate(None, space.info, grant_id=revoked.id)
+
+    with pytest.raises(GraphQLError, match="This access has ended"):
+        _change_expiry(space, revoked, None)
+
+    assert _grant_ids(connection) == [str(revoked.id)]
+    active = AgentWorkflowGrant.objects.active().filter(connection=connection)
+    assert not active.exists()
+
+
+def test_an_expiry_change_to_a_replaced_grant_leaves_the_new_grant_alone(space):
+    connection = custom_connection(space)
+    revoked = grant(space, connection)
+    RevokeAgentWorkflowGrantMutation.mutate(None, space.info, grant_id=revoked.id)
+    replacement = grant(space, connection)
+    later = (timezone.now() + timedelta(hours=1)).isoformat()
+
+    with pytest.raises(GraphQLError, match="This access has ended"):
+        _change_expiry(space, revoked, later)
+
+    replacement.refresh_from_db()
+    assert replacement.expires_at is None
+    assert _grant_ids(connection) == sorted([str(revoked.id), str(replacement.id)])
+
+
+def test_an_expiry_change_to_the_grant_in_force_changes_its_end(space):
+    connection = custom_connection(space)
+    granted = grant(space, connection)
+    later = timezone.now() + timedelta(hours=5)
+
+    changed = _change_expiry(space, granted, later.isoformat())
+
+    assert str(changed.id) == str(granted.id)
+    granted.refresh_from_db()
+    assert granted.expires_at == later
+    assert _grant_ids(connection) == [str(granted.id)]
+
+
+# --- Granting only where no grant is in force ---------------------------------
+
+
+def _grant_new(space, connection, **options):
+    return GrantAgentWorkflowMutation.mutate(
+        None,
+        space.info,
+        workflow_id=space.workflow.id,
+        connection_id=connection.id,
+        create_only=True,
+        **options,
+    ).grant
+
+
+def test_a_new_grant_leaves_a_grant_made_meanwhile_alone(space):
+    connection = custom_connection(space)
+    soon = timezone.now() + timedelta(hours=1)
+    meanwhile = grant(space, connection)
+    AgentWorkflowGrant.objects.filter(id=meanwhile.id).update(expires_at=soon)
+    later = timezone.now() + timedelta(days=30)
+
+    with pytest.raises(GraphQLError, match="This Workflow already has this Connection"):
+        _grant_new(space, connection, expires_at=later.isoformat())
+
+    meanwhile.refresh_from_db()
+    assert meanwhile.expires_at == soon
+    assert _grant_ids(connection) == [str(meanwhile.id)]
+
+
+def test_a_new_grant_is_given_once_the_last_one_has_ended(space):
+    connection = custom_connection(space)
+    ended = grant(space, connection)
+    AgentWorkflowGrant.objects.filter(id=ended.id).update(
+        expires_at=timezone.now() - timedelta(minutes=1)
+    )
+
+    granted = _grant_new(space, connection)
+
+    assert str(granted.id) != str(ended.id)
+    assert granted.expires_at is None
+    assert _grant_ids(connection) == sorted([str(ended.id), str(granted.id)])
 
 
 def test_renewing_a_packaged_connection_takes_integration_credentials_read(space):

@@ -17,22 +17,48 @@ SECRET_GUARD = {
 }
 
 
-def _guard_stops(service_type, method, path):
-    """Whether a service's guard stops a call, compared as the proxy compares
-    a guard path: one segment for each ``*``, without letter case or one
-    trailing slash."""
+def _path_matches(pattern, path, under=False):
+    """Whether a guard pattern takes a path, compared as the proxy compares
+    it: one segment for each ``*``, without letter case or one trailing
+    slash. With ``under`` it also takes every path below one it matches."""
 
     path = path.lower()
     if len(path) > 1:
         path = path.removesuffix("/")
-    for rule in REGISTRY.get_service(service_type)["secret_guard"]["paths"]:
-        pattern = "".join(
-            "[^/]*" if character == "*" else re.escape(character)
-            for character in rule["pattern"].lower()
-        )
-        if rule.get("method", method) == method and re.fullmatch(pattern, path):
-            return True
-    return False
+    pattern = "".join(
+        "[^/]*" if character == "*" else re.escape(character)
+        for character in pattern.lower()
+    )
+    if under:
+        pattern += "(/.*)?"
+    return re.fullmatch(pattern, path) is not None
+
+
+def _paths_stop(rules, method, path):
+    return any(
+        rule.get("method", method) == method and _path_matches(rule["pattern"], path)
+        for rule in rules
+    )
+
+
+def _guard_stops(service_type, method, path):
+    """Whether a service's guard stops a call."""
+
+    return _paths_stop(
+        REGISTRY.get_service(service_type)["secret_guard"]["paths"], method, path
+    )
+
+
+def _graphql_stops(rules, path, document):
+    """Whether GraphQL guard rules stop a document sent to a path: the path
+    is a rule's or lies under it, and the document names one of its fields."""
+
+    names = set(re.findall(r"[_A-Za-z][_0-9A-Za-z]*", document))
+    return any(
+        _path_matches(rule["pattern"], path, under=True)
+        and names & {field["name"] for field in rule["fields"]}
+        for rule in rules
+    )
 
 
 # Calls that hand back a new credential. A path rule cannot see a call named in
@@ -82,6 +108,14 @@ _MINTING_CALLS = {
         ("POST", "/gitlab/api/v4/projects/42/cluster_agents/5/tokens"),
         # A respelled path reaches the same route.
         ("POST", "/API/v4/Projects/42/access_tokens/"),
+        # The token GitLab's container registry takes, handed out for Basic
+        # credentials outside the API.
+        ("GET", "/jwt/auth"),
+        ("GET", "/gitlab/jwt/auth"),
+        # Rails also routes a format ending, and a POST that names GET.
+        ("GET", "/jwt/auth.xml"),
+        ("GET", "/gitlab/jwt/auth.txt"),
+        ("POST", "/jwt/auth"),
     ],
     "cloudflare": [
         ("POST", "/client/v4/user/tokens"),
@@ -95,6 +129,8 @@ _MINTING_CALLS = {
         # A tunnel's token is read, not made: it is what runs the connector.
         ("GET", "/client/v4/accounts/acc1/cfd_tunnel/t1/token"),
         ("GET", "/client/v4/accounts/acc1/warp_connector/t1/token"),
+        # A new tunnel comes back with its token, or runs on the caller's secret.
+        ("POST", "/client/v4/accounts/acc1/cfd_tunnel"),
         ("POST", "/client/v4/accounts/acc1/stream/keys"),
     ],
     "vercel": [
@@ -102,6 +138,13 @@ _MINTING_CALLS = {
         ("POST", "/v1/projects/prj_1/token"),
         # Called with an empty body, it makes a new bypass secret.
         ("PATCH", "/v1/projects/prj_1/protection-bypass"),
+        # A route may also answer under a version other than the documented one.
+        ("POST", "/v5/user/tokens"),
+        ("POST", "/v2/projects/prj_1/token"),
+        ("PATCH", "/v2/projects/prj_1/protection-bypass"),
+        ("POST", "/v1/edge-config/ecfg_1/token"),
+        # The same Edge Config token, under the API's newer name.
+        ("POST", "/v1/global-config/ecfg_1/token"),
     ],
     "supabase": [("POST", "/v1/projects/abcdefghij/api-keys")],
     "github": [
@@ -184,6 +227,15 @@ _OTHER_CALLS = {
         ("GET", "/client/v4/accounts/acc1/cfd_tunnel/t1"),
         ("GET", "/client/v4/accounts/acc1/cfd_tunnel/t1/configurations"),
         ("POST", "/client/v4/accounts/acc1/cfd_tunnel/t1/token"),
+        ("GET", "/client/v4/accounts/acc1/cfd_tunnel"),
+        ("PATCH", "/client/v4/accounts/acc1/cfd_tunnel/t1"),
+        ("DELETE", "/client/v4/accounts/acc1/cfd_tunnel/t1"),
+        ("PUT", "/client/v4/accounts/acc1/cfd_tunnel/t1/configurations"),
+        ("GET", "/client/v4/accounts/acc1/warp_connector"),
+        ("POST", "/client/v4/accounts/acc1/warp_connector"),
+        ("PATCH", "/client/v4/accounts/acc1/warp_connector/t1"),
+        ("GET", "/client/v4/accounts/acc1/tunnels"),
+        ("POST", "/client/v4/accounts/acc1/tunnels"),
         ("GET", "/client/v4/accounts/acc1/stream/keys"),
         ("DELETE", "/client/v4/accounts/acc1/stream/keys/k1"),
     ],
@@ -193,10 +245,17 @@ _OTHER_CALLS = {
         ("GET", "/v9/projects/prj_1"),
         ("POST", "/v10/projects/prj_1/env"),
         ("GET", "/v1/projects/prj_1/token"),
+        ("POST", "/v1/edge-config"),
+        ("GET", "/v1/edge-config/ecfg_1/tokens"),
+        ("DELETE", "/v1/edge-config/ecfg_1/tokens"),
+        ("PATCH", "/v1/edge-config/ecfg_1/items"),
+        ("GET", "/v1/global-config/ecfg_1/token"),
     ],
     "supabase": [
         ("GET", "/v1/projects/abcdefghij/api-keys"),
         ("POST", "/v1/projects"),
+        ("POST", "/v1/projects/abcdefghij/cli/login-role"),
+        ("DELETE", "/v1/projects/abcdefghij/cli/login-role"),
     ],
     "github": [
         ("GET", "/app/installations/1"),
@@ -300,6 +359,48 @@ def test_railways_guard_names_the_graphql_fields_that_hand_back_a_token():
     }
 
 
+_RAILWAY_TOKEN_MUTATION = 'mutation { apiTokenCreate(input: {name: "ci"}) }'
+
+
+@pytest.mark.parametrize("path", ["/graphql/v2", "/GraphQL/v2/", "/graphql"])
+def test_railways_guard_stops_a_token_mutation_sent_to_its_api(path):
+    # The API is served at /graphql/v2, under the one path the rule names.
+    rules = REGISTRY.get_service("railway")["secret_guard"]["graphql"]
+
+    assert _graphql_stops(rules, path, _RAILWAY_TOKEN_MUTATION)
+    assert _graphql_stops(
+        rules, path, "mutation M { projectTokenCreate(input: {}) }"
+    )
+    assert not _graphql_stops(rules, path, "query { me { projects { id } } }")
+
+
+@pytest.mark.parametrize(
+    "hosts",
+    [
+        [{"match": "exact", "value": "gitlab.com"}],
+        [{"match": "exact", "value": "gitlab.com", "port": 443}],
+        [{"match": "suffix", "value": ".gitlab.com"}],
+    ],
+)
+def test_a_custom_connection_on_gitlab_com_cannot_get_a_registry_token(hosts):
+    # A custom Connection need not keep to /api/*, as GitLab's own does.
+    paths = REGISTRY.secret_guard_for_hosts(hosts)["paths"]
+
+    assert _paths_stop(paths, "GET", "/jwt/auth")
+    assert _paths_stop(paths, "GET", "/JWT/Auth/")
+    assert _paths_stop(paths, "GET", "/jwt/auth.xml")
+    assert _paths_stop(paths, "POST", "/jwt/auth")
+    assert not _paths_stop(paths, "GET", "/api/v4/projects/42/registry/repositories")
+
+
+def test_a_custom_connection_on_railways_api_host_cannot_mint_a_token():
+    hosts = [{"match": "exact", "value": "backboard.railway.com"}]
+
+    rules = REGISTRY.secret_guard_for_hosts(hosts)["graphql"]
+
+    assert _graphql_stops(rules, "/graphql/v2", _RAILWAY_TOKEN_MUTATION)
+
+
 def test_the_services_with_graphql_guard_rules():
     assert [
         service_type
@@ -388,6 +489,16 @@ def test_the_aws_guard_stops_grafana_service_account_and_gamelift_compute_tokens
         ("gamelift", "RequestUploadCredentials"),
         ("lightsail", "GetRelationalDatabaseMasterUserPassword"),
         ("lightsail", "CreateContainerServiceRegistryLogin"),
+        # An SSH key the caller holds, for instances it launches or one running.
+        ("ec2", "ImportKeyPair"),
+        ("ec2-instance-connect", "SendSSHPublicKey"),
+        ("ec2-instance-connect", "SendSerialConsoleSSHPublicKey"),
+        # A URL that signs its holder in to a SageMaker app.
+        ("sagemaker", "CreatePresignedDomainUrl"),
+        ("sagemaker", "CreatePresignedNotebookInstanceUrl"),
+        ("sagemaker", "CreatePresignedMlflowTrackingServerUrl"),
+        ("sagemaker", "CreatePresignedMlflowAppUrl"),
+        ("sagemaker", "CreatePartnerAppPresignedUrl"),
     ],
 )
 def test_an_aws_operation_that_hands_back_a_credential_is_guarded(service, operation):
@@ -437,6 +548,10 @@ _AWS_MINTING_CALLS = [
     ("iot", "POST", "/provisioning-templates/fleet/provisioning-claim", ()),
     ("iot", "POST", "/certificates", ("setAsActive",)),
     ("iot", "POST", "/keys-and-certificate", ()),
+    # Or a certificate the caller made itself.
+    ("iot", "POST", "/certificate/register", ()),
+    ("iot", "POST", "/certificate/register", ("setAsActive",)),
+    ("iot", "POST", "/certificate/register-no-ca", ()),
 ]
 _AWS_OTHER_CALLS = [
     ("appsync", "GET", "/v1/apis/abc123", ()),
@@ -446,6 +561,7 @@ _AWS_OTHER_CALLS = [
     ("apigateway", "GET", "/restapis", ("includeValues",)),
     ("iot", "GET", "/provisioning-templates/fleet", ()),
     ("iot", "GET", "/certificates", ()),
+    ("iot", "GET", "/certificates/abc123", ()),
     ("iot", "POST", "/provisioning-templates", ()),
 ]
 

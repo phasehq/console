@@ -104,6 +104,11 @@ class UpdateWorkflowContext(ActionHandler):
                 "You don't have permission to update this Workflow", code="forbidden"
             )
 
+    def out_of_date(self, request):
+        return _digest(request.workflow.context_markdown) != (
+            request.progress or {}
+        ).get("baseline_context")
+
     def apply(self, request, action, member, inputs):
         _inputs(inputs)
         try:

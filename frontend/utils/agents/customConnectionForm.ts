@@ -8,6 +8,7 @@ import * as ipaddr from 'ipaddr.js'
 import {
   HTTP_LIMITS,
   HTTP_SPEC_VERSION,
+  namesThisMachine,
   type HttpDefinition,
   type HttpField,
   type HttpHostRule,
@@ -133,6 +134,7 @@ const HEADER_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 const FIELD_NAME = /^[a-z][a-z0-9]{0,31}$/
 const ENVIRONMENT_NAME = /^[A-Z][A-Z0-9_]{0,63}$/
 const DECOY_PREFIX = /^[A-Za-z0-9_-]{0,16}$/
+const EXPORTED_IDENTIFIER = /^[A-Za-z0-9._@+-]{1,256}$/
 
 const REFUSED_HEADERS = new Set([
   'host',
@@ -144,6 +146,15 @@ const REFUSED_HEADERS = new Set([
   'upgrade',
   'te',
   'trailer',
+  // The proxy strips, refuses or rewrites these, so a secret there never arrives.
+  'keep-alive',
+  'proxy-authenticate',
+  'expect',
+  'accept-encoding',
+  // The proxy's access rules read the method from these before it adds anything.
+  'x-http-method-override',
+  'x-http-method',
+  'x-method-override',
 ])
 
 const RESERVED_ENVIRONMENT_NAMES = new Set([
@@ -164,6 +175,23 @@ const RESERVED_ENVIRONMENT_NAMES = new Set([
   'NODE_EXTRA_CA_CERTS',
   'REQUESTS_CA_BUNDLE',
   'CURL_CA_BUNDLE',
+  'JAVA_TOOL_OPTIONS',
+  'SHELLOPTS',
+  'BASHOPTS',
+  'PS1',
+  'PS2',
+  'PS3',
+  'PS4',
+  // The proxy sets these itself and refuses a plan that also sets them.
+  'AWS_CA_BUNDLE',
+  'GRPC_DEFAULT_SSL_ROOTS_FILE_PATH',
+  'NIX_SSL_CERT_FILE',
+  'PIP_CERT',
+  'DENO_CERT',
+  'PGSSLROOTCERT',
+  'PGHOST',
+  'PGPORT',
+  'PGSSLMODE',
   // Names the packaged AWS and PostgreSQL services manage. The server reads
   // these from its service registry and stays the authority on the list.
   'AWS_ACCESS_KEY_ID',
@@ -208,6 +236,24 @@ export const environmentNameProblem = (name: string): string => {
 
 export type ParsedHost = { match: 'exact' | 'suffix'; value: string }
 
+// RFC 5952 as the backend writes it; ipaddr.js shortens a later zero run that ties a leading one.
+const canonicalIPv6 = (parts: number[]) => {
+  let start = -1
+  let length = 0
+  for (let index = 0; index < parts.length; index += 1) {
+    let end = index
+    while (end < parts.length && parts[end] === 0) end += 1
+    if (end - index > length) {
+      start = index
+      length = end - index
+    }
+    index = Math.max(index, end - 1)
+  }
+  const groups = parts.map((part) => part.toString(16))
+  if (length < 2) return groups.join(':')
+  return `${groups.slice(0, start).join(':')}::${groups.slice(start + length).join(':')}`
+}
+
 /**
  * Read a host as typed: `api.example.com`, or `*.example.com` for a domain
  * and its subdomains. Returns the rule, or a message saying what is wrong.
@@ -231,7 +277,18 @@ export const parseHostInput = (input: string): ParsedHost | { error: string } =>
     (bare.includes(':') && !bare.includes('%') && ipaddr.IPv6.isValid(bare))
   if (isAddress) {
     if (suffix) return { error: 'An IP address cannot match subdomains.' }
-    return { match: 'exact', value: bare }
+    if (!bare.includes(':')) return { match: 'exact', value: bare }
+    // ipaddr.js reads ::a.b.c.d as IPv4-mapped, so a dotted part is refused before parsing.
+    if (bare.includes('.'))
+      return {
+        error: 'Enter the IPv4 address on its own, or the IPv6 address without a dotted part.',
+      }
+    const { parts } = ipaddr.IPv6.parse(bare)
+    const zeros = (count: number) => parts.slice(0, count).every((part) => part === 0)
+    const mapped = zeros(5) && parts[5] === 0xffff
+    const compatible = zeros(6) && (parts[6] !== 0 || parts[7] > 1)
+    if (mapped || compatible) return { error: 'Enter the IPv4 address on its own.' }
+    return { match: 'exact', value: canonicalIPv6(parts) }
   }
   if (hostname.includes(':'))
     return { error: 'Enter the port in its own field, not after the host name.' }
@@ -308,6 +365,13 @@ export const buildCustomConnectionDefinition = (form: CustomConnectionForm): Bui
       invalid(`${key}:host`, parsed.error)
       continue
     }
+    if (form.allowPlainHttp && namesThisMachine(parsed.value)) {
+      invalid(
+        `${key}:host`,
+        'Plain HTTP cannot be allowed for the machine that runs the Agent: the Agent could listen there and receive the secret. Use HTTPS.'
+      )
+      continue
+    }
     const rule: HttpHostRule = { match: parsed.match, value: parsed.value }
     const portText = row.port.trim()
     if (portText) {
@@ -317,6 +381,12 @@ export const buildCustomConnectionDefinition = (form: CustomConnectionForm): Bui
         continue
       }
       rule.port = port
+    } else if (form.allowPlainHttp) {
+      invalid(
+        `${key}:port`,
+        'Enter a port. With plain HTTP allowed, a host without one gets the secret on every port.'
+      )
+      continue
     }
     if (row.path) {
       if (!row.path.trim() || !row.path.startsWith('/')) {
@@ -431,6 +501,16 @@ export const buildCustomConnectionDefinition = (form: CustomConnectionForm): Bui
         usernameOk = false
       }
       const usernameEnvironment = checkEnvironment(`${key}:usernameEnv`, row.usernameEnv)
+      if (usernameOk && usernameEnvironment && !EXPORTED_IDENTIFIER.test(username)) {
+        invalid(
+          `${key}:username`,
+          'To export the username, use only letters, digits, dots, underscores, @, + or hyphens.'
+        )
+        usernameOk = false
+      } else if (usernameOk && username.includes(':')) {
+        invalid(`${key}:username`, "A Basic authentication username cannot contain ':'.")
+        usernameOk = false
+      }
       if (usernameOk) {
         const usernameField = FIELD_NAME.test(row.usernameField)
           ? row.usernameField

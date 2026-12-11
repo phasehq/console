@@ -438,6 +438,9 @@ class AddTeamMembersMutation(graphene.Mutation):
     @classmethod
     @transaction.atomic
     def mutate(cls, root, info, team_id, member_ids, member_type=MemberType.USER):
+        if member_type == MemberType.AGENT:
+            raise GraphQLError("Agents cannot be team members")
+
         user = info.context.user
         team = Team.objects.get(id=team_id, deleted_at__isnull=True)
         org = team.organisation
@@ -543,6 +546,9 @@ class RemoveTeamMemberMutation(graphene.Mutation):
     @classmethod
     @transaction.atomic
     def mutate(cls, root, info, team_id, member_id, member_type=MemberType.USER):
+        if member_type == MemberType.AGENT:
+            raise GraphQLError("Agents cannot be team members")
+
         user = info.context.user
         team = Team.objects.get(id=team_id, deleted_at__isnull=True)
         org = team.organisation

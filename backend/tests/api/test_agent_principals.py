@@ -1,5 +1,7 @@
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from nacl.bindings import crypto_scalarmult_base
 
 from api.models import (
@@ -528,10 +530,73 @@ def test_deleting_org_member_retires_all_agent_access(organisation, member):
         deleted_at__isnull=True,
     ).exists()
     assert token.deleted_at is not None
-    # The member could run any Workflow of the organisation they could reach,
-    # and no row says which: every one of its Workflows moves on, and no other.
+    # The Workflows the member could run or held a token for move on, and no other.
     assert workflow.config_generation == 2
     assert elsewhere.config_generation == 1
+
+
+@pytest.mark.django_db
+def test_removing_a_member_moves_the_generation_of_only_the_workflows_they_reach(
+    organisation, member, developer_role
+):
+    admin_role = Role.objects.create(
+        name="Admin", organisation=organisation, is_default=True, managed_key="admin"
+    )
+    admin = _create_member(organisation, admin_role, "reach-admin")
+    bystander = _create_member(organisation, developer_role, "reach-bystander")
+    agent, assigned = create_agent_with_default_workflow(
+        organisation=organisation,
+        name="Reach Agent",
+        harness_type=Agent.OTHER,
+        created_by=member,
+    )
+    minted_on, untouched = (
+        AgentWorkflow.objects.create(organisation=organisation, agent=agent, name=name)
+        for name in ("Minted on", "Untouched")
+    )
+    # Minted while an Admin, then demoted by a path that retired nothing.
+    OrganisationMember.objects.filter(id=member.id).update(role=admin_role)
+    mint_agent_token(agent=agent, workflow=minted_on, name="stale", created_by=member)
+    OrganisationMember.objects.filter(id=member.id).update(role=developer_role)
+
+    def generations():
+        return [
+            AgentWorkflow.objects.get(pk=workflow.pk).config_generation
+            for workflow in (assigned, minted_on, untouched)
+        ]
+
+    bystander.delete()
+    assert generations() == [1, 1, 1]
+
+    OrganisationMember.objects.get(id=member.id).delete()
+    assert generations() == [2, 2, 1]
+
+    # Global access reaches every Workflow without a row to say so.
+    admin.delete()
+    assert generations() == [3, 3, 2]
+
+
+@pytest.mark.django_db
+def test_removing_members_of_an_organisation_without_agents_locks_and_moves_nothing(
+    organisation, member
+):
+    admin_role = Role.objects.create(
+        name="Admin", organisation=organisation, is_default=True, managed_key="admin"
+    )
+    admin = _create_member(organisation, admin_role, "quiet-admin")
+
+    with CaptureQueriesContext(connection) as removals:
+        OrganisationMember.objects.get(id=member.id).delete()
+        OrganisationMember.objects.get(id=admin.id).delete()
+
+    statements = [query["sql"] for query in removals.captured_queries]
+    assert not [sql for sql in statements if " FOR " in sql]
+    assert not [
+        sql for sql in statements if sql.startswith('UPDATE "api_agentworkflow"')
+    ]
+    assert not OrganisationMember.objects.filter(
+        id__in=[member.id, admin.id], deleted_at__isnull=True
+    ).exists()
 
 
 @pytest.mark.django_db

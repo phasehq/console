@@ -19,6 +19,7 @@ from api.utils.access.permissions import (
 )
 from api.utils.access.roles import (
     get_default_role_template,
+    keep_stored_agent_permissions,
     normalize_custom_role_permissions as _normalize_permissions,
     validate_custom_role_permissions as _validate_permissions,
     prune_retired_permissions,
@@ -312,7 +313,9 @@ class PublicRoleDetailView(APIView):
             color = request.data.get("color")
             permissions = request.data.get("permissions")
             if isinstance(permissions, dict):
-                permissions = _normalize_permissions(permissions)
+                permissions = keep_stored_agent_permissions(
+                    _normalize_permissions(permissions), role
+                )
 
             # Diff the normalized policy so the audit event matches what is saved.
             old_values, new_values = build_change_values(

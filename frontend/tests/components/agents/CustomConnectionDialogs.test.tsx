@@ -66,7 +66,7 @@ const twoSecrets: HttpDefinition = {
   preset: 'headers',
 }
 
-const STORED_MASK = '•'.repeat(40)
+const STORED_MASK = 'Stored. Leave blank to keep.'
 
 describe('custom Connection dialogs', () => {
   let container: HTMLDivElement
@@ -294,6 +294,11 @@ describe('custom Connection dialogs', () => {
     await act(async () => toggles[0].click())
     await act(async () => toggles[1].click())
     expect(container.textContent).toContain('anyone on the network path can read the secret')
+    expect(container.textContent).toContain(
+      'Never for a service on the machine that runs the Agent: the Agent could listen on that port and receive the secret.'
+    )
+    expect(container.textContent).toContain('a host without one gets the secret on every port')
+    await type(field(container, 'Port for host 1'), '8080')
 
     await submit()
     await settle(() => mutations.create.mock.calls.length > 0)
@@ -317,7 +322,7 @@ describe('custom Connection dialogs', () => {
     return mutations.update.mock.calls[0][0].variables
   }
 
-  test('shows the stored secret as masking dots that are never a value', async () => {
+  test('says in words that a stored secret is kept, and never reads it back', async () => {
     const onOpen = jest.fn()
     await openEdit(stored, onOpen)
 
@@ -325,12 +330,60 @@ describe('custom Connection dialogs', () => {
     const [token] = secretInputs()
     expect(secretInputs()).toHaveLength(1)
     expect(token).toBe(field(container, 'Token'))
-    // Nothing is read back: the dots are a placeholder over an empty input.
+    // Nothing is read back: the words are a placeholder over an empty input.
     expect(token.value).toBe('')
     expect(token.placeholder).toBe(STORED_MASK)
     expect(token.required).toBe(false)
     expect(container.textContent).not.toContain('Update secret')
     expect(container.textContent).not.toContain('Rotate')
+  })
+
+  test('asks password managers to leave secret inputs alone, on create and on edit', async () => {
+    const optedOut = (input: HTMLInputElement) => ({
+      autocomplete: input.getAttribute('autocomplete'),
+      onePassword: input.hasAttribute('data-1p-ignore'),
+      lastPass: input.getAttribute('data-lpignore'),
+      bitwarden: input.hasAttribute('data-bwignore'),
+    })
+    const expected = {
+      autocomplete: 'new-password',
+      onePassword: true,
+      lastPass: 'true',
+      bitwarden: true,
+    }
+    await act(async () =>
+      root.render(
+        <CreateCustomConnectionForm
+          organisationId="org-1"
+          initialName="Example API"
+          serviceSelect={<div />}
+          onCreated={jest.fn()}
+        />
+      )
+    )
+    expect(secretInputs().map(optedOut)).toEqual([expected])
+
+    await openEdit(twoSecrets)
+    expect(secretInputs().map(optedOut)).toEqual([expected, expected])
+  })
+
+  test('says that the secret reaches the Phase proxy of anyone running a Workflow granted it', async () => {
+    const line =
+      "At runtime, the Phase proxy on the machine of anyone who runs a Workflow granted this Connection receives the secret and adds it to the Agent's requests."
+    await act(async () =>
+      root.render(
+        <CreateCustomConnectionForm
+          organisationId="org-1"
+          initialName="Example API"
+          serviceSelect={<div />}
+          onCreated={jest.fn()}
+        />
+      )
+    )
+    expect(container.textContent).toContain(line)
+
+    await openEdit()
+    expect(container.textContent).toContain(line)
   })
 
   test('saving is off until something changes, and on again only while it differs', async () => {
@@ -343,10 +396,13 @@ describe('custom Connection dialogs', () => {
     await type(field(container, 'Connection name'), 'Example API')
     expect(save().disabled).toBe(true)
 
+    // Dropping the path asks for the secret; putting it back asks for nothing again.
     await type(field(container, 'Path for host 1 (optional)'), '')
-    expect(save().disabled).toBe(false)
+    expect(save().disabled).toBe(true)
+    expect(save().title).toBe('Enter the secret for token.')
     await type(field(container, 'Path for host 1 (optional)'), '/v1/*')
     expect(save().disabled).toBe(true)
+    expect(save().title).toBe('Nothing has changed.')
 
     await type(secretInputs()[0], SECRET)
     expect(save().disabled).toBe(false)
@@ -363,16 +419,37 @@ describe('custom Connection dialogs', () => {
     await openEdit()
 
     expect(field(container, 'Host 1').value).toBe('api.example.com')
-    // Dropping the path shows the Agent nothing new.
-    await type(field(container, 'Path for host 1 (optional)'), '')
+    // An environment variable name shows the Agent nothing new.
+    await click(container, 'Advanced')
+    await type(field(container, 'Environment variable name (optional)'), 'EXAMPLE_API_KEY')
     // The stored secret still stands.
     expect(secretInputs()[0].placeholder).toBe(STORED_MASK)
     expect(container.textContent).not.toContain('enter the secret again')
 
     expect(await saved()).toEqual({
       connectionId: 'connection-1',
-      definition: { ...stored, hosts: [{ match: 'exact', value: 'api.example.com' }] },
+      definition: {
+        ...stored,
+        fields: [
+          { name: 'token', kind: 'secret', source: { type: 'sealed' }, env: 'EXAMPLE_API_KEY' },
+        ],
+      },
     })
+  })
+
+  test('an edit that drops a path asks for the secret up front and says why', async () => {
+    await openEdit()
+
+    await type(field(container, 'Path for host 1 (optional)'), '')
+    expect(container.textContent).toContain('A host rule now covers paths it did not.')
+    expect(secretInputs()[0].placeholder).toBe('')
+    expect(secretInputs()[0].required).toBe(true)
+    expect(save().disabled).toBe(true)
+
+    await type(secretInputs()[0], SECRET)
+    const variables = await saved()
+    expect(variables.definition.hosts).toEqual([{ match: 'exact', value: 'api.example.com' }])
+    expect((await opened(variables.sealedValue)).fields).toEqual({ token: SECRET })
   })
 
   test('an edit that adds text the Agent reads asks for the secret up front and says why', async () => {

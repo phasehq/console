@@ -1,3 +1,5 @@
+#import "./agentConnectionHostRules.gql"
+
 query GetAgentDetail($organisationId: ID!, $agentId: ID!, $includeRequests: Boolean!) {
   agents(organisationId: $organisationId, agentId: $agentId) {
     id
@@ -71,7 +73,7 @@ query GetAgentDetail($organisationId: ID!, $agentId: ID!, $includeRequests: Bool
         name
         serviceType
         state
-        hostRulesVersion
+        ...AgentConnectionHostRulesFields
         authentication {
           id
           name

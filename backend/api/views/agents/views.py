@@ -29,10 +29,13 @@ from api.models import (
     AgentRequest,
     AgentWorkflow,
     AgentWorkflowGrant,
+    AuditEvent,
     ProviderCredentials,
 )
 from api.throttling import PlanBasedRateThrottle
 from api.utils.access.middleware import IsIPAllowed
+from api.utils.audit_logging import get_actor_info, log_audit_event
+from api.utils.rest import get_resolver_request_meta
 from api.utils.agent_access import (
     DurationError,
     applied_access,
@@ -57,7 +60,9 @@ from api.utils.request_actions import (
     ActionError,
     action_handler,
     fit_title,
+    has_format_character,
 )
+from api.utils.request_actions.agent_connections import _grant_changed
 from api.views.agents.base import (
     AgentJSONParser,
     AgentRuntimeError,
@@ -75,6 +80,7 @@ from api.views.agents.runtime import (
     client_can_enforce,
     negotiate_client,
     prepare_workflow,
+    record_releases,
     resolve_runtime_capabilities,
     resolve_workflow_config,
 )
@@ -200,9 +206,13 @@ def _same_request_target(
     action=None,
     duration_seconds=None,
 ):
-    """Whether a request reusing a dedupKey asks for the same thing."""
+    """Whether a request reusing a dedupKey asks for the same thing. A value the
+    Agent left out is not compared: what the Console filled in may have changed."""
 
-    if agent_request.duration_seconds != duration_seconds:
+    if (
+        duration_seconds is not None
+        and agent_request.duration_seconds != duration_seconds
+    ):
         return False
     if action or agent_request.action:
         return (
@@ -223,8 +233,13 @@ def _same_request_target(
     if agent_request.status != AgentRequest.APPROVED:
         # Fulfilling a request replaces these with the credential a member
         # chose, so they say what was asked only until then.
-        stored += [agent_request.credential_provider, agent_request.credential_name]
-        requested += [credential_provider, credential_name]
+        for was, asked in (
+            (agent_request.credential_provider, credential_provider),
+            (agent_request.credential_name, credential_name),
+        ):
+            if asked not in (None, ""):
+                stored.append(was)
+                requested.append(asked)
         if kind != AgentRequest.SETUP:
             stored.append(agent_request.credential_id)
             requested.append(credential_id)
@@ -243,6 +258,9 @@ def _answers_repeated_ask(agent_request, now):
             # An action changes something a member can undo, so once carried
             # out it answers nothing: the same ask reaches a member again.
             return False
+        if agent_request.kind == AgentRequest.CREDENTIAL_UPDATE:
+            # A credential can stop working again after it was replaced.
+            return False
         # An approval answers only while the access it gave is in force. Once
         # that expires or a member takes it away, the same ask has to reach a
         # member again.
@@ -257,6 +275,44 @@ def _answers_repeated_ask(agent_request, now):
         and agent_request.resolved_at
         and agent_request.resolved_at > now - _DENIAL_COOLDOWN
     )
+
+
+def _out_of_date(agent_request):
+    if agent_request.action:
+        return action_handler(agent_request.action).out_of_date(agent_request)
+    # What fulfilling a credential update checks before it swaps the credential.
+    connection = agent_request.connection
+    baseline = (agent_request.progress or {}).get("baseline_authentication_id")
+    return (
+        connection is None
+        or connection.deleted_at is not None
+        or connection.state != AgentConnection.ACTIVE
+        or connection.authentication_id is None
+        or not baseline
+        or str(connection.authentication_id) != str(baseline)
+        or _grant_changed(agent_request)
+    )
+
+
+def _close_if_out_of_date(requests, now, target):
+    """Cancel the pending request that would answer this ask when it can no longer
+    be approved as it was made, so that the ask is filed again."""
+
+    with transaction.atomic():
+        agent_request = (
+            requests.select_for_update(of=("self",)).order_by("-created_at").first()
+        )
+        if (
+            agent_request is not None
+            and agent_request.status == AgentRequest.PENDING
+            and (
+                agent_request.action
+                or agent_request.kind == AgentRequest.CREDENTIAL_UPDATE
+            )
+            and _same_request_target(agent_request, **target)
+            and _out_of_date(agent_request)
+        ):
+            close_agent_request(agent_request, AgentRequest.CANCELLED, now)
 
 
 _PROGRESS_FIELDS = frozenset({
@@ -466,6 +522,46 @@ def _request_reply(caller, agent_request, *, cooldown=False):
     return _request_response(agent_request, cooldown=cooldown)
 
 
+def _audit_request(request, caller, agent_request, event_type, verb):
+    """Record a change to a request in the organisation's audit log.
+
+    The audit log names people and service accounts, so an Agent token is
+    recorded as the member who made it, with the token and its Agent beside them.
+    """
+
+    actor_type, actor_id, actor_metadata = get_actor_info(request)
+    if actor_type == "agent":
+        member = caller.human_account
+        actor_metadata = {
+            "email": getattr(member.user, "email", ""),
+            "username": getattr(member.user, "username", ""),
+            "token": actor_metadata.get("token"),
+            "agent": {"id": actor_id, "name": actor_metadata.get("name", "")},
+            "workflow": actor_metadata.get("workflow"),
+        }
+        actor_type, actor_id = "user", str(member.id)
+    requested = (agent_request.progress or {}).get("requested_title")
+    ip_address, user_agent = get_resolver_request_meta(request)
+    log_audit_event(
+        organisation=caller.organisation,
+        event_type=event_type,
+        resource_type=AuditEvent.AGENT_REQUEST,
+        resource_id=str(agent_request.id),
+        actor_type=actor_type,
+        actor_id=actor_id,
+        actor_metadata=actor_metadata,
+        resource_metadata={
+            "workflow_id": str(agent_request.workflow_id),
+            "kind": agent_request.kind,
+            "status": agent_request.status,
+            **({"requested_title": requested} if requested else {}),
+        },
+        description=f"{verb} Agent request '{agent_request.title}'",
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
+
+
 class AgentRuntimeConfigView(AgentRuntimeAPIView):
     """``POST /v1/agents/runtime/config/``: what a proxy needs to run a
     Workflow, secrets included. A proxy calls it when it starts and whenever
@@ -500,6 +596,8 @@ class AgentRuntimeConfigView(AgentRuntimeAPIView):
             return resolve_workflow_config(caller, prepared)
 
         generation, config = _confirmed_config(caller, build)
+        # Not caught: a value whose release cannot be recorded is not sent.
+        record_releases(request, caller, config)
         return Response(
             {
                 "schema_version": SCHEMA_VERSION,
@@ -748,6 +846,7 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
             not isinstance(title, str)
             or len(title.strip()) > _MAX_REQUEST_TITLE
             or _TITLE_CONTROL_CHARACTER.search(title.strip())
+            or has_format_character(title)
         ):
             raise AgentRuntimeError(
                 "invalid_request_title",
@@ -794,6 +893,17 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
 
         def refuse_credential_name(value):
             # The name becomes the request's title and its Connection's name.
+            if _TITLE_CONTROL_CHARACTER.search(value):
+                raise AgentRuntimeError(
+                    "invalid_credential_name",
+                    "credentialName must not contain control characters.",
+                )
+            if has_format_character(value):
+                raise AgentRuntimeError(
+                    "invalid_credential_name",
+                    "credentialName must not contain invisible formatting "
+                    "characters.",
+                )
             if _CREDENTIAL_TEXT.search(value):
                 raise AgentRuntimeError(
                     "credential_in_request_name",
@@ -916,6 +1026,8 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                     "version": 1,
                     "connectionId": connection_id,
                 }
+        # A repeated ask is recognised by what the Agent sent, not what is filled in.
+        asked_provider, asked_name = credential_provider, credential_name or ""
         if action is None and kind == AgentRequest.CREDENTIAL_UPDATE:
             try:
                 service = get_config_registry().get_service(service_type)
@@ -1002,14 +1114,20 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                     ),
                 ) from exc
 
+        # ``duration_seconds`` holds the organisation's default when none was sent.
+        asked_duration = (
+            duration_seconds
+            if request.data.get("duration_seconds") is not None
+            else None
+        )
         if not dedup_key:
             intent = (
                 {
                     "kind": kind,
                     "connection": str(connection_id or ""),
                     "service": service_type,
-                    "credential_provider": credential_provider,
-                    "credential_name": credential_name,
+                    "credential_provider": asked_provider,
+                    "credential_name": asked_name,
                     "credential_id": str(credential_id or ""),
                     "related_request": str(related_request_id or ""),
                 }
@@ -1020,18 +1138,31 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                     "related_request": str(related_request_id or ""),
                 }
             )
-            if duration_seconds is not None:
-                intent["duration"] = duration_seconds
+            if asked_duration is not None:
+                intent["duration"] = asked_duration
             dedup_key = "intent-" + blake2b(
                 json.dumps(intent, sort_keys=True).encode(),
                 encoder=RawEncoder,
                 digest_size=32,
             ).hex()
 
+        target = {
+            "kind": kind,
+            "connection": connection,
+            "service_type": service_type,
+            "credential_provider": asked_provider,
+            "credential_name": asked_name,
+            "credential_id": credential_id,
+            "related_request_id": related_request_id,
+            "action": action,
+            "duration_seconds": asked_duration,
+        }
         now = timezone.now()
         scoped_requests = _request_queryset(caller)
         # Commit expiry on its own so a later error in this request can't undo it.
         expire_overdue_requests(scoped_requests, now)
+        # Before the Workflow is locked: an approval locks its request first.
+        _close_if_out_of_date(scoped_requests.filter(dedup_key=dedup_key), now, target)
 
         with transaction.atomic():
             try:
@@ -1064,18 +1195,7 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                 "-created_at"
             ).first()
             if existing is not None and _answers_repeated_ask(existing, now):
-                if not _same_request_target(
-                    existing,
-                    kind=kind,
-                    connection=connection,
-                    service_type=service_type,
-                    credential_provider=credential_provider,
-                    credential_name=credential_name,
-                    credential_id=credential_id,
-                    related_request_id=related_request_id,
-                    action=action,
-                    duration_seconds=duration_seconds,
-                ):
+                if not _same_request_target(existing, **target):
                     raise AgentRuntimeError(
                         "dedup_key_conflict",
                         "dedupKey is already in use for a different request target.",
@@ -1166,6 +1286,11 @@ class AgentRequestCollectionView(AgentRuntimeAPIView):
                 agent_request.full_clean()
                 agent_request.save()
 
+        # A request does not record who filed it; a member's filing is logged here.
+        if caller.member is not None:
+            _audit_request(
+                request, caller, agent_request, AuditEvent.CREATE, "Created"
+            )
         return Response(
             _request_response(agent_request), status=status.HTTP_201_CREATED
         )
@@ -1240,13 +1365,20 @@ class AgentRequestCancelView(AgentRuntimeAPIView):
                     "The Agent request was not found in this Workflow.",
                     status.HTTP_404_NOT_FOUND,
                 ) from exc
+            cancelled = False
             if agent_request.status == AgentRequest.PENDING:
                 now = timezone.now()
                 expired = agent_request.expires_at and agent_request.expires_at <= now
+                cancelled = not expired
                 close_agent_request(
                     agent_request,
                     AgentRequest.EXPIRED if expired else AgentRequest.CANCELLED,
                     now,
+                    resolved_by=caller.member if cancelled else None,
                 )
             payload = _request_reply(caller, agent_request)
+        if cancelled:
+            _audit_request(
+                request, caller, agent_request, AuditEvent.UPDATE, "Cancelled"
+            )
         return Response(payload)

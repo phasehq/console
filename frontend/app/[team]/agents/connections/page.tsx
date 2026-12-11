@@ -380,7 +380,7 @@ export default function AgentConnectionsPage() {
                                 onOpen={() => refetch()}
                               />
                             )}
-                            {/* Saving its environments would drop the ones the viewer cannot see. */}
+                            {/* The editor cannot show the environments the viewer cannot see. */}
                             {canUpdate &&
                               appSecrets &&
                               !appGone &&
@@ -556,7 +556,11 @@ export default function AgentConnectionsPage() {
                                           ? hosts
                                           : builtInHostsFor(connection.serviceType)
                                         return shown.length ? (
-                                          <AgentHostList hosts={shown} />
+                                          // Approving covers every host, so none is folded away.
+                                          <AgentHostList
+                                            hosts={shown}
+                                            limit={reviewPending ? shown.length : undefined}
+                                          />
                                         ) : (
                                           <span className="font-normal text-neutral-500">None</span>
                                         )

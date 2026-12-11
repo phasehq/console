@@ -44,6 +44,8 @@ from backend.graphene.agents.types import (
 
 # Pending requests sort first, so a capped list still shows every open one.
 AGENT_REQUEST_LIST_LIMIT = 200
+# How many batches of overdue requests a list closes before it is read.
+AGENT_REQUEST_EXPIRY_BATCHES = 10
 # Which of the requests a member can read a list holds: all of them; their own
 # (see ``_own_requests``); or only those they were asked to review.
 AGENT_REQUEST_SCOPES = ("all", "mine", "review_requested")
@@ -135,7 +137,9 @@ def resolve_agent_workflows(root, info, organisation_id, agent_id=None):
             Prefetch(
                 "grants",
                 queryset=AgentWorkflowGrant.objects.select_related(
-                    "connection__authentication"
+                    "connection__authentication",
+                    "connection__host_rules_authored_by",
+                    "connection__host_rules_approved_by",
                 )
                 .active()
                 .order_by("created_at", "id"),
@@ -210,10 +214,13 @@ def resolve_agent_requests(
         else max(1, min(limit, AGENT_REQUEST_LIST_LIMIT))
     )
     accessible_workflow_ids = _accessible_workflow_ids(member, organisation)
+    now = timezone.now()
     # Requests expire lazily, so close overdue ones before they show as pending.
-    expire_overdue_requests(
-        AgentRequest.objects.filter(organisation=organisation), timezone.now()
-    )
+    for _ in range(AGENT_REQUEST_EXPIRY_BATCHES):
+        if not expire_overdue_requests(
+            AgentRequest.objects.filter(organisation=organisation), now
+        ):
+            break
     queryset = AgentRequest.objects.select_related(
         "workflow__agent",
         "connection__authentication",
@@ -222,6 +229,10 @@ def resolve_agent_requests(
         "credential",
         "resolved_by",
     ).filter(
+        # Left out while overdue past those batches, until a later list closes it.
+        ~Q(status=AgentRequest.PENDING)
+        | Q(expires_at__isnull=True)
+        | Q(expires_at__gt=now),
         organisation=organisation,
         workflow_id__in=accessible_workflow_ids,
     )

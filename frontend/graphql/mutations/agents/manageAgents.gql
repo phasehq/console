@@ -108,8 +108,20 @@ mutation RevokeAgentTokenOp($tokenId: ID!) {
   }
 }
 
-mutation GrantAgentWorkflowOp($workflowId: ID!, $connectionId: ID!, $expiresAt: String) {
-  grantAgentWorkflow(workflowId: $workflowId, connectionId: $connectionId, expiresAt: $expiresAt) {
+mutation GrantAgentWorkflowOp(
+  $workflowId: ID!
+  $connectionId: ID!
+  $expiresAt: String
+  $grantId: ID
+  $createOnly: Boolean
+) {
+  grantAgentWorkflow(
+    workflowId: $workflowId
+    connectionId: $connectionId
+    expiresAt: $expiresAt
+    grantId: $grantId
+    createOnly: $createOnly
+  ) {
     grant {
       id
       expiresAt
@@ -171,8 +183,16 @@ mutation AssignAgentMemberOp($agentId: ID!, $memberId: ID!, $workflowIds: [ID!]!
   }
 }
 
-mutation UpdateAgentMemberWorkflowsOp($membershipId: ID!, $workflowIds: [ID!]!) {
-  updateAgentMemberWorkflows(membershipId: $membershipId, workflowIds: $workflowIds) {
+mutation UpdateAgentMemberWorkflowsOp(
+  $membershipId: ID!
+  $workflowIds: [ID!]!
+  $expectedWorkflowIds: [ID!]
+) {
+  updateAgentMemberWorkflows(
+    membershipId: $membershipId
+    workflowIds: $workflowIds
+    expectedWorkflowIds: $expectedWorkflowIds
+  ) {
     membership {
       ...AgentMembershipFields
     }

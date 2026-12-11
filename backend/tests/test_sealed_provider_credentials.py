@@ -205,7 +205,7 @@ def test_an_empty_sealed_value_is_neither_reported_nor_required(member):
     credential = _update(
         member, credential, {"role_arn": other_role, "region": "us-east-1"}
     )
-    assert "external_id" not in get_credentials(credential.id)
+    assert get_credentials(credential.id)["external_id"] == ""
 
     credential = _update(
         member,
@@ -221,3 +221,36 @@ def test_an_empty_sealed_value_is_neither_reported_nor_required(member):
 
     with pytest.raises(GraphQLError, match="Re-enter EXTERNAL ID to change ROLE ARN"):
         _update(member, credential, {"role_arn": role, "region": "eu-west-1"})
+
+
+def test_an_omitted_sealed_value_stored_empty_is_kept(member):
+    credential = _credential(
+        member,
+        "hashicorp_vault",
+        {
+            "vault_addr": "https://vault.example.com",
+            "vault_role_id": "phase-role",
+            "vault_secret_id": "",
+        },
+    )
+
+    credential = _update(
+        member, credential, {"vault_addr": "https://vault.example.com"}
+    )
+    assert get_credentials(credential.id) == {
+        "vault_addr": "https://vault.example.com",
+        "vault_role_id": "phase-role",
+        "vault_secret_id": "",
+    }
+
+    # Only the role ID holds a value, so only it is re-entered to move the address.
+    credential = _update(
+        member,
+        credential,
+        {"vault_addr": "https://vault.internal.example", "vault_role_id": "phase-role"},
+    )
+    assert get_credentials(credential.id) == {
+        "vault_addr": "https://vault.internal.example",
+        "vault_role_id": "phase-role",
+        "vault_secret_id": "",
+    }

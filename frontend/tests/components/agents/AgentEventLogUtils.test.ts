@@ -4,6 +4,7 @@ import {
   agentConnectionTakesHostOverride,
   describePolicyRule,
   agentEventAuthority,
+  agentEventLateLabel,
   agentEventRepeatsLabel,
   mergeAgentEventRows,
   newestAgentEventSequence,
@@ -181,5 +182,20 @@ describe('blocked host actions', () => {
       { repeats: true },
     ])
       expect(agentEventRepeatsLabel({ detail })).toBe('')
+  })
+
+  test('says an event was received after access ended only when the Console marked it so', () => {
+    expect(agentEventLateLabel({ detail: { received_after_access_ended: true } })).toBe(
+      'Received after access ended'
+    )
+    for (const detail of [
+      null,
+      undefined,
+      {},
+      { received_after_access_ended: false },
+      { received_after_access_ended: 'true' },
+      { receivedAfterAccessEnded: true },
+    ])
+      expect(agentEventLateLabel({ detail })).toBe('')
   })
 })

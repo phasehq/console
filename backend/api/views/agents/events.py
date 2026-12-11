@@ -6,23 +6,37 @@ Writes are serialized per Workflow and deduplicated by event ID. The batch commi
 
 from __future__ import annotations
 
+from datetime import timedelta
 from io import BytesIO
 import math
 import re
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from djangorestframework_camel_case.render import CamelCaseJSONRenderer
-from rest_framework import status
+from rest_framework import exceptions, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from api.auth import AgentAPIAuthentication
-from api.models import Agent, AgentEvent, AgentWorkflow, AgentWorkflowGrant
+from api.auth import AgentAPIAuthentication, AgentUser
+from api.models import (
+    Agent,
+    AgentEvent,
+    AgentToken,
+    AgentWorkflow,
+    AgentWorkflowGrant,
+    AgentWorkflowMembership,
+)
 from api.throttling import PlanBasedRateThrottle
 from api.utils.access.middleware import IsIPAllowed
+from api.utils.access.permissions import (
+    account_can_access_workflow,
+    role_has_global_access,
+    role_has_permission,
+)
 from api.utils.agent_config.access_policy import (
     CREDENTIAL_MINTING,
     EFFECTS,
@@ -30,16 +44,30 @@ from api.utils.agent_config.access_policy import (
     PolicyError,
     validate_match,
 )
+from api.utils.agents import hash_agent_token_lookup
+from api.utils.rest import _parse_auth_token
 from api.views.agents.base import (
+    UNSTORABLE_CHARACTERS as _UNSTORABLE_CHARACTERS,
+    AgentCaller,
     AgentJSONParser,
     AgentRuntimeError,
     SCHEMA_VERSION,
+    _read_caller,
     authentication_error_response,
     error_response,
     exception_error_response,
+    read_envelope,
     resolve_runtime_caller,
 )
 
+
+# A proxy learns that its access ended only at its next config refresh.
+_LATE_UPLOAD_WINDOW = timedelta(minutes=10)
+# It serves calls until that refresh, and its clock is not the Console's.
+_LATE_EVENT_GRACE = timedelta(seconds=60)
+# Only the Console sets this: the detail a proxy sends never keeps it.
+_RECEIVED_LATE = "received_after_access_ended"
+_IN_USE_BEFORE_END = timedelta(minutes=2)
 
 _MAX_BODY_BYTES = 1024 * 1024
 _MAX_BATCH_SIZE = 250
@@ -53,7 +81,16 @@ _ID_PATTERN = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
 # Event types only the Console writes, which a proxy may not report.
-_CONSOLE_EVENT_TYPES = frozenset({"app_secrets", "credential_resolution_error"})
+_CONSOLE_EVENT_TYPES = frozenset(
+    {
+        "app_secrets",
+        "connection_configuration_error",
+        "credential_release",
+        "credential_resolution_error",
+    }
+)
+# So a proxy cannot take an id the Console derives for its own events first.
+_CONSOLE_EVENT_ID_PREFIX = "console-"
 # The detail members the CLI sends, as the parser spells them, by the kind of
 # value each holds. ``rule`` is checked on its own. Any other member is
 # dropped, so an event stores nothing the Console does not know how to read.
@@ -129,6 +166,9 @@ _EVENT_FIELDS = {
 class BoundedAgentEventJSONParser(AgentJSONParser):
     """Camel-case parser that caps the decoded request before JSON parsing."""
 
+    # Each event is checked field by field, and what it does not keep is dropped.
+    refuse_unstorable_text = False
+
     def parse(self, stream, media_type=None, parser_context=None):
         body = stream.read(_MAX_BODY_BYTES + 1)
         if len(body) > _MAX_BODY_BYTES:
@@ -142,8 +182,117 @@ class BoundedAgentEventJSONParser(AgentJSONParser):
         )
 
 
+def _may_still_run(account, workflow):
+    """Whether the person behind a caller may run the Workflow, as every
+    runtime call checks it. The memberships that the Agent's or the
+    Workflow's own deletion ended with it still count."""
+
+    deleted = [
+        moment
+        for moment in (workflow.deleted_at, workflow.agent.deleted_at)
+        if moment is not None
+    ]
+    if not deleted:
+        return account_can_access_workflow(
+            account, workflow, "create", resource="AgentSessions"
+        )
+    if (
+        account is None
+        or account.deleted_at is not None
+        or str(account.organisation_id) != str(workflow.organisation_id)
+        or not role_has_permission(account.role, "create", "AgentSessions")
+    ):
+        return False
+    if role_has_global_access(account.role):
+        return True
+    return AgentWorkflowMembership.objects.filter(
+        Q(deleted_at__isnull=True) | Q(deleted_at__in=deleted),
+        Q(agent_membership__deleted_at__isnull=True)
+        | Q(agent_membership__deleted_at__in=deleted),
+        workflow=workflow,
+        agent_membership__agent=workflow.agent,
+        agent_membership__member=account,
+    ).exists()
+
+
+def _access_ended_at(caller):
+    """When the caller's access to its Workflow ended, if its proxy's last
+    upload is still taken: at most ``_LATE_UPLOAD_WINDOW`` ago, and only
+    because the Agent was disabled or deleted, the Workflow deleted, or the
+    Agent token expired or retired. None in every other case."""
+
+    workflow, token = caller.workflow, caller.agent_token
+    agent = workflow.agent
+    if agent.status not in (Agent.ACTIVE, Agent.DISABLED) or (
+        token is not None and str(token.workflow_id) != str(workflow.id)
+    ):
+        return None
+    now = timezone.now()
+    ends = [agent.deleted_at, workflow.deleted_at]
+    if agent.status == Agent.DISABLED:
+        # A later save moves updated_at, so the Agent must have been in use then.
+        seen = agent.last_seen_at
+        if seen is None or seen < agent.updated_at - _IN_USE_BEFORE_END:
+            return None
+        ends.append(agent.updated_at)
+    if token is not None:
+        ends.append(token.deleted_at)
+        if token.expires_at is not None and token.expires_at <= now:
+            ends.append(token.expires_at)
+    ends = [end for end in ends if end is not None]
+    if (
+        not ends
+        or now - min(ends) > _LATE_UPLOAD_WINDOW
+        or str(agent.organisation_id) != str(workflow.organisation_id)
+        or workflow.organisation.deleted_at is not None
+        or not _may_still_run(caller.human_account, workflow)
+    ):
+        return None
+    return min(ends)
+
+
+class _AgentEventAuthentication(AgentAPIAuthentication):
+    """The runtime's authentication, except that an Agent token whose access
+    ended lately gets in with the refusal it had: the events view takes its
+    proxy's last upload and refuses anything else with that refusal."""
+
+    def _authenticate_agent(self, auth_token, auth):
+        try:
+            return super()._authenticate_agent(auth_token, auth)
+        except exceptions.AuthenticationFailed as refusal:
+            _, token_value = _parse_auth_token(auth_token)
+            token = (
+                AgentToken.objects.select_related(
+                    "workflow__agent__organisation", "created_by__role"
+                )
+                .filter(token=hash_agent_token_lookup(token_value))
+                .first()
+            )
+            if token is None:
+                raise
+            agent = token.workflow.agent
+            caller = AgentCaller(
+                organisation=agent.organisation,
+                workflow=token.workflow,
+                agent_token=token,
+            )
+            if _access_ended_at(caller) is None:
+                raise
+            auth.update(
+                {
+                    "agent": agent,
+                    "agent_token": token,
+                    "workflow": token.workflow,
+                    "organisation": agent.organisation,
+                    "org_only": True,
+                    "access_ended": refusal,
+                }
+            )
+            return AgentUser(agent), auth
+
+
 class _AgentEventAPIView(APIView):
-    authentication_classes = [AgentAPIAuthentication]
+    authentication_classes = [_AgentEventAuthentication]
     permission_classes = [IsAuthenticated, IsIPAllowed]
     throttle_classes = [PlanBasedRateThrottle]
     parser_classes = [BoundedAgentEventJSONParser]
@@ -178,10 +327,12 @@ def _strict_fields(value, allowed, *, index=None):
         )
     unknown = sorted(set(value) - allowed)
     if unknown:
+        # A name with a lone surrogate cannot be sent back in the reply.
+        named = not _UNSTORABLE_CHARACTERS.search(unknown[0])
         _invalid(
             "Unknown fields are not accepted.",
             index=index,
-            field=unknown[0],
+            field=unknown[0] if named else None,
             code="unknown_agent_event_field",
         )
 
@@ -196,6 +347,7 @@ def _string(
     default="",
     identifier=False,
     control_safe=False,
+    without_query=False,
 ):
     value = event.get(field, default)
     if value is None and not required:
@@ -218,6 +370,12 @@ def _string(
         )
     if (identifier or control_safe) and _CONTROL_CHARACTERS.search(value):
         _invalid(f"{field} contains control characters.", index=index, field=field)
+    if without_query:
+        value = _path(value)
+    if _UNSTORABLE_CHARACTERS.search(value):
+        _invalid(
+            f"{field} contains unsupported characters.", index=index, field=field
+        )
     return value
 
 
@@ -232,7 +390,7 @@ def _integer(
 ):
     value = event.get(field, default)
     if value is None:
-        return None
+        return default
     if isinstance(value, bool) or not isinstance(value, int):
         _invalid(f"{field} must be an integer.", index=index, field=field)
     if value < minimum or value > maximum:
@@ -290,6 +448,16 @@ def _known_detail(key, item):
     return key in _DETAIL_FLAGS and item is True
 
 
+def _unstorable(item):
+    """Whether a detail value holds text the database cannot store."""
+
+    if isinstance(item, str):
+        return bool(_UNSTORABLE_CHARACTERS.search(item))
+    if isinstance(item, dict):
+        item = list(item.values())
+    return isinstance(item, list) and any(_unstorable(part) for part in item)
+
+
 def _detail(event, *, index):
     """A flat object of short scalar values for an event's metadata.
 
@@ -339,11 +507,19 @@ def _detail(event, *, index):
                 index=index,
                 field="detail",
             )
-    return {
+    kept = {
         key: _path(item) if key == "path" else item
         for key, item in value.items()
         if _known_detail(key, item)
     }
+    for key, item in kept.items():
+        if _unstorable(item):
+            _invalid(
+                f"detail.{key} contains unsupported characters.",
+                index=index,
+                field="detail",
+            )
+    return kept
 
 
 def _timestamp(event, *, index):
@@ -379,6 +555,12 @@ def _validate_event(event, index):
         required=True,
         identifier=True,
     )
+    if event_id.startswith(_CONSOLE_EVENT_ID_PREFIX):
+        _invalid(
+            "event_id uses a prefix only the Console writes.",
+            index=index,
+            field="event_id",
+        )
     grant_id = event.get("grant_id")
     if grant_id is not None:
         grant_id = _string(
@@ -445,8 +627,12 @@ def _validate_event(event, index):
         "port": _integer(
             event, "port", index=index, minimum=1, maximum=65535
         ),
-        "path": _path(
-            _string(event, "path", index=index, maximum=_MAX_PATH_LENGTH)
+        "path": _string(
+            event,
+            "path",
+            index=index,
+            maximum=_MAX_PATH_LENGTH,
+            without_query=True,
         ),
         "provider": _string(
             event,
@@ -553,18 +739,24 @@ def _grant_connections(workflow, events):
     return mapping
 
 
-def persist_event_batch(caller, events):
-    """Persist one validated batch and return ``(accepted, duplicates)``."""
+def persist_event_batch(caller, events, *, after_access_ended=False):
+    """Persist one validated batch and return ``(accepted, duplicates)``.
 
+    ``after_access_ended`` stores the last upload of a caller whose access
+    ended, each row marked so.
+    """
+
+    active = {
+        "deleted_at__isnull": True,
+        "agent__deleted_at__isnull": True,
+        "agent__status": Agent.ACTIVE,
+    }
     with transaction.atomic():
         # Serializing per Workflow makes accepted/duplicate counts exact even
         # when a proxy retries the same batch concurrently.
         try:
             workflow = AgentWorkflow.objects.select_for_update(of=("self",)).get(
-                pk=caller.workflow.pk,
-                deleted_at__isnull=True,
-                agent__deleted_at__isnull=True,
-                agent__status=Agent.ACTIVE,
+                pk=caller.workflow.pk, **({} if after_access_ended else active)
             )
         except AgentWorkflow.DoesNotExist as exc:
             raise AgentRuntimeError(
@@ -598,6 +790,8 @@ def persist_event_batch(caller, events):
             # as the time it arrived.
             if event_data["proxy_created_at"] < workflow.created_at:
                 event_data["proxy_created_at"] = arrived
+            if after_access_ended:
+                event_data["detail"] = {**event_data["detail"], _RECEIVED_LATE: True}
             rows.append(
                 AgentEvent(
                     organisation_id=workflow.organisation_id,
@@ -616,13 +810,72 @@ def persist_event_batch(caller, events):
         return len(rows), duplicates
 
 
+def _ended_caller(request, workflow_id, *, client, run):
+    """The caller as ``resolve_caller`` reads it, without its checks. None
+    when the upload names a Workflow that is not the caller's to name."""
+
+    auth = request.auth
+    organisation = auth.get("organisation")
+    rows = {"token_id": None, "member_id": None, "client": client, "run": run}
+    if auth.get("auth_type") == "Agent":
+        token = auth.get("agent_token")
+        if token is None or (
+            workflow_id and str(workflow_id) != str(token.workflow_id)
+        ):
+            return None
+        return _read_caller(
+            organisation, token.workflow_id, **{**rows, "token_id": token.pk}
+        )
+    member = auth.get("org_member")
+    if (
+        auth.get("auth_type") != "User"
+        or member is None
+        or not workflow_id
+        or not isinstance(workflow_id, str)
+    ):
+        return None
+    return _read_caller(
+        organisation,
+        workflow_id,
+        **{**rows, "member_id": member.pk},
+        user_token=auth.get("user_token"),
+    )
+
+
 class AgentRuntimeEventsView(_AgentEventAPIView):
-    """POST ``/v1/agents/runtime/events/``."""
+    """POST ``/v1/agents/runtime/events/``.
+
+    A caller whose access ended lately may still upload what its proxy
+    recorded until then. Anything else such a caller sends gets the refusal
+    it would have had.
+    """
+
+    refusal = None
+
+    def perform_authentication(self, request):
+        super().perform_authentication(request)
+        self.refusal = (request.auth or {}).get("access_ended")
+        if self.refusal is not None and request.method != "POST":
+            raise self.refusal
+
+    def handle_exception(self, exc):
+        if self.refusal is not None and isinstance(
+            exc, (AgentRuntimeError, exceptions.APIException)
+        ):
+            exc = self.refusal
+        return super().handle_exception(exc)
 
     def post(self, request):
-        caller = resolve_runtime_caller(request, run_required=True)
-        batch_id, events = validate_event_batch(request.data)
-        accepted, duplicates = persist_event_batch(caller, events)
+        try:
+            caller = resolve_runtime_caller(request, run_required=True)
+            batch_id, events = validate_event_batch(request.data)
+            accepted, duplicates = persist_event_batch(caller, events)
+        except AgentRuntimeError as exc:
+            if exc.code != "agent_access_revoked":
+                raise
+            if self.refusal is None:
+                self.refusal = exc
+            batch_id, accepted, duplicates = self._post_after_access_ended(request)
         return Response(
             {
                 "schema_version": SCHEMA_VERSION,
@@ -632,3 +885,23 @@ class AgentRuntimeEventsView(_AgentEventAPIView):
             },
             status=status.HTTP_202_ACCEPTED,
         )
+
+    def _post_after_access_ended(self, request):
+        workflow_id, client, run = read_envelope(request.data, run_required=True)
+        caller = _ended_caller(request, workflow_id, client=client, run=run)
+        ended_at = None if caller is None else _access_ended_at(caller)
+        if ended_at is None:
+            raise self.refusal
+        batch_id, events = validate_event_batch(request.data)
+        # An event dated before its Workflow would be stored as dated on arrival.
+        if any(
+            not caller.workflow.created_at
+            <= event["proxy_created_at"]
+            <= ended_at + _LATE_EVENT_GRACE
+            for event in events
+        ):
+            raise self.refusal
+        accepted, duplicates = persist_event_batch(
+            caller, events, after_access_ended=True
+        )
+        return batch_id, accepted, duplicates

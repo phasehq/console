@@ -29,14 +29,17 @@ const GUIDE_PERMISSIONS = {
 }
 const WITH_AGENTS = { ...GUIDE_PERMISSIONS, Agents: ['read'] }
 
-const organisation = (permissions: Record<string, string[]>) =>
+const organisation = (
+  permissions: Record<string, string[]>,
+  appPermissions: Record<string, string[]> = { Integrations: ['read'] }
+) =>
   ({
     id: 'org-1',
     name: 'acme',
     role: {
       permissions: JSON.stringify({
         permissions,
-        app_permissions: { Integrations: ['read'] },
+        app_permissions: appPermissions,
         agent_permissions: {},
         global_access: false,
       }),
@@ -102,8 +105,16 @@ describe('Getting started on Home', () => {
     jest.clearAllMocks()
   })
 
-  const render = async (permissions: Record<string, string[]>) =>
-    act(async () => root.render(<GetStarted organisation={organisation(permissions)} />))
+  const render = async (
+    permissions: Record<string, string[]>,
+    appPermissions?: Record<string, string[]>
+  ) =>
+    act(async () =>
+      root.render(<GetStarted organisation={organisation(permissions, appPermissions)} />)
+    )
+
+  const linkTargets = () =>
+    Array.from(container.querySelectorAll('a')).map((link) => link.getAttribute('href'))
 
   // The steps' own titles: each sits in the button that opens the step.
   const stepTitles = () =>
@@ -285,5 +296,47 @@ describe('Getting started on Home', () => {
 
     expect(hiddenGuideRow()?.textContent).toContain('Getting started')
     expect(hiddenGuideRow()?.textContent).not.toContain('steps done')
+  })
+
+  test('a member who cannot follow the guide gets links to Apps, Members and Integrations', async () => {
+    mockQueries([])
+
+    // No IntegrationCredentials, so the guide is not shown.
+    await render({ Apps: ['read'], Members: ['read'] })
+
+    expect(stepTitles()).toEqual([])
+    expect(hiddenGuideRow()).toBeNull()
+    expect(linkTargets()).toEqual([
+      '/acme/apps',
+      '/acme/access/members',
+      '/acme/integrations/syncs',
+    ])
+    expect(container.textContent).toContain('Go to Apps')
+    expect(container.textContent).toContain('Go to Members')
+    expect(container.textContent).toContain('Go to Integrations')
+    expect(skipFor(GetDashboard)).toBe(true)
+    expect(skipFor(GetAgents)).toBe(true)
+  })
+
+  test('each link shows only when the role can read that section', async () => {
+    mockQueries([])
+
+    await render({ Apps: ['read'] }, {})
+    expect(linkTargets()).toEqual(['/acme/apps'])
+
+    await render({ Members: ['read'], IntegrationCredentials: ['read'] }, {})
+    expect(linkTargets()).toEqual(['/acme/access/members'])
+
+    await render({}, { Integrations: ['read'] })
+    expect(linkTargets()).toEqual(['/acme/integrations/syncs'])
+  })
+
+  test('a member who can read none of those sections sees nothing', async () => {
+    mockQueries([])
+
+    await render({ IntegrationCredentials: ['read'] }, {})
+
+    expect(container.innerHTML).toBe('')
+    expect(skipFor(GetDashboard)).toBe(true)
   })
 })

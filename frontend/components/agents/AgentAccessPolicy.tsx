@@ -1,6 +1,6 @@
 'use client'
 
-import { FormEvent, useId, useRef, useState } from 'react'
+import { FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { useMutation } from '@apollo/client'
 import clsx from 'clsx'
 import { FaCheck, FaEdit, FaLock, FaPlus, FaTrashAlt } from 'react-icons/fa'
@@ -129,7 +129,7 @@ const ALWAYS_ON = 'Always on and cannot be turned off.'
 // Said only when the server lists that rule for this Connection: not every provider has one.
 const managedLine = (entry: ManagedPolicy) =>
   entry.rules.some((rule) => rule.class === 'credential_minting' && rule.effect === 'block')
-    ? 'Blocks calls that mint new credentials or assume another identity. It is always on and cannot be turned off.'
+    ? 'Blocks the calls Phase knows create a new credential on this service, such as new API tokens or keys. The Agent can still do anything else this credential allows, so give this Connection the narrowest credential. Always on and cannot be turned off.'
     : ALWAYS_ON
 
 /**
@@ -396,7 +396,8 @@ export function EditConnectionPolicyDialog({ connection }: { connection: PolicyC
   const opened = useRef<unknown>(connection.policy)
   const [draft, setDraft] = useState<PolicyDraft>(initial.current)
   const [failure, setFailure] = useState('')
-  const [save, { loading }] = useMutation(SetAgentConnectionPolicyOp)
+  const [refused, setRefused] = useState(false)
+  const [save, { loading, client }] = useMutation(SetAgentConnectionPolicyOp)
   const problem = policyProblem(draft)
   const changed = !samePolicy(draft, initial.current)
   const variant: PolicyVariant = isAppConnection(connection.serviceType) ? 'app' : 'http'
@@ -406,7 +407,17 @@ export function EditConnectionPolicyDialog({ connection }: { connection: PolicyC
     initial.current = draftFromPolicy(connection.policy)
     setDraft(initial.current)
     setFailure('')
+    setRefused(false)
   }
+
+  // After a refused save, rules fetched again that differ from the ones opened replace the draft.
+  useEffect(() => {
+    if (!refused || JSON.stringify(connection.policy) === JSON.stringify(opened.current)) return
+    opened.current = connection.policy
+    initial.current = draftFromPolicy(connection.policy)
+    setDraft(initial.current)
+    setRefused(false)
+  }, [refused, connection.policy])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -414,8 +425,13 @@ export function EditConnectionPolicyDialog({ connection }: { connection: PolicyC
     if (problem || !changed) return
     try {
       await save({
-        // Null clears the rules: a policy that allows everything is stored as none.
-        variables: { connectionId: connection.id, policy: policyPayload(draft) },
+        variables: {
+          connectionId: connection.id,
+          // Null clears the rules: a policy that allows everything is stored as none.
+          policy: policyPayload(draft),
+          // Refused, rather than saved over, once the stored rules are no longer these.
+          expectedPolicy: opened.current ?? null,
+        },
         refetchQueries: ['GetAgentAssets', 'GetAgentDetail'],
         awaitRefetchQueries: true,
       })
@@ -423,6 +439,10 @@ export function EditConnectionPolicyDialog({ connection }: { connection: PolicyC
       dialogRef.current?.closeModal()
     } catch (error) {
       setFailure(error instanceof Error ? error.message : 'Could not save the access rules')
+      setRefused(true)
+      client
+        .refetchQueries({ include: ['GetAgentAssets', 'GetAgentDetail'] })
+        .catch(() => undefined)
     }
   }
 

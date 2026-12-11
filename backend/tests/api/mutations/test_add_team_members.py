@@ -120,3 +120,69 @@ def test_allows_owning_team_sa_idempotent(
         member_type=MemberType.SERVICE,
     )
     MockTM.objects.create.assert_called_once_with(team=target_team, service_account=home_sa)
+
+
+@patch(f"{_M}.provision_team_environment_keys")
+@patch(f"{_M}._check_team_membership")
+@patch(f"{_M}.user_has_permission", return_value=True)
+@patch(f"{_M}.user_is_org_member", return_value=True)
+@patch(f"{_M}.TeamAppEnvironment")
+@patch(f"{_M}.TeamMembership")
+@patch(f"{_M}.ServiceAccount")
+@patch(f"{_M}.Team")
+def test_add_refuses_agent_member_type(
+    MockTeam, MockSA, MockTM, MockTAE, _mock_org, _mock_perm, _mock_team_member,
+    mock_provision,
+):
+    from backend.graphene.mutations.teams import AddTeamMembersMutation, MemberType
+    from graphql import GraphQLError
+
+    MockTeam.objects.get.return_value = MagicMock(
+        id="team-A", organisation=MagicMock(id="org-1"), is_scim_managed=False
+    )
+    MockSA.objects.get.return_value = MagicMock(team_id=None)
+    MockTM.objects.filter.return_value.exists.return_value = False
+    MockTAE.objects.filter.return_value.values_list.return_value.distinct.return_value = []
+
+    with pytest.raises(GraphQLError, match="Agents cannot be team members"):
+        AddTeamMembersMutation.mutate(
+            None, _info(MagicMock()),
+            team_id="team-A",
+            member_ids=["agent-id"],
+            member_type=MemberType.AGENT,
+        )
+
+    MockSA.objects.get.assert_not_called()
+    MockTM.objects.create.assert_not_called()
+    mock_provision.assert_not_called()
+
+
+@patch(f"{_M}.revoke_team_environment_keys")
+@patch(f"{_M}._check_team_membership")
+@patch(f"{_M}.user_has_permission", return_value=True)
+@patch(f"{_M}.user_is_org_member", return_value=True)
+@patch(f"{_M}.TeamMembership")
+@patch(f"{_M}.ServiceAccount")
+@patch(f"{_M}.Team")
+def test_remove_refuses_agent_member_type(
+    MockTeam, MockSA, MockTM, _mock_org, _mock_perm, _mock_team_member, mock_revoke,
+):
+    from backend.graphene.mutations.teams import RemoveTeamMemberMutation, MemberType
+    from graphql import GraphQLError
+
+    MockTeam.objects.get.return_value = MagicMock(
+        id="team-A", organisation=MagicMock(id="org-1"), is_scim_managed=False
+    )
+    MockSA.objects.get.return_value = MagicMock(team_id=None)
+
+    with pytest.raises(GraphQLError, match="Agents cannot be team members"):
+        RemoveTeamMemberMutation.mutate(
+            None, _info(MagicMock()),
+            team_id="team-A",
+            member_id="agent-id",
+            member_type=MemberType.AGENT,
+        )
+
+    MockSA.objects.get.assert_not_called()
+    MockTM.objects.get.return_value.delete.assert_not_called()
+    mock_revoke.assert_not_called()

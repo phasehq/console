@@ -288,3 +288,65 @@ def test_owner_implicit_access_cannot_be_assigned(management):
             member_id=owner.id,
             workflow_ids=[created.default_workflow.id],
         )
+
+
+@pytest.mark.django_db
+def test_a_save_from_an_outdated_list_leaves_the_members_workflows_alone(management):
+    creator = management["creator"]
+    owner = management["owner"]
+    created = CreateAgentMutation.mutate(
+        None,
+        _info(creator),
+        organisation_id=management["organisation"].id,
+        name="Outdated list",
+        harness_type=Agent.OTHER,
+    )
+    default = created.default_workflow
+    second, third = (
+        CreateAgentWorkflowMutation.mutate(
+            None, _info(creator), agent_id=created.agent.id, name=name
+        ).workflow
+        for name in ("Second", "Third")
+    )
+    assigned = AssignAgentMemberMutation.mutate(
+        None,
+        _info(owner),
+        agent_id=created.agent.id,
+        member_id=management["assignee"].id,
+        workflow_ids=[default.id, second.id],
+    ).membership
+
+    def held():
+        return set(
+            AgentWorkflowMembership.objects.filter(
+                agent_membership=assigned, deleted_at__isnull=True
+            ).values_list("workflow_id", flat=True)
+        )
+
+    # Second is taken away after the other page loaded.
+    UpdateAgentMemberWorkflowsMutation.mutate(
+        None,
+        _info(owner),
+        membership_id=assigned.id,
+        workflow_ids=[default.id],
+        expected_workflow_ids=[second.id, default.id],
+    )
+
+    with pytest.raises(GraphQLError, match="This member's Workflows changed"):
+        UpdateAgentMemberWorkflowsMutation.mutate(
+            None,
+            _info(owner),
+            membership_id=assigned.id,
+            workflow_ids=[default.id, second.id, third.id],
+            expected_workflow_ids=[default.id, second.id],
+        )
+    assert held() == {default.id}
+
+    UpdateAgentMemberWorkflowsMutation.mutate(
+        None,
+        _info(owner),
+        membership_id=assigned.id,
+        workflow_ids=[default.id, third.id],
+        expected_workflow_ids=[default.id],
+    )
+    assert held() == {default.id, third.id}

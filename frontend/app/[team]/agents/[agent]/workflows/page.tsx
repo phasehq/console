@@ -255,17 +255,25 @@ export default function AgentWorkflowsPage() {
                               key={grant.id}
                               className="group/grant grid items-center gap-x-4 gap-y-1 px-4 py-1 text-xs sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_9rem_13rem]"
                             >
-                              <Link
-                                href={agentsPath(team, 'connections')}
-                                title={`Manage ${grant.connection.name}`}
-                                className="flex min-w-0 items-center gap-2 font-medium hover:text-emerald-500"
-                              >
-                                <service.Icon
-                                  aria-hidden="true"
-                                  className={clsx('size-4 shrink-0', service.iconClass)}
-                                />
-                                <span className="truncate">{grant.connection.name}</span>
-                              </Link>
+                              {/* The end sits under the name, so the rest of the row centres on both. */}
+                              <span className="flex min-w-0 flex-col gap-0.5">
+                                <Link
+                                  href={agentsPath(team, 'connections')}
+                                  title={`Manage ${grant.connection.name}`}
+                                  className="flex min-w-0 items-center gap-2 font-medium hover:text-emerald-500"
+                                >
+                                  <service.Icon
+                                    aria-hidden="true"
+                                    className={clsx('size-4 shrink-0', service.iconClass)}
+                                  />
+                                  <span className="truncate">{grant.connection.name}</span>
+                                </Link>
+                                {grant.expiresAt && (
+                                  <span className="pl-6">
+                                    <GrantExpiryText expiresAt={grant.expiresAt} />
+                                  </span>
+                                )}
+                              </span>
                               {appSecrets ? (
                                 <span className="flex min-w-0 items-center gap-1.5 text-neutral-500">
                                   <FaLayerGroup aria-hidden="true" className="shrink-0" />
@@ -325,11 +333,6 @@ export default function AgentWorkflowsPage() {
                                   />
                                 )}
                               </span>
-                              {grant.expiresAt && (
-                                <span className="flex flex-wrap items-center gap-x-3 sm:col-span-full">
-                                  <GrantExpiryText expiresAt={grant.expiresAt} />
-                                </span>
-                              )}
                             </li>
                           )
                         })}

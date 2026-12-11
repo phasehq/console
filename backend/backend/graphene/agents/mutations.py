@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone as datetime_timezone
 import hmac
+from types import SimpleNamespace
 from uuid import uuid4
 
 import graphene
@@ -39,16 +40,20 @@ from api.utils.agent_access import (
     DurationError,
     access_record,
     connection_takes_policy,
+    end_allows_on_moved_hosts,
     end_connection_access,
+    end_temporary_allows,
     grant_connection_access,
     granted_duration,
     iso_timestamp,
 )
 from api.utils.agent_app_access import (
     DEFAULT_POLICY as DEFAULT_APP_POLICY,
+    MAX_ENVIRONMENTS,
     AppAccessError,
     check_app_connection,
     connection_environments,
+    environments_seen_by,
     released_classes,
     require_member_can_release,
     require_member_can_release_grant,
@@ -59,6 +64,7 @@ from api.utils.agent_app_access import (
     validate_app_policy,
 )
 from api.utils.agent_config.access_policy import (
+    full_policy,
     live_temporary_allows,
     validate_policy,
 )
@@ -89,7 +95,11 @@ from api.utils.agent_request_reviewers import (
     member_name,
     set_reviewers,
 )
-from api.utils.audit_logging import get_actor_info_from_graphql, log_audit_event
+from api.utils.audit_logging import (
+    build_change_values,
+    get_actor_info_from_graphql,
+    log_audit_event,
+)
 from api.utils.request_actions import CREDENTIAL_TEXT, ActionError, action_handler
 from api.utils.request_actions.agent_grants import AllowCall
 from api.utils.request_actions.agent_workflows import (
@@ -245,7 +255,18 @@ def _lock_active_agent(agent_id):
         raise GraphQLError("Agent not found") from exc
 
 
-def _audit(info, organisation, event_type, resource_type, instance, description, **metadata):
+def _audit(
+    info,
+    organisation,
+    event_type,
+    resource_type,
+    instance,
+    description,
+    *,
+    old_values=None,
+    new_values=None,
+    **metadata,
+):
     actor_type, actor_id, actor_metadata = get_actor_info_from_graphql(
         info, organisation=organisation
     )
@@ -260,6 +281,8 @@ def _audit(info, organisation, event_type, resource_type, instance, description,
         actor_id=actor_id,
         actor_metadata=actor_metadata,
         resource_metadata=metadata,
+        old_values=old_values,
+        new_values=new_values,
         ip_address=ip_address,
         user_agent=user_agent,
     )
@@ -414,6 +437,7 @@ class UpdateAgentMutation(graphene.Mutation):
             # Locked and saved by field, so an Agent deleted since the check
             # above stays deleted.
             agent = _lock_active_agent(initial.id)
+            previous_status = agent.status
             for name, value in fields.items():
                 setattr(agent, name, value)
             _clean_save(agent, update_fields=[*fields, "updated_at"])
@@ -423,13 +447,17 @@ class UpdateAgentMutation(graphene.Mutation):
         changed = {}
         if "detect_credential_formats" in fields:
             changed["detect_credential_formats"] = agent.detect_credential_formats
+        action = "Updated"
+        if agent.status != previous_status:
+            changed.update(previous_status=previous_status, status=agent.status)
+            action = "Disabled" if agent.status == Agent.DISABLED else "Enabled"
         _audit(
             info,
             agent.organisation,
             AuditEvent.UPDATE,
             AuditEvent.AGENT,
             agent,
-            f"Updated Agent '{agent.name}'",
+            f"{action} Agent '{agent.name}'",
             name=agent.name,
             **changed,
         )
@@ -749,14 +777,23 @@ class AssignAgentMemberMutation(graphene.Mutation):
 
 
 class UpdateAgentMemberWorkflowsMutation(graphene.Mutation):
+    """Set the Workflows a member is assigned to.
+
+    With ``expectedWorkflowIds`` it refuses unless those are still the member's
+    Workflows.
+    """
+
     class Arguments:
         membership_id = graphene.ID(required=True)
         workflow_ids = graphene.List(graphene.NonNull(graphene.ID), required=True)
+        expected_workflow_ids = graphene.List(graphene.NonNull(graphene.ID))
 
     membership = graphene.Field(AgentMembershipType, required=True)
 
     @classmethod
-    def mutate(cls, root, info, membership_id, workflow_ids):
+    def mutate(
+        cls, root, info, membership_id, workflow_ids, expected_workflow_ids=None
+    ):
         with transaction.atomic():
             try:
                 membership = AgentMembership.objects.select_for_update(
@@ -773,13 +810,25 @@ class UpdateAgentMemberWorkflowsMutation(graphene.Mutation):
                 raise GraphQLError(
                     "Owner and Admin access is implicit and cannot be scoped"
                 )
+            held = {
+                str(workflow_id)
+                for workflow_id in AgentWorkflowMembership.objects.filter(
+                    agent_membership=membership,
+                    deleted_at__isnull=True,
+                    workflow__deleted_at__isnull=True,
+                ).values_list("workflow_id", flat=True)
+            }
+            if expected_workflow_ids is not None and held != {
+                str(workflow_id).strip() for workflow_id in expected_workflow_ids
+            }:
+                raise GraphQLError(
+                    "This member's Workflows changed. Reload to see the current state."
+                )
             workflows = _membership_workflows(
                 membership.agent,
                 workflow_ids,
                 actor,
-                held=AgentWorkflowMembership.objects.filter(
-                    agent_membership=membership, deleted_at__isnull=True
-                ).values_list("workflow_id", flat=True),
+                held=held,
                 lock=True,
             )
             _set_membership_workflows(membership, workflows, actor)
@@ -1031,10 +1080,14 @@ class UpdateAgentConnectionMutation(graphene.Mutation):
                 # The author's account is gone; whoever keeps the hosts
                 # answers for them now.
                 connection.host_rules_authored_by = member
+            if connection.host_rules_approved_by_id is None:
+                # The approver's account is gone, so the hosts wait for review again.
+                connection.host_rules_approved_version = ""
             connection.config = checked_config
             connection.state = AgentConnection.ACTIVE
             connection.updated_by = member
             _clean_save(connection)
+            ended_allows = end_allows_on_moved_hosts(connection, previous_config)
             security_changed = (
                 str(previous_authentication_id) != str(connection.authentication_id)
                 or previous_config != (connection.config or {})
@@ -1051,6 +1104,7 @@ class UpdateAgentConnectionMutation(graphene.Mutation):
             f"Updated Agent Connection '{connection.name}'",
             service_type=connection.service_type,
             credential_id=str(connection.authentication_id),
+            **ended_allows,
         )
         return cls(connection=connection)
 
@@ -1107,6 +1161,7 @@ class CreateCustomAgentConnectionMutation(graphene.Mutation):
             AuditEvent.AGENT_CONNECTION,
             connection,
             f"Created Agent Connection '{connection.name}'",
+            new_values={"config": connection.config},
             service_type=connection.service_type,
             hosts=bound_hosts(connection.config),
             key_version=connection.key_version,
@@ -1140,6 +1195,9 @@ class UpdateCustomAgentConnectionMutation(graphene.Mutation):
             name = _text(name, "name")
         with transaction.atomic(), _custom_connection_errors():
             connection = _locked_custom_connection(connection_id)
+            before = SimpleNamespace(
+                name=connection.name, config=deepcopy(connection.config)
+            )
             changes = update_custom_connection(
                 connection,
                 member=member,
@@ -1149,6 +1207,11 @@ class UpdateCustomAgentConnectionMutation(graphene.Mutation):
             )
         if not any(changes.values()):
             return cls(connection=connection)
+        old_values, new_values = build_change_values(
+            before,
+            ("name", "config"),
+            {"name": connection.name, "config": connection.config},
+        )
         _audit(
             info,
             connection.organisation,
@@ -1156,6 +1219,8 @@ class UpdateCustomAgentConnectionMutation(graphene.Mutation):
             AuditEvent.AGENT_CONNECTION,
             connection,
             f"Updated Agent Connection '{connection.name}'",
+            old_values=old_values,
+            new_values=new_values,
             service_type=connection.service_type,
             hosts=bound_hosts(connection.config),
             key_version=connection.key_version,
@@ -1264,11 +1329,21 @@ class UpdateAgentAppConnectionMutation(graphene.Mutation):
         connection_id = graphene.ID(required=True)
         name = graphene.String()
         environment_ids = graphene.List(graphene.NonNull(graphene.ID))
+        # Those the caller saw when they started: a save is refused once they changed.
+        expected_environment_ids = graphene.List(graphene.NonNull(graphene.ID))
 
     connection = graphene.Field(AgentConnectionType, required=True)
 
     @classmethod
-    def mutate(cls, root, info, connection_id, name=None, environment_ids=None):
+    def mutate(
+        cls,
+        root,
+        info,
+        connection_id,
+        name=None,
+        environment_ids=None,
+        expected_environment_ids=None,
+    ):
         try:
             initial = AgentConnection.objects.only("organisation_id").get(
                 id=connection_id,
@@ -1297,9 +1372,39 @@ class UpdateAgentAppConnectionMutation(graphene.Mutation):
                 if connection.app is None:
                     raise GraphQLError("The app this Connection covers no longer exists")
                 previous = connection_environments(connection)
-                environments = resolve_environments(
+                seen = environments_seen_by(member, connection.app, previous)
+                if expected_environment_ids is not None and {
+                    str(value) for value in expected_environment_ids
+                } != {str(environment.id) for environment in seen}:
+                    raise GraphQLError(
+                        "The environments of this Connection changed since you "
+                        "opened it. Check them and save again."
+                    )
+                listed = resolve_environments(
                     connection.app, [str(value) for value in environment_ids]
                 )
+                # The list changes only what the member sees; the rest stays covered.
+                environments = sorted(
+                    [
+                        *listed,
+                        *(
+                            environment
+                            for environment in previous
+                            if environment not in seen and environment not in listed
+                        ),
+                    ],
+                    key=lambda environment: (environment.index, environment.name),
+                )
+                # Kept by the save below, and live again once restored.
+                pending = connection.app_environments.filter(
+                    environment__deleted_at__isnull=False
+                ).count()
+                if len(environments) + pending > MAX_ENVIRONMENTS:
+                    raise GraphQLError(
+                        f"A Connection can cover at most {MAX_ENVIRONMENTS} "
+                        "environments, including ones you can't access or "
+                        "that are scheduled for deletion."
+                    )
                 added = [
                     environment
                     for environment in environments
@@ -1509,6 +1614,7 @@ class AllowAgentConnectionHostMutation(graphene.Mutation):
             connection.host_rules_authored_by = member
             connection.updated_by = member
             _clean_save(connection)
+            ended_allows = end_temporary_allows(connection)
         move_config_generation(connection_workflow_ids([connection.id]))
         approval_required = host_rules_require_independent_approval(
             service, connection.config or {}
@@ -1525,6 +1631,7 @@ class AllowAgentConnectionHostMutation(graphene.Mutation):
             workflow_id=str(event.workflow_id),
             host_rules_version=str(connection.host_rules_version),
             approval_required=approval_required,
+            temporary_allows_ended=ended_allows,
         )
         return cls(
             connection=connection,
@@ -1669,16 +1776,18 @@ class SetAgentConnectionPolicyMutation(graphene.Mutation):
     """Set the access policy of an HTTP Connection.
 
     ``policy`` is ``{version: 1, default, rules}``; null or an empty object clears it.
+    Given ``expectedPolicy``, a save is refused once the stored policy differs from it.
     """
 
     class Arguments:
         connection_id = graphene.ID(required=True)
         policy = GenericScalar()
+        expected_policy = GenericScalar()
 
     connection = graphene.Field(AgentConnectionType, required=True)
 
     @classmethod
-    def mutate(cls, root, info, connection_id, policy=None):
+    def mutate(cls, root, info, connection_id, policy=None, **options):
         try:
             initial = AgentConnection.objects.only("organisation_id").get(
                 id=connection_id, deleted_at__isnull=True
@@ -1697,6 +1806,15 @@ class SetAgentConnectionPolicyMutation(graphene.Mutation):
                 )
             except AgentConnection.DoesNotExist as exc:
                 raise GraphQLError("Agent Connection not found") from exc
+            if "expected_policy" in options:
+                expected = options["expected_policy"]
+                if not (
+                    expected is None or isinstance(expected, Mapping)
+                ) or full_policy(expected) != full_policy(connection.policy):
+                    raise GraphQLError(
+                        "The access rules changed after you opened them. Review "
+                        "the current rules and make your change again."
+                    )
             checked = _connection_policy(connection, policy)
             previous = connection.policy
             changed = previous != checked
@@ -1742,16 +1860,30 @@ class SetAgentConnectionPolicyMutation(graphene.Mutation):
         return cls(connection=connection)
 
 
+def _grant_ended():
+    return GraphQLError("This access has ended. Reload to see the current state.")
+
+
+def _grant_exists():
+    return GraphQLError(
+        "This Workflow already has this Connection. Reload to see the current state."
+    )
+
+
 class GrantAgentWorkflowMutation(graphene.Mutation):
     """Give a Workflow a Connection, or change the grant it already has.
 
     A given ``expiresAt`` replaces the grant's expiry; an explicit null removes it.
+    With ``grantId`` it only changes that grant, and refuses once it is no longer
+    the one in force. With ``createOnly`` it refuses if a grant is in force.
     """
 
     class Arguments:
         workflow_id = graphene.ID(required=True)
         connection_id = graphene.ID(required=True)
         expires_at = graphene.String()
+        grant_id = graphene.ID()
+        create_only = graphene.Boolean()
 
     grant = graphene.Field(AgentWorkflowGrantType, required=True)
 
@@ -1794,6 +1926,20 @@ class GrantAgentWorkflowMutation(graphene.Mutation):
                 )
             except (AgentConnection.DoesNotExist, ValueError) as exc:
                 raise GraphQLError("Active Agent Connection not found") from exc
+            grant_id = options.get("grant_id")
+            if grant_id is not None and not (
+                AgentWorkflowGrant.objects.active()
+                .filter(id=grant_id, workflow=workflow, connection=connection)
+                .exists()
+            ):
+                raise _grant_ended()
+            create_only = bool(options.get("create_only"))
+            if create_only and (
+                AgentWorkflowGrant.objects.active()
+                .filter(workflow=workflow, connection=connection)
+                .exists()
+            ):
+                raise _grant_exists()
             custom = is_custom_service(connection.service_type)
             if custom:
                 if not connection.sealed_value:
@@ -1832,6 +1978,11 @@ class GrantAgentWorkflowMutation(graphene.Mutation):
                 grant, created = grant_connection_access(
                     workflow, connection, member, expires_at=expires_at
                 )
+            # Again after the write, so a grant that ends just before it is caught.
+            if grant_id is not None and (created or str(grant.id) != str(grant_id)):
+                raise _grant_ended()
+            if create_only and not created:
+                raise _grant_exists()
             changed = (
                 not created
                 and "expires_at" in options
@@ -2519,11 +2670,15 @@ class FulfillAgentRequestMutation(graphene.Mutation):
                 # The author's account is gone; whoever keeps the hosts
                 # answers for them now.
                 connection.host_rules_authored_by = member
+            if connection.host_rules_approved_by_id is None:
+                # The approver's account is gone, so the hosts wait for review again.
+                connection.host_rules_approved_version = ""
             connection.config = checked_config
             connection.authentication = credential
             connection.state = AgentConnection.ACTIVE
             connection.updated_by = member
             _clean_save(connection)
+            ended_allows = end_allows_on_moved_hosts(connection, previous_config)
 
             if agent_request.kind == AgentRequest.SETUP:
                 with _custom_connection_errors():
@@ -2552,6 +2707,7 @@ class FulfillAgentRequestMutation(graphene.Mutation):
             agent_request.resolution_note = note
             agent_request.resolved_by = member
             agent_request.resolved_at = timezone.now()
+            _, audit_extra = _audited_title(agent_request, member)
             agent_request.progress = {
                 "stage": "complete",
                 "credential_id": str(credential.id),
@@ -2560,6 +2716,7 @@ class FulfillAgentRequestMutation(graphene.Mutation):
                 "credential_revision": str(credential.revision),
                 "connection_id": str(connection.id),
                 "grant_id": str(grant.id),
+                **audit_extra,
             }
             agent_request.resolution = {
                 **agent_request.progress,
@@ -2589,6 +2746,8 @@ class FulfillAgentRequestMutation(graphene.Mutation):
             credential_id=str(credential.id),
             grant_id=str(grant.id),
             **({"access": access} if access else {}),
+            **audit_extra,
+            **ended_allows,
         )
         return cls(
             request=agent_request,
@@ -2696,6 +2855,7 @@ class ApproveAgentRequestActionMutation(graphene.Mutation):
             approval=agent_request.approval,
             **audit_extra,
             **applied.references,
+            **applied.audit,
         )
         return cls(request=agent_request, runtime_action=applied.runtime_action)
 

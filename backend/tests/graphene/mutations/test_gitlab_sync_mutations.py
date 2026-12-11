@@ -116,6 +116,7 @@ def sync_mocks(monkeypatch):
         "user_can_access_app",
         "user_can_access_environment",
         "user_has_permission",
+        "require_credential_network_access",
     ):
         monkeypatch.setattr(mutations, check, MagicMock(return_value=True))
     monkeypatch.setattr(mutations, "validate_credential_values", MagicMock())

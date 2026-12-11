@@ -89,3 +89,54 @@ def test_single_event_logging_follows_the_same_rule():
     (event,) = created
     assert (event.key, event.value, event.comment) == ("", "", "")
     events.tags.through.objects.bulk_create.assert_not_called()
+
+
+def _graphql_info(cached_member):
+    user = SimpleNamespace(userId="user-1", email="ada@example.com", username="ada")
+    return SimpleNamespace(context=SimpleNamespace(user=user, _org_member=cached_member))
+
+
+def test_graphql_actor_is_the_member_of_the_event_organisation():
+    member_a = SimpleNamespace(id="member-a", organisation_id="org-a")
+    member_b = SimpleNamespace(id="member-b", organisation_id="org-b")
+    org_b = SimpleNamespace(pk="org-b")
+    info = _graphql_info(member_a)
+
+    with patch("api.models.OrganisationMember") as members:
+        members.objects.filter.return_value.first.return_value = member_b
+        actor = audit_logging.get_actor_info_from_graphql(info, organisation=org_b)
+
+    assert actor[:2] == ("user", "member-b")
+    members.objects.filter.assert_called_once_with(
+        user=info.context.user, deleted_at=None, organisation=org_b
+    )
+
+
+def test_graphql_actor_is_never_another_organisations_member():
+    member_a = SimpleNamespace(id="member-a", organisation_id="org-a")
+    info = _graphql_info(member_a)
+
+    with patch("api.models.OrganisationMember") as members:
+        members.objects.filter.return_value.first.return_value = None
+        actor = audit_logging.get_actor_info_from_graphql(
+            info, organisation=SimpleNamespace(pk="org-b")
+        )
+
+    assert actor == ("user", "", {})
+
+
+def test_graphql_actor_reuses_the_request_member_of_the_same_organisation():
+    member_a = SimpleNamespace(id="member-a", organisation_id="org-a")
+    info = _graphql_info(member_a)
+
+    with patch("api.models.OrganisationMember") as members:
+        actor = audit_logging.get_actor_info_from_graphql(
+            info, organisation=SimpleNamespace(pk="org-a")
+        )
+
+    assert actor == (
+        "user",
+        "member-a",
+        {"email": "ada@example.com", "username": "ada"},
+    )
+    members.objects.filter.assert_not_called()

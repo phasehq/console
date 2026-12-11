@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 import pytest
-from django.test import RequestFactory
+from django.test import RequestFactory, TestCase
 from django.utils import timezone
 from graphql import GraphQLError
 
@@ -332,6 +332,18 @@ def test_a_request_cannot_smuggle_a_secret_value(space, action, code):
 
     assert response.status_code == 400, response.content
     assert response.json()["error"]["code"] == code
+    assert not AgentRequest.objects.filter(workflow=space.workflow).exists()
+
+
+def test_a_request_cannot_put_the_secret_in_a_header_that_changes_the_method(space):
+    overriding = _smuggled_definition(
+        injections__0__name="X-HTTP-Method-Override", injections__0__prefix="DELETE, "
+    )
+
+    response = _ask(space, action=_create_action(connection_definition=overriding))
+
+    assert response.status_code == 400, response.content
+    assert response.json()["error"]["code"] == "invalid_connection_definition"
     assert not AgentRequest.objects.filter(workflow=space.workflow).exists()
 
 
@@ -870,6 +882,21 @@ def test_a_create_is_not_applied_without_a_verified_secret(space, inputs, messag
     assert not AgentConnection.objects.filter(organisation=space.organisation).exists()
 
 
+def test_a_create_is_not_applied_with_the_key_of_another_connection(space):
+    existing = _granted_connection(space)
+    agent_request = _filed(_ask(space, action=_create_action()))
+
+    with pytest.raises(GraphQLError, match="belongs to another Connection"):
+        _approve(
+            space,
+            agent_request,
+            inputs=_key_inputs(bearer_definition(), keys=existing.test_keys),
+        )
+
+    assert _pending(agent_request)
+    assert AgentConnection.objects.filter(organisation=space.organisation).count() == 1
+
+
 def test_approving_takes_the_connection_permission_but_no_integration_one(space):
     agent_request = _filed(_ask(space, action=_create_action()))
     reviewer = add_member(
@@ -907,16 +934,24 @@ def test_approving_takes_the_connection_permission_but_no_integration_one(space)
     ).request.status == AgentRequest.APPROVED
 
 
-def test_an_update_that_keeps_the_hosts_is_applied_without_a_secret(space):
-    connection = _granted_connection(space)
-    # Dropping the path keeps the bound hosts and adds no text the Agent reads.
-    requested = bearer_definition()
+def test_an_update_that_narrows_the_hosts_is_applied_without_a_secret(space):
+    stored = bearer_definition(path="/v1/*")
+    stored["hosts"].append({**stored["hosts"][0], "path": "/v2/*"})
+    connection = _granted_connection(space, stored)
+    # Dropping one of two rules keeps the bound hosts and adds no text the Agent reads.
+    requested = bearer_definition(path="/v1/*")
     agent_request = _filed(
         _ask(space, action=_action("update", connection, definition=requested))
     )
+    review = action_handler(agent_request.action).describe(
+        agent_request, agent_request.action, space.member
+    )
+    assert review["requiresSecret"] is False
     before = _generation(space)
 
-    result = _approve(space, agent_request)
+    # The generation moves on commit, which the test transaction never reaches.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        result = _approve(space, agent_request)
 
     connection.refresh_from_db()
     assert result.runtime_action == "retry"
@@ -928,7 +963,36 @@ def test_an_update_that_keeps_the_hosts_is_applied_without_a_secret(space):
     )
     assert _generation(space) == before + 1
     [granted] = _config(space)["connections"]
-    assert not granted["hosts"][0].get("path")
+    assert [rule.get("path") for rule in granted["hosts"]] == ["/v1/*"]
+
+
+def test_an_update_that_removes_a_path_needs_the_secret_entered_again(space):
+    connection = _granted_connection(space)
+    requested = bearer_definition()
+    agent_request = _filed(
+        _ask(space, action=_action("update", connection, definition=requested))
+    )
+
+    review = action_handler(agent_request.action).describe(
+        agent_request, agent_request.action, space.member
+    )
+    assert review["requiresSecret"] is True
+    with pytest.raises(GraphQLError, match="Enter the secret again to send it to paths"):
+        _approve(space, agent_request)
+    assert _pending(agent_request)
+    connection.refresh_from_db()
+    assert connection.config == bearer_definition(path="/v1/*")
+
+    # The bound hosts are the same, so a value sealed over them is taken.
+    _approve(
+        space,
+        agent_request,
+        inputs={"sealedValue": seal(requested, connection.encryption_public_key)},
+    )
+
+    connection.refresh_from_db()
+    assert connection.config == requested
+    assert connection.value_revision == 2
 
 
 def test_an_update_that_moves_the_hosts_needs_the_secret_entered_again(space):
@@ -1003,6 +1067,67 @@ def test_an_update_that_sends_the_secret_somewhere_new_needs_it_entered_again(sp
     assert connection.value_revision == 2
 
 
+def test_a_connection_whose_stored_definition_is_now_refused_can_be_updated_by_request(
+    space,
+):
+    connection = _granted_connection(space)
+    # Stored before a rule that now refuses it.
+    refused = bearer_definition(path="/v1/*")
+    refused["fields"][0]["env"] = "PHASE_API_KEY"
+    AgentConnection.objects.filter(pk=connection.pk).update(config=refused)
+    requested = bearer_definition(path="/v1/*")
+    requested["fields"][0]["env"] = "EXAMPLE_API_KEY"
+    update = _filed(
+        _ask(space, action=_action("update", connection, definition=requested))
+    )
+    secret_update = _filed(_ask(space, action=_action("secret_update", connection)))
+
+    reviewed = {
+        item["id"]: item["actionReview"]
+        for item in _queue(space, space.member)["agentRequestQueue"]["requests"]
+    }
+    assert reviewed[str(update.id)]["current"]["definition"] == refused
+    assert reviewed[str(update.id)]["requested"]["definition"] == requested
+    assert reviewed[str(update.id)]["requiresSecret"] is False
+
+    _approve(
+        space,
+        secret_update,
+        inputs={
+            "sealedValue": seal(
+                refused,
+                connection.encryption_public_key,
+                fields={"token": "second-token"},
+            )
+        },
+    )
+    _approve(space, update)
+
+    connection.refresh_from_db()
+    assert connection.config == requested
+    assert connection.value_revision == 2
+
+
+def test_an_update_cannot_export_a_variable_another_connection_of_its_workflow_exports(
+    space,
+):
+    # Exports EXAMPLE_API_KEY and EXAMPLE_USER.
+    grant(space, custom_connection(space, name="Exporting API"))
+    connection = _granted_connection(space)
+    clashing = bearer_definition(path="/v1/*")
+    clashing["fields"][0]["env"] = "EXAMPLE_API_KEY"
+    agent_request = _filed(
+        _ask(space, action=_action("update", connection, definition=clashing))
+    )
+
+    with pytest.raises(GraphQLError, match="both export the variable EXAMPLE_API_KEY"):
+        _approve(space, agent_request)
+
+    assert _pending(agent_request)
+    connection.refresh_from_db()
+    assert connection.config == bearer_definition(path="/v1/*")
+
+
 def test_an_update_that_keeps_every_secret_where_it_was_needs_no_secret(space):
     connection = _granted_connection(space)
     same = bearer_definition(path="/v1/*")
@@ -1033,6 +1158,94 @@ def test_an_update_that_changes_the_agents_environment_asks_for_a_restart(space)
     assert result.runtime_action == "restart_required"
     assert connection.name == "Renamed"
     assert result.request.credential_name == "Renamed"
+
+
+_REVIEWS_QUERY = """
+query Reviews($organisationId: ID!) {
+  agentRequests(organisationId: $organisationId) { id actionReview }
+}
+"""
+
+
+def test_the_review_of_an_update_names_the_workflows_it_reaches_as_the_viewer_may_see_them(
+    space,
+):
+    connection = _granted_connection(space)
+    _, other_workflow = create_agent_with_default_workflow(
+        organisation=space.organisation,
+        name="Other Agent",
+        harness_type="other",
+        created_by=space.member,
+    )
+    grant(space, connection, other_workflow)
+    someone = add_member(space.organisation, "someone-else")
+    _, unseen_workflow = create_agent_with_default_workflow(
+        organisation=space.organisation,
+        name="Unseen Agent",
+        harness_type="other",
+        created_by=someone,
+    )
+    grant(space, connection, unseen_workflow)
+    _, ended_workflow = create_agent_with_default_workflow(
+        organisation=space.organisation,
+        name="Ended Agent",
+        harness_type="other",
+        created_by=space.member,
+    )
+    AgentWorkflowGrant.objects.filter(
+        id=grant(space, connection, ended_workflow).id
+    ).update(deleted_at=timezone.now())
+    agent_request = _filed(
+        _ask(space, action=_action("update", connection, name="Renamed"))
+    )
+
+    def review(member):
+        return action_handler(agent_request.action).describe(
+            agent_request, agent_request.action, member
+        )["current"]
+
+    def assigned(member):
+        AgentWorkflowMembership.objects.create(
+            workflow=space.workflow,
+            agent_membership=AgentMembership.objects.create(
+                agent=space.agent, member=member, assigned_by=space.member
+            ),
+            assigned_by=space.member,
+        )
+        return member
+
+    current = review(space.member)
+    assert current["workflows"] == [
+        {"name": space.workflow.name, "agentName": space.agent.name},
+        {"name": other_workflow.name, "agentName": "Other Agent"},
+    ]
+    assert current["hiddenWorkflowCount"] == 1
+    current = review(assigned(add_member(space.organisation, "scoped")))
+    assert current["workflows"] == [
+        {"name": space.workflow.name, "agentName": space.agent.name}
+    ]
+    assert current["hiddenWorkflowCount"] == 2
+
+    # A member who may not read Connections is not shown the grants at all.
+    reader = assigned(
+        add_member(
+            space.organisation,
+            "request-reader",
+            permissions={"Agents": ["read"], "AgentRequests": ["read"]},
+            agent_permissions={"AgentWorkflows": ["read"]},
+        )
+    )
+    request = RequestFactory().post("/graphql/")
+    request.user = reader.user
+    result = schema.execute(
+        _REVIEWS_QUERY,
+        variables={"organisationId": str(space.organisation.id)},
+        context_value=request,
+    )
+    assert result.errors is None, result.errors
+    [item] = result.data["agentRequests"]
+    assert item["actionReview"]["current"] is None
+    assert "Other Agent" not in str(item["actionReview"])
 
 
 def test_an_update_is_refused_once_the_connection_changed_underneath_it(space):
@@ -1076,17 +1289,19 @@ def test_approving_a_secret_update_takes_the_new_secret(space):
         _approve(space, agent_request)
     assert _pending(agent_request)
 
-    result = _approve(
-        space,
-        agent_request,
-        inputs={
-            "sealedValue": seal(
-                bearer_definition(),
-                connection.encryption_public_key,
-                fields={"token": "second-token"},
-            )
-        },
-    )
+    # The generation moves on commit, which the test transaction never reaches.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        result = _approve(
+            space,
+            agent_request,
+            inputs={
+                "sealedValue": seal(
+                    bearer_definition(),
+                    connection.encryption_public_key,
+                    fields={"token": "second-token"},
+                )
+            },
+        )
 
     connection.refresh_from_db()
     assert result.runtime_action == "retry"
@@ -1100,6 +1315,60 @@ def test_approving_a_secret_update_takes_the_new_secret(space):
         "token": "second-token"
     }
     assert "second-token" not in str(result.request.applied_action)
+
+
+def test_approving_a_secret_update_moves_the_generation_only_after_it_commits(
+    space,
+):
+    # Event ingest locks a Workflow before its Connection, the reverse of a save.
+    connection = _granted_connection(space)
+    agent_request = _filed(_ask(space, action=_action("secret_update", connection)))
+    before = _generation(space)
+
+    with TestCase.captureOnCommitCallbacks(execute=False) as callbacks:
+        _approve(
+            space,
+            agent_request,
+            inputs={
+                "sealedValue": seal(
+                    bearer_definition(),
+                    connection.encryption_public_key,
+                    fields={"token": "second-token"},
+                )
+            },
+        )
+
+    assert _generation(space) == before
+    for callback in callbacks:
+        callback()
+    assert _generation(space) == before + 1
+
+
+def test_a_secret_update_is_approved_when_the_host_author_is_gone(space):
+    connection = _granted_connection(space)
+    author = add_member(space.organisation, "author")
+    AgentConnection.objects.filter(pk=connection.pk).update(
+        host_rules_authored_by=author
+    )
+    # Deleting the account, unlike removing the member, clears the author.
+    author.user.delete()
+    agent_request = _filed(_ask(space, action=_action("secret_update", connection)))
+
+    _approve(
+        space,
+        agent_request,
+        inputs={
+            "sealedValue": seal(
+                bearer_definition(),
+                connection.encryption_public_key,
+                fields={"token": "second-token"},
+            )
+        },
+    )
+
+    connection.refresh_from_db()
+    assert connection.value_revision == 2
+    assert str(connection.host_rules_authored_by_id) == str(space.member.id)
 
 
 def test_approving_a_removal_ends_only_this_workflows_grant(space):
@@ -1476,11 +1745,14 @@ def test_the_queue_holds_the_pending_requests_of_every_agent(space):
         "current": {
             "name": "Example API",
             "definition": bearer_definition(path="/v1/*"),
+            "workflows": [{"name": "Default", "agentName": space.agent.name}],
+            "hiddenWorkflowCount": 0,
         },
         "requested": {
             "name": "Example API",
             "definition": bearer_definition(host="api.other.example"),
         },
+        "overrides": [],
     }
     assert reviewed["connection"]["definition"] == bearer_definition(path="/v1/*")
     # A request without an action still gets a title to list it under.

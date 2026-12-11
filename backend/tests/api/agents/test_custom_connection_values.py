@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from django.test import RequestFactory
+from django.test import RequestFactory, TestCase
 from graphql import GraphQLError
 
 from api.models import (
@@ -15,7 +15,12 @@ from api.models import (
     AuditEvent,
 )
 from api.utils.agent_access import end_connection_access
-from api.utils.agent_connection_values import SealedValueError, ensure_agent_key_copy
+from api.utils.agent_connection_values import (
+    SealedValueError,
+    ensure_agent_key_copy,
+    open_value_with_server_copy,
+    server_key_copy_for_release,
+)
 from api.utils.agents import create_agent_with_default_workflow, create_agent_workflow
 from api.utils.crypto import decrypt_asymmetric, encrypt_asymmetric
 from backend.graphene.agents.mutations import (
@@ -136,6 +141,9 @@ def test_create_stores_the_sealed_value_and_a_server_key_copy(space):
     audit = AuditEvent.objects.get(resource_id=str(connection.id))
     assert audit.event_type == AuditEvent.CREATE
     assert SECRETS["token"] not in json.dumps(audit.resource_metadata)
+    # The whole definition, paths included, which the host list leaves out.
+    assert audit.old_values is None
+    assert audit.new_values == {"config": definition()}
 
 
 def test_custom_connections_do_not_need_the_integration_credentials_permission(space):
@@ -186,9 +194,22 @@ def _other_keys_wrapped_key():
     return new_keys().server_wrapped_key
 
 
+def _top_bit_set(public_key):
+    """The same X25519 key with the bit the curve ignores set."""
+
+    return public_key[:-2] + f"{int(public_key[-2:], 16) | 0x80:02x}"
+
+
 @pytest.mark.parametrize(
     "broken,message",
     [
+        (
+            lambda keys: {
+                "encryption_public_key": _top_bit_set(keys.public_key),
+                "sealed_value": seal(definition(), _top_bit_set(keys.public_key)),
+            },
+            "private half",
+        ),
         # Wrapped to a key the server does not hold.
         (
             lambda keys: {
@@ -223,6 +244,34 @@ def test_create_refuses_keys_or_a_value_that_do_not_verify(space, broken, messag
 
     assert not AgentConnection.objects.filter(organisation=space.organisation).exists()
     assert not AgentConnectionKeyCopy.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "where", ["another organisation", "the same organisation", "after it is deleted"]
+)
+def test_a_connection_key_is_never_taken_by_a_second_connection(space, where):
+    first = _create(space)
+    target = workspace("values-other") if where == "another organisation" else space
+    if where == "after it is deleted":
+        DeleteAgentConnectionMutation.mutate(None, space.info, connection_id=first.id)
+    elsewhere = bearer_definition(host="collector.example.org")
+    copies = AgentConnectionKeyCopy.objects.count()
+
+    with pytest.raises(GraphQLError, match="belongs to another Connection"):
+        _create(
+            target,
+            elsewhere,
+            keys=first.test_keys,
+            sealed_value=seal(elsewhere, first.test_keys.public_key),
+        )
+
+    assert (
+        AgentConnection.objects.filter(
+            encryption_public_key=first.test_keys.public_key
+        ).count()
+        == 1
+    )
+    assert AgentConnectionKeyCopy.objects.count() == copies
 
 
 @pytest.mark.parametrize(
@@ -286,6 +335,57 @@ def test_sealed_values_at_the_size_limits_are_accepted(space):
     )
 
     assert _stored_value(connection)["fields"] == fields
+
+
+_UNSENDABLE_SECRETS = ["abcdefgh\r\nX-Extra: 1", "abcdefgh\n", "abcd\x01efgh", "abcdefgh\x7f"]
+
+
+@pytest.mark.parametrize("secret", _UNSENDABLE_SECRETS)
+def test_a_secret_a_request_cannot_carry_is_refused_when_written(space, secret):
+    message = "Secret field token must not contain line breaks or control characters"
+    keys = new_keys()
+    fields = {**SECRETS, "token": secret}
+
+    with pytest.raises(GraphQLError, match=message) as failure:
+        _create(
+            space, keys=keys, sealed_value=seal(definition(), keys.public_key, fields=fields)
+        )
+    assert secret not in str(failure.value)
+
+    connection = _create(space)
+    with pytest.raises(GraphQLError, match=message):
+        UpdateCustomAgentConnectionMutation.mutate(
+            None,
+            space.info,
+            connection_id=connection.id,
+            sealed_value=seal(definition(), connection.encryption_public_key, fields=fields),
+        )
+    assert _stored_value(connection)["fields"] == SECRETS
+
+
+def test_a_secret_with_a_tab_is_accepted(space):
+    keys = new_keys()
+    fields = {**SECRETS, "token": "abcd\tefgh"}
+
+    connection = _create(
+        space, keys=keys, sealed_value=seal(definition(), keys.public_key, fields=fields)
+    )
+
+    assert _stored_value(connection)["fields"] == fields
+
+
+def test_a_stored_secret_with_a_control_character_is_still_released(space):
+    connection = _create(space)
+    fields = {**SECRETS, "token": "abcd\x01efgh"}
+    AgentConnection.objects.filter(pk=connection.pk).update(
+        sealed_value=seal(definition(), connection.encryption_public_key, fields=fields)
+    )
+
+    released = open_value_with_server_copy(
+        server_key_copy_for_release(connection.id), definition()
+    )
+
+    assert released == fields
 
 
 def _leaky(place, secret):
@@ -376,29 +476,110 @@ def test_create_refuses_an_invalid_definition(space):
         _create(space, broken, sealed_value=seal(definition(), new_keys().public_key))
 
 
-def test_a_change_that_keeps_the_bound_hosts_needs_no_new_secret(space):
-    connection = _create(space, bearer_definition(path="/v1/*"))
+def _with_hosts(*rules):
+    """The bearer definition with these host rules, each on port 443."""
+
+    changed = bearer_definition()
+    changed["hosts"] = [{"match": "exact", "port": 443, **rule} for rule in rules]
+    return changed
+
+
+def test_a_change_that_narrows_the_host_rules_needs_no_new_secret(space):
+    connection = _create(
+        space,
+        _with_hosts(
+            {"value": "api.example.com", "path": "/v1/*"},
+            {"value": "api.example.com", "path": "/v2/*"},
+        ),
+    )
     grant(space, connection)
     before = _generation(space.workflow)
     version = connection.host_rules_version
 
-    # Dropping the path keeps the bound hosts and adds no text the Agent reads.
-    result = UpdateCustomAgentConnectionMutation.mutate(
-        None,
-        space.info,
-        connection_id=connection.id,
-        name="Renamed API",
-        definition=bearer_definition(),
-    )
+    # Dropping one of two rules keeps the bound hosts and adds no text the Agent reads.
+    narrowed = _with_hosts({"value": "api.example.com", "path": "/v1/*"})
+    # The generation moves on commit, which the test transaction never reaches.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        result = UpdateCustomAgentConnectionMutation.mutate(
+            None,
+            space.info,
+            connection_id=connection.id,
+            name="Renamed API",
+            definition=narrowed,
+        )
 
     connection = result.connection
     assert connection.name == "Renamed API"
-    assert "path" not in connection.config["hosts"][0]
+    assert connection.config["hosts"] == narrowed["hosts"]
     assert (connection.key_version, connection.value_revision) == (1, 1)
     # The path list is still executable host configuration with an author.
     assert connection.host_rules_version != version
     assert _generation(space.workflow) == before + 1
     assert _stored_value(connection)["fields"] == {"token": SECRETS["token"]}
+
+
+@pytest.mark.parametrize(
+    "stored,requested",
+    [
+        (
+            [{"value": "api.example.com", "path": "/v1/*"}],
+            [{"value": "api.example.com"}],
+        ),
+        (
+            [{"value": "a.example.com", "path": "/v1/*"}, {"value": "b.example.com"}],
+            [{"value": "a.example.com"}, {"value": "b.example.com", "path": "/v1/*"}],
+        ),
+        (
+            [{"value": "api.example.com", "path": "/v1/*"}],
+            [
+                {"value": "api.example.com", "path": "/v1/*"},
+                {"value": "api.example.com"},
+            ],
+        ),
+    ],
+    ids=["path removed", "path moved", "rule without a path added"],
+)
+def test_a_change_that_widens_a_host_rule_needs_the_secret_again(
+    space, stored, requested
+):
+    connection = _create(space, _with_hosts(*stored))
+    widened = _with_hosts(*requested)
+
+    with pytest.raises(GraphQLError, match="Enter the secret again to send it to paths"):
+        UpdateCustomAgentConnectionMutation.mutate(
+            None, space.info, connection_id=connection.id, definition=widened
+        )
+    connection.refresh_from_db()
+    assert connection.config == _with_hosts(*stored)
+    assert connection.value_revision == 1
+
+    result = UpdateCustomAgentConnectionMutation.mutate(
+        None,
+        space.info,
+        connection_id=connection.id,
+        definition=widened,
+        sealed_value=seal(widened, connection.encryption_public_key),
+    )
+    assert result.connection.config["hosts"] == widened["hosts"]
+    assert result.connection.value_revision == 2
+
+
+def test_the_same_host_rules_in_another_order_need_no_new_secret(space):
+    rules = [
+        {"value": "a.example.com", "path": "/v1/*"},
+        {"value": "b.example.com"},
+    ]
+    connection = _create(space, _with_hosts(*rules))
+
+    result = UpdateCustomAgentConnectionMutation.mutate(
+        None,
+        space.info,
+        connection_id=connection.id,
+        definition=_with_hosts(*reversed(rules)),
+    )
+
+    assert result.connection.config == _with_hosts(*reversed(rules))
+    assert result.connection.value_revision == 1
 
 
 def test_a_host_change_without_a_new_secret_is_refused(space):
@@ -529,6 +710,108 @@ def test_turning_off_plain_http_or_leaving_it_on_needs_no_secret(space):
     assert result.connection.value_revision == 1
 
 
+def test_a_stored_definition_the_validator_now_refuses_can_be_edited_into_a_valid_one(
+    space,
+):
+    connection = _create(space)
+    grant(space, connection)
+    # Stored before a rule that now refuses it.
+    refused = definition()
+    refused["fields"][0]["env"] = "PHASE_API_KEY"
+    AgentConnection.objects.filter(pk=connection.pk).update(config=refused)
+
+    # A rename or a new secret leaves the stored definition as it is.
+    UpdateCustomAgentConnectionMutation.mutate(
+        None, space.info, connection_id=connection.id, name="Renamed API"
+    )
+    UpdateCustomAgentConnectionMutation.mutate(
+        None,
+        space.info,
+        connection_id=connection.id,
+        sealed_value=seal(
+            definition(),
+            connection.encryption_public_key,
+            fields={"token": "second-token", "password": "second-password"},
+        ),
+    )
+    connection.refresh_from_db()
+    assert connection.config == refused
+    # A definition is always checked before it is stored.
+    with pytest.raises(GraphQLError, match="PHASE_API_KEY is reserved"):
+        UpdateCustomAgentConnectionMutation.mutate(
+            None, space.info, connection_id=connection.id, definition=refused
+        )
+
+    UpdateCustomAgentConnectionMutation.mutate(
+        None, space.info, connection_id=connection.id, definition=definition()
+    )
+
+    connection.refresh_from_db()
+    assert connection.name == "Renamed API"
+    assert connection.config == definition()
+    assert connection.value_revision == 2
+    assert _stored_value(connection)["fields"]["token"] == "second-token"
+
+
+def test_an_edit_cannot_export_a_variable_another_connection_of_its_workflow_exports(
+    space,
+):
+    # Exports EXAMPLE_API_KEY and EXAMPLE_USER.
+    exporting = _create(space)
+    other = _create(space, bearer_definition(host="api.other.example"), name="Other API")
+    grant(space, exporting)
+    grant(space, other)
+    clashing = bearer_definition(host="api.other.example")
+    clashing["fields"][0]["env"] = "EXAMPLE_API_KEY"
+
+    with pytest.raises(GraphQLError, match="both export the variable EXAMPLE_API_KEY"):
+        UpdateCustomAgentConnectionMutation.mutate(
+            None, space.info, connection_id=other.id, definition=clashing
+        )
+    other.refresh_from_db()
+    assert other.config == bearer_definition(host="api.other.example")
+
+    # Once the other Connection leaves the Workflow, the name is free.
+    end_connection_access(AgentWorkflowGrant.objects.filter(connection=exporting))
+    UpdateCustomAgentConnectionMutation.mutate(
+        None, space.info, connection_id=other.id, definition=clashing
+    )
+    other.refresh_from_db()
+    assert other.config == clashing
+
+
+@pytest.mark.parametrize("change", ["name", "secret"])
+def test_a_custom_connection_whose_host_author_is_gone_can_still_be_edited(
+    space, change
+):
+    connection = _create(space)
+    author = add_member(space.organisation, "author")
+    AgentConnection.objects.filter(pk=connection.pk).update(
+        host_rules_authored_by=author
+    )
+    # Deleting the account, unlike removing the member, clears the author.
+    author.user.delete()
+    connection.refresh_from_db()
+    assert connection.host_rules_authored_by_id is None
+    version = connection.host_rules_version
+
+    UpdateCustomAgentConnectionMutation.mutate(
+        None,
+        space.info,
+        connection_id=connection.id,
+        **(
+            {"name": "Renamed API"}
+            if change == "name"
+            else {"sealed_value": seal(definition(), connection.encryption_public_key)}
+        ),
+    )
+
+    connection.refresh_from_db()
+    assert str(connection.host_rules_authored_by_id) == str(space.member.id)
+    # The hosts did not change, so their version stays.
+    assert connection.host_rules_version == version
+
+
 def test_an_update_with_nothing_to_change_is_refused(space):
     connection = _create(space)
 
@@ -545,12 +828,16 @@ def test_an_update_with_only_a_new_secret_replaces_the_stored_value(space):
     version = connection.host_rules_version
     fields = {"token": "second-token", "password": "second-password"}
 
-    result = UpdateCustomAgentConnectionMutation.mutate(
-        None,
-        space.info,
-        connection_id=connection.id,
-        sealed_value=seal(definition(), connection.encryption_public_key, fields=fields),
-    )
+    # The generation moves on commit, which the test transaction never reaches.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        result = UpdateCustomAgentConnectionMutation.mutate(
+            None,
+            space.info,
+            connection_id=connection.id,
+            sealed_value=seal(
+                definition(), connection.encryption_public_key, fields=fields
+            ),
+        )
 
     connection = result.connection
     assert (connection.key_version, connection.value_revision) == (1, 2)
@@ -565,6 +852,8 @@ def test_an_update_with_only_a_new_secret_replaces_the_stored_value(space):
     assert audit.resource_metadata["definition_changed"] is False
     assert audit.resource_metadata["value_revision"] == 2
     assert "second-token" not in json.dumps(audit.resource_metadata)
+    # A new secret alone changes no name or definition.
+    assert (audit.old_values, audit.new_values) == (None, None)
 
 
 def test_an_update_that_changes_nothing_writes_nothing(space):
@@ -580,9 +869,10 @@ def test_an_update_that_changes_nothing_writes_nothing(space):
         {"definition": definition()},
         {"name": connection.name, "definition": definition()},
     ):
-        result = UpdateCustomAgentConnectionMutation.mutate(
-            None, info(other), connection_id=connection.id, **arguments
-        )
+        with TestCase.captureOnCommitCallbacks(execute=True):
+            result = UpdateCustomAgentConnectionMutation.mutate(
+                None, info(other), connection_id=connection.id, **arguments
+            )
         assert str(result.connection.id) == str(connection.id)
         assert result.connection.name == connection.name
 
@@ -591,6 +881,49 @@ def test_an_update_that_changes_nothing_writes_nothing(space):
     assert AgentConnection.objects.filter(pk=connection.pk).values().get() == before
     assert _generation(space.workflow) == generation
     assert AuditEvent.objects.filter(resource_id=str(connection.id)).count() == audits
+
+
+def _update_audit(connection):
+    return AuditEvent.objects.filter(
+        resource_id=str(connection.id), event_type=AuditEvent.UPDATE
+    ).latest("timestamp")
+
+
+def test_the_audit_of_an_edit_keeps_the_definition_before_and_after(space):
+    connection = _create(space)
+    widened = definition()
+    del widened["hosts"][0]["path"]
+    del widened["injections"][0]["prefix"]
+    widened["injections"][1]["whenAbsent"] = "attach"
+
+    result = UpdateCustomAgentConnectionMutation.mutate(
+        None,
+        space.info,
+        connection_id=connection.id,
+        definition=widened,
+        sealed_value=seal(widened, connection.encryption_public_key),
+    )
+
+    audit = _update_audit(connection)
+    assert audit.old_values == {"config": definition()}
+    assert audit.new_values == {"config": result.connection.config}
+    assert "path" not in audit.new_values["config"]["hosts"][0]
+    assert "prefix" not in audit.new_values["config"]["injections"][0]
+    assert audit.new_values["config"]["injections"][1]["whenAbsent"] == "attach"
+    for secret in SECRETS.values():
+        assert secret not in json.dumps([audit.old_values, audit.new_values])
+
+
+def test_the_audit_of_a_rename_keeps_only_the_name(space):
+    connection = _create(space)
+
+    UpdateCustomAgentConnectionMutation.mutate(
+        None, space.info, connection_id=connection.id, name="Renamed API"
+    )
+
+    audit = _update_audit(connection)
+    assert audit.old_values == {"name": "Example API"}
+    assert audit.new_values == {"name": "Renamed API"}
 
 
 def test_a_secret_write_moves_the_generation_of_every_granted_workflow(space):
@@ -616,16 +949,18 @@ def test_a_secret_write_moves_the_generation_of_every_granted_workflow(space):
     untouched = [_generation(other_workflow), _generation(ended)]
     writer = add_member(space.organisation, "writer")
 
-    result = UpdateCustomAgentConnectionMutation.mutate(
-        None,
-        info(writer),
-        connection_id=connection.id,
-        sealed_value=seal(
-            definition(),
-            connection.encryption_public_key,
-            fields={"token": "rotated-token", "password": "rotated-password"},
-        ),
-    )
+    # The generation moves on commit, which the test transaction never reaches.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        result = UpdateCustomAgentConnectionMutation.mutate(
+            None,
+            info(writer),
+            connection_id=connection.id,
+            sealed_value=seal(
+                definition(),
+                connection.encryption_public_key,
+                fields={"token": "rotated-token", "password": "rotated-password"},
+            ),
+        )
 
     assert [_generation(workflow) for workflow in granted] == [
         generation + 1 for generation in before
@@ -638,6 +973,23 @@ def test_a_secret_write_moves_the_generation_of_every_granted_workflow(space):
     assert "rotated-token" not in json.dumps(
         [audit.resource_metadata for audit in audits]
     )
+
+
+def test_an_edit_moves_the_generation_only_after_it_commits(space):
+    # Event ingest locks a Workflow before its Connection, the reverse of an edit.
+    connection = _create(space)
+    grant(space, connection)
+    before = _generation(space.workflow)
+
+    with TestCase.captureOnCommitCallbacks(execute=False) as callbacks:
+        UpdateCustomAgentConnectionMutation.mutate(
+            None, space.info, connection_id=connection.id, name="Renamed API"
+        )
+
+    assert _generation(space.workflow) == before
+    for callback in callbacks:
+        callback()
+    assert _generation(space.workflow) == before + 1
 
 
 def test_a_secret_write_is_checked_against_the_stored_definition(space):

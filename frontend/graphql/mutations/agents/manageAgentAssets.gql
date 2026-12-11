@@ -1,3 +1,5 @@
+#import "../../queries/agents/agentConnectionHostRules.gql"
+
 mutation CreateAgentConnectionOp(
   $organisationId: ID!
   $name: String!
@@ -58,16 +60,7 @@ mutation UpdateAgentConnectionOp(
           name
         }
       }
-      hostRulesVersion
-      hostRulesApprovedVersion
-      hostRulesAuthoredBy {
-        id
-        username
-      }
-      hostRulesApprovedBy {
-        id
-        username
-      }
+      ...AgentConnectionHostRulesFields
       updatedAt
     }
   }
@@ -77,12 +70,7 @@ mutation ApproveAgentConnectionHostRulesOp($connectionId: ID!, $expectedVersion:
   approveAgentConnectionHostRules(connectionId: $connectionId, expectedVersion: $expectedVersion) {
     connection {
       id
-      hostRulesVersion
-      hostRulesApprovedVersion
-      hostRulesApprovedBy {
-        id
-        username
-      }
+      ...AgentConnectionHostRulesFields
     }
   }
 }
@@ -99,17 +87,7 @@ mutation AllowAgentConnectionHostOp(
   ) {
     connection {
       id
-      config
-      hostRulesVersion
-      hostRulesApprovedVersion
-      hostRulesAuthoredBy {
-        id
-        username
-      }
-      hostRulesApprovedBy {
-        id
-        username
-      }
+      ...AgentConnectionHostRulesFields
       updatedAt
     }
     hostRule
@@ -297,8 +275,16 @@ mutation ApproveAgentRequestActionOp(
   }
 }
 
-mutation SetAgentConnectionPolicyOp($connectionId: ID!, $policy: GenericScalar) {
-  setAgentConnectionPolicy(connectionId: $connectionId, policy: $policy) {
+mutation SetAgentConnectionPolicyOp(
+  $connectionId: ID!
+  $policy: GenericScalar
+  $expectedPolicy: GenericScalar
+) {
+  setAgentConnectionPolicy(
+    connectionId: $connectionId
+    policy: $policy
+    expectedPolicy: $expectedPolicy
+  ) {
     connection {
       id
       takesPolicy
@@ -344,11 +330,17 @@ mutation CreateAgentAppConnectionOp(
   }
 }
 
-mutation UpdateAgentAppConnectionOp($connectionId: ID!, $name: String, $environmentIds: [ID!]) {
+mutation UpdateAgentAppConnectionOp(
+  $connectionId: ID!
+  $name: String
+  $environmentIds: [ID!]
+  $expectedEnvironmentIds: [ID!]
+) {
   updateAgentAppConnection(
     connectionId: $connectionId
     name: $name
     environmentIds: $environmentIds
+    expectedEnvironmentIds: $expectedEnvironmentIds
   ) {
     connection {
       id

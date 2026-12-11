@@ -51,9 +51,11 @@ from api.utils.access.permissions import (
     user_has_permission,
     user_is_org_member,
 )
+from api.utils.agent_access import end_allows_on_moved_hosts
 from api.utils.agent_runtime import connection_workflow_ids, move_config_generation
 from api.utils.audit_logging import log_audit_event, get_actor_info_from_graphql
 from api.utils.rest import get_resolver_request_meta
+from backend.graphene.queries.syncing import require_credential_network_access
 from backend.graphene.types import AppType, EnvironmentSyncType, ProviderCredentialsType
 from .environment import EnvironmentKeyInput
 from api.models import (
@@ -557,6 +559,7 @@ class UpdateProviderCredentials(graphene.Mutation):
                 raise GraphQLError(
                     "You don't have permission to update Integration Credentials"
                 )
+            require_credential_network_access(info, credential)
             if not hmac.compare_digest(
                 str(credential.revision), str(expected_revision or "")
             ):
@@ -592,6 +595,14 @@ class UpdateProviderCredentials(graphene.Mutation):
             # Sealed values never reach the client, so omitting one keeps the
             # stored value. Moving an endpoint requires re-entering them, or an
             # editor could point a stored secret at a server they control.
+            omitted = [
+                key
+                for key in provider_config["expected_credentials"]
+                + provider_config["optional_credentials"]
+                if key not in provider_config["non_sensitive_credentials"]
+                and key in credential.credentials
+                and key not in credentials
+            ]
             kept = [
                 key
                 for key in get_sealed_credential_keys(credential)
@@ -617,10 +628,10 @@ class UpdateProviderCredentials(graphene.Mutation):
                         f"Re-enter {_credential_labels(kept)} to change "
                         f"{_credential_labels(moved_endpoints)}"
                     )
-                credentials = {
-                    **{key: credential.credentials[key] for key in kept},
-                    **credentials,
-                }
+            credentials = {
+                **{key: credential.credentials[key] for key in omitted},
+                **credentials,
+            }
 
             connection_config = validate_credential_values(
                 credential.provider, credentials, credential.organisation_id
@@ -683,6 +694,7 @@ class UpdateProviderCredentials(graphene.Mutation):
             credential.save()
 
             previous_configs = {}
+            ended_allows = {}
             for connection in moved:
                 previous_configs[connection.id] = deepcopy(connection.config or {})
                 if (connection.config or {}).get("hosts") != connection_config.get(
@@ -692,6 +704,12 @@ class UpdateProviderCredentials(graphene.Mutation):
                     connection.host_rules_approved_version = ""
                     connection.host_rules_approved_by = None
                     connection.host_rules_authored_by = editor
+                elif (
+                    connection_config.get("hosts")
+                    and connection.host_rules_authored_by_id is None
+                ):
+                    # The author's account is gone; the editor keeps the hosts.
+                    connection.host_rules_authored_by = editor
                 connection.config = connection_config
                 connection.updated_by = editor
                 try:
@@ -699,16 +717,19 @@ class UpdateProviderCredentials(graphene.Mutation):
                 except ValidationError as exc:
                     raise GraphQLError("; ".join(exc.messages)) from exc
                 connection.save()
+                ended_allows[connection.id] = end_allows_on_moved_hosts(
+                    connection, previous_configs[connection.id]
+                )
 
             # Every Workflow that uses the credential fetches it again,
             # whether or not its Connection moved.
-            move_config_generation(
-                connection_workflow_ids(
-                    item.id
-                    for item in bound_connections
-                    if item.state == AgentConnection.ACTIVE
-                )
+            workflow_ids = connection_workflow_ids(
+                item.id
+                for item in bound_connections
+                if item.state == AgentConnection.ACTIVE
             )
+            # Event ingest locks a Workflow before its Connection.
+            transaction.on_commit(lambda: move_config_generation(workflow_ids))
 
         if moved:
             actor_type, actor_id, actor_metadata = get_actor_info_from_graphql(
@@ -727,6 +748,7 @@ class UpdateProviderCredentials(graphene.Mutation):
                     resource_metadata={
                         "service_type": connection.service_type,
                         "credential_id": str(credential.id),
+                        **ended_allows[connection.id],
                     },
                     old_values={"config": previous_configs[connection.id]},
                     new_values={"config": connection.config},
@@ -766,6 +788,7 @@ class DeleteProviderCredentials(graphene.Mutation):
                 raise GraphQLError(
                     "You don't have permission to delete Integration Credentials"
                 )
+            require_credential_network_access(info, credential)
 
             if credential.agent_connections.filter(deleted_at=None).exists():
                 raise GraphQLError(

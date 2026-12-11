@@ -311,6 +311,66 @@ describe('reviewing a request for app secrets', () => {
     )
   })
 
+  describe('a rule on another Connection of the Workflow', () => {
+    const satcom = {
+      connectionId: 'connection-2',
+      name: 'Satcom production',
+      effect: 'block',
+      classes: ['create', 'update', 'delete'],
+      environments: [environments[2]],
+      hiddenEnvironmentCount: 0,
+    }
+    const overriding = (request: AgentActionRequest, overrides: unknown[]) => ({
+      ...request,
+      actionReview: { ...(request.actionReview as object), overrides },
+    })
+    const BLOCK_ALLOWED =
+      'Approving this overrides a block: Satcom production blocks writes on Production. The new Connection allows them.'
+
+    test('is named above Approve when approving gets around it', async () => {
+      await open(overriding(appRequest(), [satcom]))
+
+      const warning = Array.from(container.querySelectorAll('p')).find(
+        (element) => element.textContent === BLOCK_ALLOWED
+      )!
+      expect(warning).toBeDefined()
+      expect(
+        warning.compareDocumentPosition(buttonNamed(container, 'Approve access')!) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      expect(buttonNamed(container, 'Approve access')!.disabled).toBe(false)
+    })
+
+    test('follows the level and the environments the reviewer picks', async () => {
+      await open(overriding(appRequest(), [satcom]))
+      await click(container, 'Read')
+
+      expect(container.textContent).toContain(
+        'Approving this overrides a block: Satcom production blocks writes on Production. The new Connection asks before them.'
+      )
+      await toggle('Production')
+      expect(container.textContent).not.toContain('Approving this overrides')
+    })
+
+    test('an Ask is named only once Read and write would let the calls through', async () => {
+      await open(overriding(appRequest('read'), [{ ...satcom, effect: 'ask' }]))
+      expect(container.textContent).not.toContain('Approving this overrides')
+
+      await click(container, 'Read and write')
+      expect(container.textContent).toContain(
+        'Approving this overrides an ask: Satcom production asks before writes on Production. The new Connection allows them.'
+      )
+    })
+
+    test('is named on the request card', async () => {
+      await act(async () =>
+        root.render(<AgentActionReview request={overriding(appRequest(), [satcom])} />)
+      )
+
+      expect(container.textContent).toContain(BLOCK_ALLOWED)
+    })
+  })
+
   test('shows a refusal from the server in the dialog', async () => {
     approve.mockRejectedValue(
       new Error(

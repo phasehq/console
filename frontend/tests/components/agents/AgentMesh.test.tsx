@@ -244,6 +244,93 @@ describe('AgentMesh', () => {
     expect(edgeOpacity.sort()).toEqual(['dimmed', 'lit'])
   })
 
+  describe('a grant that ends', () => {
+    const NOW = Date.parse('2026-12-09T12:00:00Z')
+    const connection = (id: string, name: string) => ({ id, name, serviceType: 'aws' })
+    const agentInput = (id: string, name: string) => ({
+      id,
+      name,
+      harnessType: 'CODEX',
+      status: 'ACTIVE',
+      canMintToken: true,
+    })
+    const expiring = (expiresAt: string | null) =>
+      buildMeshModel({
+        agents: [agentInput('agent-1', 'Deploy bot'), agentInput('agent-2', 'Audit bot')],
+        workflows: [
+          {
+            id: 'deploy',
+            name: 'Deploy',
+            agentId: 'agent-1',
+            grants: [{ id: 'grant-1', expiresAt, connection: connection('aws', 'AWS') }],
+          },
+          {
+            id: 'audit',
+            name: 'Audit',
+            agentId: 'agent-2',
+            grants: [{ id: 'grant-2', connection: connection('logs', 'Logs') }],
+          },
+        ],
+      })
+    const clocks = () => Array.from(container.querySelectorAll<HTMLElement>('[data-mesh-expiry]'))
+
+    beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(NOW))
+    afterEach(() => jest.restoreAllMocks())
+
+    test('shows a clock on its connector alone, saying when it expires', async () => {
+      await renderMesh({}, expiring('2026-12-09T15:00:00Z'))
+
+      expect(container.querySelectorAll('[data-mesh-edges] > g > path')).toHaveLength(2)
+      expect(clocks()).toHaveLength(1)
+      expect(clocks()[0].querySelector('svg')).not.toBeNull()
+      expect(clocks()[0].textContent).toBe('Expires in 3 hours')
+    })
+
+    test.each([
+      ['2026-12-11T12:00:00Z', 'Expires in 2 days'],
+      ['2026-12-09T12:20:00Z', 'Expires in 20 minutes'],
+      ['2026-12-09T11:55:00Z', 'Expired 5 minutes ago'],
+    ])('a grant ending at %s reads "%s"', async (expiresAt, text) => {
+      await renderMesh({}, expiring(expiresAt))
+
+      expect(clocks()[0].textContent).toBe(text)
+    })
+
+    test('a grant with no end has no clock', async () => {
+      await renderMesh({}, expiring(null))
+
+      expect(clocks()).toHaveLength(0)
+    })
+
+    test('the hover reads the time again, and a new end shows without a new line', async () => {
+      await renderMesh({}, expiring('2026-12-09T15:00:00Z'))
+      ;(Date.now as jest.Mock).mockReturnValue(NOW + 2 * 60 * 60 * 1000)
+      await act(async () => {
+        clocks()[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+      expect(clocks()[0].textContent).toBe('Expires in 1 hour')
+
+      // jsdom measures every card at the same place, so the line itself does not change.
+      ;(Date.now as jest.Mock).mockReturnValue(NOW)
+      await act(async () => {
+        clocks()[0].dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
+      })
+      await renderMesh({}, expiring('2026-12-10T12:00:00Z'))
+      expect(clocks()[0].textContent).toBe('Expires tomorrow')
+    })
+
+    test('dims with its connector while another Agent is in focus', async () => {
+      await renderMesh({}, expiring('2026-12-09T15:00:00Z'))
+
+      await act(async () => {
+        container
+          .querySelector('[data-mesh-node="agent:agent-2"]')!
+          .dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+      expect(clocks()[0].className).toContain('opacity-10')
+    })
+  })
+
   test('the pending alert filters the canvas to Agents with pending requests', async () => {
     const agentInput = (id: string, name: string) => ({
       id,

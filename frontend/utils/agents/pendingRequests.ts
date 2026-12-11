@@ -6,7 +6,7 @@ import { organisationContext } from '@/contexts/organisationContext'
 import { userHasPermission } from '@/utils/access/permissions'
 import { GetPendingAgentRequestCount } from '@/graphql/queries/agents/getPendingAgentRequestCount.gql'
 
-// Hidden tabs poll too, so the title updates in the background; browsers throttle to ~1/min.
+// Only a visible tab polls, as every query does; a hidden one catches up when it is shown.
 const PENDING_REQUEST_POLL_MS = 60_000
 
 // Under /assets so it loads without a session check, like /favicon.svg.
@@ -26,12 +26,21 @@ export function useCanReadAgentRequests() {
 export function usePendingAgentRequestCount({ poll = false }: { poll?: boolean } = {}) {
   const { activeOrganisation: organisation } = useContext(organisationContext)
   const canRead = useCanReadAgentRequests()
-  const { data } = useQuery(GetPendingAgentRequestCount, {
+  const skip = !organisation?.id || !canRead
+  const { data, refetch } = useQuery(GetPendingAgentRequestCount, {
     variables: { organisationId: organisation?.id },
-    skip: !organisation?.id || !canRead,
+    skip,
     fetchPolicy: poll ? 'cache-and-network' : 'cache-only',
     pollInterval: poll ? PENDING_REQUEST_POLL_MS : undefined,
   })
+  useEffect(() => {
+    if (!poll || skip) return
+    const catchUp = () => {
+      if (!document.hidden) refetch().catch(() => undefined)
+    }
+    document.addEventListener('visibilitychange', catchUp)
+    return () => document.removeEventListener('visibilitychange', catchUp)
+  }, [poll, skip, refetch])
   const count = data?.agentRequestQueue?.pendingCount
   return canRead && typeof count === 'number' && count > 0 ? count : 0
 }

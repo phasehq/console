@@ -1,7 +1,7 @@
 'use client'
 
-import { FormEvent, ReactNode, useContext, useId, useRef, useState } from 'react'
-import { useMutation, useQuery } from '@apollo/client'
+import { FormEvent, ReactNode, useContext, useEffect, useId, useRef, useState } from 'react'
+import { useApolloClient, useMutation, useQuery } from '@apollo/client'
 import { FaCheck, FaEdit, FaPlus } from 'react-icons/fa'
 import { toast } from 'react-toastify'
 import GenericDialog from '@/components/common/GenericDialog'
@@ -206,6 +206,7 @@ export type AppConnection = {
 export function EditAppConnectionDialog({ connection }: { connection: AppConnection }) {
   const id = useId()
   const dialogRef = useRef<{ openModal: () => void; closeModal: () => void }>(null)
+  const client = useApolloClient()
   const { activeOrganisation: organisation } = useContext(organisationContext)
   const current = () => (connection.environments ?? []).map((environment) => environment.id)
   const [name, setName] = useState(connection.name)
@@ -213,6 +214,7 @@ export function EditAppConnectionDialog({ connection }: { connection: AppConnect
   // What the dialog opened with: a refetch meanwhile is not the member's edit.
   const [opening, setOpening] = useState({ name: connection.name, environmentIds: current() })
   const [failure, setFailure] = useState('')
+  const [refused, setRefused] = useState(false)
   // The Apps are read once the dialog has been opened, not for every row on the page.
   const [opened, setOpened] = useState(false)
   const [save, { loading }] = useMutation(UpdateAgentAppConnectionOp)
@@ -232,6 +234,21 @@ export function EditAppConnectionDialog({ connection }: { connection: AppConnect
   const changed = nameChanged || !sameEnvironments
   const problem = !name.trim() ? 'Enter a name.' : environmentsProblem(environmentIds)
 
+  // After a refused save, the environments start again from the ones stored now.
+  useEffect(() => {
+    if (!refused) return
+    const stored = current()
+    if (
+      stored.length === opening.environmentIds.length &&
+      stored.every((environmentId) => opening.environmentIds.includes(environmentId))
+    )
+      return
+    setEnvironmentIds(stored)
+    setOpening((was) => ({ ...was, environmentIds: stored }))
+    setRefused(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refused, connection.environments])
+
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     setFailure('')
@@ -241,7 +258,9 @@ export function EditAppConnectionDialog({ connection }: { connection: AppConnect
         variables: {
           connectionId: connection.id,
           ...(nameChanged ? { name: name.trim() } : {}),
-          ...(!sameEnvironments ? { environmentIds } : {}),
+          ...(!sameEnvironments
+            ? { environmentIds, expectedEnvironmentIds: opening.environmentIds }
+            : {}),
         },
         refetchQueries: REFETCH,
         awaitRefetchQueries: true,
@@ -250,6 +269,10 @@ export function EditAppConnectionDialog({ connection }: { connection: AppConnect
       dialogRef.current?.closeModal()
     } catch (error) {
       setFailure(error instanceof Error ? error.message : 'Could not save the Connection')
+      if (!sameEnvironments) {
+        setRefused(true)
+        client.refetchQueries({ include: REFETCH }).catch(() => undefined)
+      }
     }
   }
 
@@ -277,6 +300,7 @@ export function EditAppConnectionDialog({ connection }: { connection: AppConnect
         setEnvironmentIds(current())
         setOpening({ name: connection.name, environmentIds: current() })
         setFailure('')
+        setRefused(false)
       }}
     >
       <form onSubmit={submit} className="space-y-4 pt-4">

@@ -85,7 +85,8 @@ def service_account_can_access_app(account_id, app_id):
 
 def user_can_access_environment(user_id, env_id, include_deleted=False):
     """`include_deleted` also reaches an environment pending deletion, which
-    is otherwise inaccessible. Only restoring it needs that."""
+    is otherwise inaccessible: for restoring it, and for checks on access that
+    a restore gives back."""
     OrganisationMember = apps.get_model("api", "OrganisationMember")
     Environment = apps.get_model("api", "Environment")
     EnvironmentKey = apps.get_model("api", "EnvironmentKey")

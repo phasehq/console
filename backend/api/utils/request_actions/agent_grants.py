@@ -28,7 +28,12 @@ from api.utils.agent_app_access import (
     ordered_classes,
     require_member_can_release,
 )
-from api.utils.agent_config import is_app_service, is_custom_service
+from api.utils.agent_config import (
+    ConfigRegistryError,
+    is_app_service,
+    is_custom_service,
+    upgrade_definition,
+)
 from api.utils.agent_config.access_policy import (
     CREDENTIAL_MINTING,
     USER_CLASSES,
@@ -38,6 +43,8 @@ from api.utils.agent_config.access_policy import (
     live_temporary_allows,
     validate_allow,
 )
+from api.utils.agent_config.http_definition import bound_hosts
+from api.utils.agent_config.registry import host_rules_overlap
 from api.utils.agent_runtime import move_config_generation
 
 from . import ActionError, ActionHandler, AppliedAction, fit_title, register
@@ -46,6 +53,8 @@ from .agent_connections import (
     _app_asset,
     _connection_name,
     _connection_errors,
+    _environments_added,
+    _grant_changed,
     _granted,
     _granted_access,
     _inputs,
@@ -56,6 +65,7 @@ from .agent_connections import (
     _refuse_added_environments,
     _refuse_credential_text,
     _refuse_removed_since,
+    _removed_since,
     _require,
 )
 
@@ -192,6 +202,25 @@ def _describe_allow(allow, connection=None):
     )
 
 
+def _allow_hosts(connection):
+    """The hosts a custom Connection's allow applies on, or None when its
+    stored definition cannot be read."""
+
+    try:
+        return bound_hosts(upgrade_definition(connection.config))
+    except (ConfigRegistryError, KeyError, TypeError):
+        return None
+
+
+def _host_covered(hosts, host):
+    name = host.strip().lower().rstrip(".")
+    if name.startswith("[") and name.endswith("]"):
+        name = name[1:-1]
+    return any(
+        host_rules_overlap({"match": "exact", "value": name}, rule) for rule in hosts
+    )
+
+
 def _app_summary(connection, view):
     if view is None:
         from api.utils.agent_app_access import connection_environments
@@ -279,6 +308,14 @@ class AllowCall(ActionHandler):
             }
             if is_app_service(connection.service_type):
                 current.update(_app_summary(connection, view))
+            elif is_custom_service(connection.service_type):
+                # The allow names no host, so it applies on every one of these.
+                hosts = _allow_hosts(connection)
+                named = (action.get("blockedCall") or {}).get("host")
+                current["hosts"] = hosts
+                current["blockedCallCovered"] = (
+                    _host_covered(hosts, named) if hosts and named else None
+                )
         return {
             "type": self.type,
             "title": fit_title(
@@ -301,6 +338,9 @@ class AllowCall(ActionHandler):
             _require_app_release(
                 member, connection, _allow_classes(request.action["allow"])
             )
+
+    def out_of_date(self, request):
+        return _grant_changed(request) or _environments_added(request)
 
     def apply(self, request, action, member, inputs):
         _require(member, "read")
@@ -402,17 +442,28 @@ class RenewAccess(ActionHandler):
         current = None
         if connection is not None:
             grant = renewable_grant(request.workflow_id, connection.id)
+            # Ended before its expiry: a member's doing, not the clock's.
+            revoked = (
+                grant is not None
+                and grant.deleted_at is not None
+                and (grant.expires_at is None or grant.deleted_at < grant.expires_at)
+            )
             current = {
                 "name": name,
                 "state": (
                     "none"
                     if grant is None
-                    else "active" if grant.is_active else "expired"
-                    if grant.expires_at and grant.expires_at <= timezone.now()
-                    else "revoked"
+                    else "active" if grant.is_active else "revoked"
+                    if revoked
+                    else "expired"
                 ),
                 "expiresAt": iso_timestamp(grant.expires_at) if grant else None,
             }
+            if revoked:
+                current["revokedAt"] = iso_timestamp(grant.deleted_at)
+            if connection_takes_policy(connection):
+                # The rules the renewed access runs under, as they are now.
+                current["policy"] = full_policy(connection.policy)
             if is_app_service(connection.service_type):
                 # The app and environments the renewed access would reach.
                 current.update(_app_summary(connection, view))
@@ -452,6 +503,11 @@ class RenewAccess(ActionHandler):
             _require_app_release(
                 member, connection, released_classes(connection.policy, temporary)
             )
+
+    def out_of_date(self, request):
+        return _removed_since(
+            request, connection_id=request.connection_id
+        ) or _environments_added(request)
 
     def apply(self, request, action, member, inputs):
         _require(member, "read")

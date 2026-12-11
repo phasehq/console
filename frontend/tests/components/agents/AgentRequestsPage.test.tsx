@@ -447,6 +447,14 @@ describe('Change request cards', () => {
       expect(container.textContent).toContain('Denied by')
     })
 
+    test('names the member who cancelled a request', async () => {
+      await renderPage([request('request-2', 'cancelled', { resolvedBy: resolver() })])
+
+      await act(async () => button('Details')!.click())
+      expect(container.textContent).toContain('Cancelled by')
+      expect(container.textContent).not.toContain('Approved by')
+    })
+
     test('keeps a long name on one line', async () => {
       const name = 'A very long member name '.repeat(8).trim()
       await renderPage([

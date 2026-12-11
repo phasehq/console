@@ -1,6 +1,7 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { useMutation } from '@apollo/client'
+import { useApolloClient, useMutation } from '@apollo/client'
+import { toast } from 'react-toastify'
 import { GrantWorkflowDialog } from '@/components/agents/AgentDialogs'
 import { EditGrantExpiryDialog } from '@/components/agents/AgentGrantExtras'
 import { toLocalInputValue } from '@/utils/agents/accessDuration'
@@ -105,7 +106,35 @@ describe('granting a Connection to a Workflow', () => {
     expect(container.textContent).toContain('until a member revokes it')
 
     // No expiry is sent, so a new grant has none.
-    expect(await submit()).toEqual({ workflowId: 'workflow-1', connectionId: 'connection-1' })
+    expect(await submit()).toEqual({
+      workflowId: 'workflow-1',
+      connectionId: 'connection-1',
+      createOnly: true,
+    })
+  })
+
+  test('granting again asks for a new grant only, and says why when one was made meanwhile', async () => {
+    const reason = 'This Workflow already has this Connection. Reload to see the current state.'
+    grant.mockRejectedValue(new Error(reason))
+    await act(async () =>
+      root.render(
+        <GrantWorkflowDialog
+          workflowId="workflow-1"
+          connections={[github]}
+          initialConnectionId="connection-1"
+          triggerLabel="Grant again"
+        />
+      )
+    )
+    await act(async () => buttonNamed(container, 'Grant again')!.click())
+    await choose('workflow-grant-ends', '1h')
+
+    const variables = await submit()
+    await settle(() => !!container.querySelector('[role="alert"]'))
+
+    expect(variables).toMatchObject({ connectionId: 'connection-1', createOnly: true })
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe(reason)
+    expect(toast.success).not.toHaveBeenCalled()
   })
 
   test('offers 1 hour, 8 hours, 24 hours, 7 days and a custom date and time', async () => {
@@ -219,6 +248,9 @@ describe('changing when a grant ends', () => {
     root = createRoot(container)
     grant = jest.fn().mockResolvedValue({ data: {} })
     ;(useMutation as jest.Mock).mockReturnValue([grant, { loading: false }])
+    ;(useApolloClient as jest.Mock).mockReturnValue({
+      refetchQueries: jest.fn().mockResolvedValue([]),
+    })
   })
 
   afterEach(async () => {
@@ -232,7 +264,7 @@ describe('changing when a grant ends', () => {
       root.render(
         <EditGrantExpiryDialog
           workflowId="workflow-1"
-          grant={{ connection: { id: 'connection-1', name: 'GitHub' }, expiresAt }}
+          grant={{ id: 'grant-1', connection: { id: 'connection-1', name: 'GitHub' }, expiresAt }}
         />
       )
     )
@@ -256,6 +288,7 @@ describe('changing when a grant ends', () => {
     expect(variables).toEqual({
       workflowId: 'workflow-1',
       connectionId: 'connection-1',
+      grantId: 'grant-1',
       expiresAt: null,
     })
     expect(Object.prototype.hasOwnProperty.call(variables, 'expiresAt')).toBe(true)

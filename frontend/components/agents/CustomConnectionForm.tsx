@@ -122,8 +122,12 @@ const SectionLabel = ({ children }: { children: React.ReactNode }) => (
   <h4 className="text-2xs font-semibold uppercase tracking-wider text-neutral-500">{children}</h4>
 )
 
-/** What an empty input shows for a secret that is stored, as integration credentials do. */
-export const STORED_SECRET_MASK = '•'.repeat(40)
+/** Who receives a custom Connection's secret, said wherever one is entered. */
+export const SECRET_RECIPIENT_NOTE =
+  "At runtime, the Phase proxy on the machine of anyone who runs a Workflow granted this Connection receives the secret and adds it to the Agent's requests."
+
+/** What an empty input shows for a secret that is stored: words, so a filled-in value stands out. */
+export const STORED_SECRET_MASK = 'Stored. Leave blank to keep.'
 
 /**
  * A write-only input for one secret. It never holds the stored value: an empty input keeps
@@ -155,7 +159,11 @@ export function SecretInput({
         secret
         required={!stored}
         placeholder={stored ? STORED_SECRET_MASK : undefined}
-        autoComplete="off"
+        // Password managers ignore "off" on a password input, and a filled-in value would be sealed.
+        autoComplete="new-password"
+        data-1p-ignore
+        data-lpignore="true"
+        data-bwignore
         spellCheck={false}
         maxLength={HTTP_LIMITS.secretMaxBytes}
       />
@@ -359,7 +367,7 @@ export function CustomConnectionFields({
             <div className="w-24 shrink-0">
               <Input
                 id={`${idPrefix}-port-${row.id}`}
-                aria-label={`Port for host ${index + 1} (optional)`}
+                aria-label={`Port for host ${index + 1}${form.allowPlainHttp ? '' : ' (optional)'}`}
                 value={row.port}
                 setValue={(value) => setHost(row, { port: value.replace(/[^0-9]/g, '') })}
                 placeholder="Port"
@@ -619,8 +627,8 @@ export function CustomConnectionFields({
               </div>
             ))}
             <p className="-mt-2 text-xs text-neutral-500">
-              The Agent only ever holds a placeholder. A prefix makes the placeholder look like the
-              real thing to tools that check its shape.
+              The Agent is given a placeholder, and the proxy puts the real secret on the request. A
+              prefix makes the placeholder look like the real thing to tools that check its shape.
             </p>
             {form.preset === 'basic' && first && (
               <div>
@@ -670,7 +678,9 @@ export function CustomConnectionFields({
               <Alert variant="warning" icon size="sm">
                 <span className="text-xs">
                   Over plain HTTP anyone on the network path can read the secret. Only allow it for
-                  a service you reach on a trusted private network.
+                  a service you reach on a trusted private network. Never for a service on the
+                  machine that runs the Agent: the Agent could listen on that port and receive the
+                  secret.
                 </span>
               </Alert>
             )}

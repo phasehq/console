@@ -4,6 +4,8 @@
  * early. A definition never carries a secret.
  */
 
+import * as ipaddr from 'ipaddr.js'
+
 export const HTTP_SERVICE_TYPE = 'http'
 export const HTTP_SPEC_VERSION = 1
 
@@ -153,6 +155,34 @@ export const boundHosts = (
   )
 }
 
+const THIS_MACHINE_NAMES = new Set([
+  'localhost',
+  'localhost4',
+  'localhost6',
+  'localhost.localdomain',
+  'localhost4.localdomain4',
+  'localhost6.localdomain6',
+  'ip6-localhost',
+  'ip6-loopback',
+])
+
+/** Whether a host rule's value names the machine it is read on. Mirrors the backend. */
+export const namesThisMachine = (value: string): boolean => {
+  const name = value.startsWith('.') ? value.slice(1) : value
+  if (
+    ipaddr.IPv4.isValidFourPartDecimal(name) ||
+    (name.includes(':') && ipaddr.IPv6.isValid(name))
+  ) {
+    const range = ipaddr.process(name).range()
+    return range === 'loopback' || range === 'unspecified'
+  }
+  return (
+    THIS_MACHINE_NAMES.has(name) ||
+    name.endsWith('.localhost') ||
+    name.endsWith('.localhost.localdomain')
+  )
+}
+
 export const secretFieldNames = (definition: Pick<HttpDefinition, 'fields'>): string[] =>
   definition.fields.filter((field) => field.kind === 'secret').map((field) => field.name)
 
@@ -202,6 +232,8 @@ export const utf8ByteLength = (value: string) => {
 }
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/
+// Control characters other than tab, which no header or query value can carry.
+const UNSENDABLE = /[\u0000-\u0008\u000a-\u001f\u007f]/
 
 /**
  * Why a secret value would be refused, or '' when it is acceptable. The
@@ -213,6 +245,8 @@ export const secretValueProblem = (
 ): string => {
   if (value.includes('\u0000') || LONE_SURROGATE.test(value))
     return 'The secret contains characters that cannot be stored.'
+  if (UNSENDABLE.test(value))
+    return 'The secret contains line breaks or control characters, which a request cannot carry.'
   const bytes = utf8ByteLength(value)
   if (bytes < HTTP_LIMITS.secretMinBytes)
     return `The secret must be at least ${HTTP_LIMITS.secretMinBytes} bytes long.`

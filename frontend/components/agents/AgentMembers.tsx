@@ -471,8 +471,10 @@ function EditAgentMemberDialog({
   workflows: NamedWorkflow[]
 }) {
   const dialogRef = useRef<DialogHandle>(null)
+  const client = useApolloClient()
   const currentIds = () => new Set(membership.workflows.map((workflow) => workflow.id))
   const [workflowIds, setWorkflowIds] = useState<Set<string>>(currentIds)
+  const [failure, setFailure] = useState('')
   const [updateWorkflows, { loading }] = useMutation(UpdateAgentMemberWorkflowsOp)
 
   useEffect(
@@ -483,16 +485,25 @@ function EditAgentMemberDialog({
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (workflowIds.size === 0) return
+    setFailure('')
     try {
       await updateWorkflows({
-        variables: { membershipId: membership.id, workflowIds: Array.from(workflowIds) },
+        variables: {
+          membershipId: membership.id,
+          workflowIds: Array.from(workflowIds),
+          // Refused if another member changed them since the selection was loaded.
+          expectedWorkflowIds: membership.workflows.map((workflow) => workflow.id),
+        },
         refetchQueries: ['GetAgentMemberships', 'GetAgentDetail', 'GetAgents'],
         awaitRefetchQueries: true,
       })
       toast.success('Workflow access updated')
       dialogRef.current?.closeModal()
     } catch (error) {
-      toastUnhandledError(error, 'The Agent membership could not be updated')
+      setFailure(
+        error instanceof Error ? error.message : 'The Agent membership could not be updated'
+      )
+      client.refetchQueries({ include: ['GetAgentMemberships'] }).catch(() => undefined)
     }
   }
 
@@ -504,11 +515,21 @@ function EditAgentMemberDialog({
       buttonVariant="ghost"
       buttonContent="Edit"
       buttonProps={{ icon: FaEdit }}
-      onClose={() => setWorkflowIds(currentIds())}
+      onClose={() => {
+        setWorkflowIds(currentIds())
+        setFailure('')
+      }}
     >
       <form onSubmit={submit} className="space-y-4 pt-4">
         <MemberIdentity member={membership.member} />
         <WorkflowPicker workflows={workflows} selected={workflowIds} onChange={setWorkflowIds} />
+        {failure && (
+          <div role="alert">
+            <Alert variant="danger" icon size="sm">
+              <span className="text-xs">{failure}</span>
+            </Alert>
+          </div>
+        )}
         <div className="flex justify-end">
           <Button
             type="submit"
@@ -588,8 +609,8 @@ export function AgentMembers({
           <h3 className="text-sm font-semibold">Agent access</h3>
           <p className="mt-1 text-xs text-neutral-500">
             Organisation owners and admins can use every Workflow through their role. Other members
-            can use only the Workflows they are assigned. Creating an Agent does not assign its
-            creator.
+            can use only the Workflows they are assigned. They are assigned to any Agent or Workflow
+            they create.
           </p>
         </div>
         {canManageMembers && workflows.length > 0 && (

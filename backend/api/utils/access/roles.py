@@ -348,6 +348,16 @@ def normalize_custom_role_permissions(permissions):
     return {key_map.get(key, key): value for key, value in permissions.items()}
 
 
+def keep_stored_agent_permissions(permissions, role):
+    """Keep the role's stored agent_permissions when an update leaves the key out."""
+    if not isinstance(permissions, dict) or AGENT_PERMISSIONS_KEY in permissions:
+        return permissions
+    stored = prune_retired_permissions(role.permissions)
+    if not isinstance(stored, dict) or AGENT_PERMISSIONS_KEY not in stored:
+        return permissions
+    return {**permissions, AGENT_PERMISSIONS_KEY: stored[AGENT_PERMISSIONS_KEY]}
+
+
 def validate_custom_role_permissions(
     permissions, *, allow_false_global_access=False
 ):

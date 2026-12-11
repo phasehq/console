@@ -643,11 +643,12 @@ def _may_read_target(handler, agent_request, info):
     )
 
 
-def _without_current(review):
+def _without_current(review, target=None):
     """A review with the target as it is now left out, including what the
-    request keeps unchanged and so repeats from it."""
+    request keeps unchanged and so repeats from it. ``target`` stands in for
+    a review that shows no current state, such as an approved create's."""
 
-    current = review.get("current")
+    current = review.get("current") or target
     if not isinstance(current, dict):
         return review
     requested = review.get("requested")
@@ -657,6 +658,38 @@ def _without_current(review):
             for key, value in requested.items()
         }
     return {**review, "current": None, "requested": requested}
+
+
+def _unreadable_target(agent_request, info):
+    """The target of a request's action as it is now, when the viewer may not
+    read it; None when there is nothing to leave out."""
+
+    if not hasattr(agent_request, "_viewer_unreadable_target"):
+        current = None
+        try:
+            handler = action_handler(agent_request.action)
+        except ActionError:
+            handler = None
+        if handler is not None and not _may_read_target(handler, agent_request, info):
+            current = handler.current(agent_request)
+        agent_request._viewer_unreadable_target = (
+            current if isinstance(current, dict) else None
+        )
+    return agent_request._viewer_unreadable_target
+
+
+def _viewer_action(agent_request, stored, info):
+    """A stored action without what it repeats from a target the viewer may
+    not read, as the review leaves it out."""
+
+    current = _unreadable_target(agent_request, info) if stored else None
+    if current is None:
+        return stored or None
+    return {
+        key: value
+        for key, value in stored.items()
+        if not (key in current and value == current[key])
+    }
 
 
 def _request_review(agent_request, info):
@@ -676,7 +709,9 @@ def _request_review(agent_request, info):
             if review is not None and not _may_read_target(
                 handler, agent_request, info
             ):
-                review = _without_current(review)
+                review = _without_current(
+                    review, _unreadable_target(agent_request, info)
+                )
         agent_request._viewer_review = review
     return agent_request._viewer_review
 
@@ -793,10 +828,10 @@ class AgentRequestType(DjangoObjectType):
         return self.credential
 
     def resolve_action(self, info):
-        return self.action or None
+        return _viewer_action(self, self.action, info)
 
     def resolve_applied_action(self, info):
-        return self.applied_action or None
+        return _viewer_action(self, self.applied_action, info)
 
     def resolve_approval(self, info):
         return self.approval or None
@@ -840,7 +875,15 @@ class AgentRequestType(DjangoObjectType):
     # Console heads a request in its own words, and the Agent's may name an app
     # the viewer cannot access.
     def resolve_progress(self, info):
-        return _without_requested_title(self.progress)
+        progress = _without_requested_title(self.progress)
+        if self.action and _unreadable_target(self, info) is not None:
+            # The target as it was when the request was made.
+            progress = {
+                key: value
+                for key, value in progress.items()
+                if not key.startswith("baseline_")
+            }
+        return progress
 
     def resolve_resolution(self, info):
         return _without_requested_title(self.resolution)

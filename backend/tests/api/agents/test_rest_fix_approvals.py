@@ -10,7 +10,7 @@ from django.utils import timezone
 from graphql import GraphQLError
 
 from api.models import AgentRequest, AgentWorkflowGrant
-from api.utils.agent_access import end_connection_access
+from api.utils.agent_access import end_connection_access, iso_timestamp
 from api.utils.agent_app_access import set_connection_environments
 from api.utils.request_actions import action_handler
 from backend.graphene.agents.mutations import (
@@ -208,6 +208,19 @@ def test_a_renewals_review_names_the_app_and_environments_it_would_reach(lab, ag
     assert review["current"]["state"] == "expired"
 
 
+def test_a_renewals_review_shows_the_rules_the_renewed_access_runs_under(lab, agent):
+    writes = {"version": 1, "default": "allow", "rules": []}
+    connection = app_connection(lab, [lab.dev], policy=writes)
+    _lapsed(lab, connection)
+    agent_request = _app_renewal(agent, connection)
+
+    review = action_handler(agent_request.action).describe(
+        agent_request, agent_request.action, lab.approver
+    )
+
+    assert review["current"]["policy"] == {"version": 1, "default": "allow", "rules": []}
+
+
 def _renewal(space, connection, duration=3600):
     return filed(
         ask(
@@ -219,6 +232,33 @@ def _renewal(space, connection, duration=3600):
                 "connectionId": str(connection.id),
             },
         )
+    )
+
+
+@pytest.mark.parametrize(
+    "ended_hours_ago,state",
+    [(3, "revoked"), (0.5, "expired")],
+    ids=["ended-before-its-expiry", "ended-after-its-expiry"],
+)
+def test_a_renewals_review_tells_a_revoked_grant_from_an_expired_one(
+    space, ended_hours_ago, state
+):
+    connection = custom_connection(space)
+    granted = grant(space, connection)
+    now = timezone.now()
+    ended_at = now - timedelta(hours=ended_hours_ago)
+    AgentWorkflowGrant.objects.filter(id=granted.id).update(
+        expires_at=now - timedelta(hours=1), deleted_at=ended_at
+    )
+    agent_request = _renewal(space, connection)
+
+    review = action_handler(agent_request.action).describe(
+        agent_request, agent_request.action, space.member
+    )
+
+    assert review["current"]["state"] == state
+    assert review["current"].get("revokedAt") == (
+        iso_timestamp(ended_at) if state == "revoked" else None
     )
 
 

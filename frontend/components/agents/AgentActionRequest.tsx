@@ -16,6 +16,7 @@ import { isAgentRequestPending } from '@/components/agents/AgentEnums'
 import { CustomConnectionSummary } from '@/components/agents/CustomConnectionDialogs'
 import {
   CustomConnectionFields,
+  SECRET_RECIPIENT_NOTE,
   SecretFieldInputs,
   useCustomConnectionEditor,
 } from '@/components/agents/CustomConnectionForm'
@@ -29,6 +30,7 @@ import {
   AllowDetails,
   AppAccessDetails,
   ContextDetails,
+  OverrideWarning,
   RenewDetails,
 } from '@/components/agents/AgentRequestActionDetails'
 import { EnvironmentChecklist, environmentsProblem } from '@/components/agents/EnvironmentChecklist'
@@ -90,6 +92,7 @@ import {
   editedAppAccessAction,
   editedContextAction,
   editedRequestAction,
+  overrideLines,
   readAccessRecord,
   readAllowTarget,
   readActionReview,
@@ -99,6 +102,7 @@ import {
   requestActionType,
   type ActionReview,
   type AllowDraft,
+  type GrantedWorkflows,
 } from '@/utils/agents/requestActions'
 import { APP_SERVICE_TYPE } from '@/utils/agents/appAccess'
 import { CONTEXT_MAX_LENGTH } from '@/utils/agents/workflowContext'
@@ -259,6 +263,27 @@ export function AgentAccessSummary({ request }: { request: AgentActionRequest })
   return null
 }
 
+/** Every Workflow a change to a Connection reaches, named where the viewer may see it. */
+function GrantedWorkflowsLine({ granted }: { granted?: GrantedWorkflows | null }) {
+  if (!granted) return null
+  const names = granted.workflows.map(({ name, agentName }) => `${name} (${agentName})`)
+  const hidden = granted.hiddenCount
+  if (hidden > 0)
+    names.push(
+      names.length
+        ? `${hidden} more you can't access`
+        : `${hidden} Workflow${hidden === 1 ? '' : 's'} you can't access`
+    )
+  if (names.length === 0) return null
+  const last = names.pop()
+  const list = names.length ? `${names.join(', ')} and ${last}` : last
+  return (
+    <p className="text-xs">
+      This change applies to every Workflow granted this Connection: {list}.
+    </p>
+  )
+}
+
 const actionSentence = (review: ActionReview, workflowName?: string | null) => {
   const name = review.current?.name || 'this Connection'
   switch (review.type) {
@@ -310,7 +335,7 @@ export function AgentActionReview({ request }: { request: AgentActionRequest }) 
       !!request.appliedAction &&
       !!request.action &&
       !isEqual(withoutGrantRecord(request.appliedAction), withoutGrantRecord(request.action))
-    const shown = applied ?? filed
+    const shown = request.appliedAction ? applied : filed
     return (
       <section className="space-y-3 rounded-lg border border-neutral-500/20 bg-neutral-500/5 p-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -380,10 +405,11 @@ export function AgentActionReview({ request }: { request: AgentActionRequest }) 
         review.type === REQUEST_ACTION_TYPES.update ? (
         <>
           <AgentActionDiff current={review.current} requested={review.requested} />
+          <GrantedWorkflowsLine granted={review.grantedWorkflows} />
           <AgentAccessSummary request={request} />
         </>
       ) : review.allow ? (
-        <AllowDetails review={review.allow} />
+        <AllowDetails review={review.allow} serviceType={request.connection?.serviceType} />
       ) : review.renew ? (
         <RenewDetails review={review.renew} />
       ) : review.context ? (
@@ -403,6 +429,7 @@ export function AgentActionReview({ request }: { request: AgentActionRequest }) 
           Approving this asks you for the secret. Agents never set one.
         </p>
       )}
+      {review && <OverrideWarning lines={overrideLines(review)} />}
     </section>
   )
 }
@@ -477,6 +504,8 @@ export function AgentActionApproveDialog({
     null
   const current = review?.current?.definition ?? null
   const requested = review?.requested ?? null
+  // The request is polled: a rename made meanwhile is not the reviewer's.
+  const loadedName = useRef(requested?.name)
 
   const editor = useCustomConnectionEditor(isCreate ? null : current)
   const [editable, setEditable] = useState(false)
@@ -566,6 +595,7 @@ export function AgentActionApproveDialog({
         ? customConnectionFormFromDefinition(requested.name, requested.definition)
         : null
     setEditable(!!form)
+    loadedName.current = requested?.name
     editor.reset(form ?? emptyCustomConnectionForm(requested?.name || ''))
     // A secret typed for an edited host must not be sealed to the requested one.
     setSecrets({})
@@ -600,11 +630,13 @@ export function AgentActionApproveDialog({
 
   // The definition approval will apply: the reviewer's edit, or the request as filed.
   const editedDefinition = editable ? editor.built.definition : null
+  const editedName =
+    editor.form.name.trim() === loadedName.current ? requested?.name ?? '' : editor.form.name.trim()
   const edited =
     editable &&
     !!requested?.definition &&
     (!editedDefinition ||
-      editor.form.name.trim() !== requested.name ||
+      editedName !== requested.name ||
       !sameDefinition(editedDefinition, requested.definition))
   const definition: HttpDefinition | null = isSecretUpdate
     ? current
@@ -650,6 +682,19 @@ export function AgentActionApproveDialog({
     !!review?.appAccess &&
     (accessLevel !== review.appAccess.access ||
       environmentIds.length !== requestedEnvironmentIds.length)
+  const overrides = review
+    ? overrideLines(
+        review,
+        isAppAccess
+          ? {
+              access: accessLevel,
+              environmentIds,
+              narrowed:
+                partialAppAccess || environmentIds.length !== requestedEnvironmentIds.length,
+            }
+          : undefined
+      )
+    : []
   const missingTarget =
     !review ||
     ((isUpdate || isSecretUpdate) && !current) ||
@@ -698,7 +743,7 @@ export function AgentActionApproveDialog({
         }
       const action =
         edited && definition
-          ? editedRequestAction(request.action, editor.form.name.trim(), definition)
+          ? editedRequestAction(request.action, editedName, definition, requested?.name)
           : allowChanged && editedAllow
             ? editedAllowAction(request.action, editedAllow)
             : contextChanged
@@ -746,7 +791,7 @@ export function AgentActionApproveDialog({
   const label = (type && APPROVE_LABEL[type]) || 'Approve'
   const liveRequested: ConnectionSnapshot | null =
     editable && editedDefinition
-      ? { name: editor.form.name.trim() || requested?.name, definition: editedDefinition }
+      ? { name: editedName || requested?.name, definition: editedDefinition }
       : requested
 
   return (
@@ -778,10 +823,22 @@ export function AgentActionApproveDialog({
               {edited && <AgentBadge tone="amber">Edited</AgentBadge>}
             </div>
             <AgentActionDiff current={review.current} requested={liveRequested} />
+            <GrantedWorkflowsLine granted={review.grantedWorkflows} />
           </section>
         )}
         {review && !isCreate && !isUpdate && !isAllow && !isRenew && !isContext && !isAppAccess && (
           <p className="text-sm">{actionSentence(review, request.workflow?.name)}</p>
+        )}
+        {review && isSecretUpdate && current && (
+          <section
+            aria-label="Where the secret goes"
+            className="space-y-3 rounded-lg border border-neutral-500/20 bg-neutral-500/5 p-3"
+          >
+            <CustomConnectionSummary definition={current} />
+            <p className="text-xs text-neutral-500">
+              The value you enter is added to the Agent&apos;s requests to these hosts.
+            </p>
+          </section>
         )}
         {withheldLine && (
           <Alert variant="info" icon size="sm">
@@ -804,6 +861,7 @@ export function AgentActionApproveDialog({
             <AllowDetails
               review={review.allow}
               target={allowChanged && editedAllow ? editedAllow : undefined}
+              serviceType={request.connection?.serviceType}
             />
           </section>
         )}
@@ -1086,6 +1144,7 @@ export function AgentActionApproveDialog({
           <section aria-label="Secret" className="space-y-3">
             <h4 className="text-xs font-semibold">Secret</h4>
             <p className="text-xs text-neutral-500">{secretReason}</p>
+            <p className="text-xs text-neutral-500">{SECRET_RECIPIENT_NOTE}</p>
             <SecretFieldInputs
               idPrefix={id}
               definition={definition}
@@ -1122,6 +1181,7 @@ export function AgentActionApproveDialog({
           </div>
         )}
         {partialAppAccess && <p className="text-xs text-neutral-500">{PARTIAL_APPROVAL_LINE}</p>}
+        <OverrideWarning lines={overrides} />
         <div className="flex justify-end">
           <Button
             type="button"

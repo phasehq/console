@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 import json
 import math
 from pathlib import Path
@@ -103,6 +103,7 @@ _RAND_MACRO = re.compile(r"\{rand:(base64|alnum|hex):(\d+)\}")
 _HOST_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 # Resolvers read names like 010.0.0.1, 0x7f.1 or 2130706433 as IP addresses.
 _NUMERIC_HOST_LABEL = re.compile(r"^(?:[0-9]+|0x[0-9a-f]*)$")
+_IPV4_COMPATIBLE = ip_network("::/96")
 _MAX_DECOY_RANDOM_LENGTH = 256
 _CONTEXT_VARIABLE = re.compile(r"\{\{\s*([a-z][a-z0-9_.]*)\s*\}\}")
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -326,6 +327,16 @@ def _validate_hostname(
             raise ConfigRegistryError(
                 f"{location}: IPv6 zone identifiers are not allowed"
             )
+        if address.version == 6 and (
+            address.ipv4_mapped is not None
+            or (address in _IPV4_COMPATIBLE and int(address) > 1)
+        ):
+            raise ConfigRegistryError(
+                f"{location}: enter the IPv4 address itself, not an IPv6 form of it"
+            )
+        # Proxies match hosts as text, and clients send the RFC 5952 form.
+        if hostname != str(address):
+            raise ConfigRegistryError(f"{location}: enter this address as {address}")
         return
 
     if len(hostname) > 253:
@@ -356,8 +367,8 @@ def _validate_hostname(
     if holds_public_suffixes(hostname):
         raise ConfigRegistryError(
             f"{location}: suffix host rules must name a domain you control: "
-            f"the names directly below {value!r} are public suffixes that anyone "
-            "can register names under"
+            f"some names below {value!r} are public suffixes that anyone can "
+            "register names under"
         )
 
 
@@ -1332,11 +1343,16 @@ def _validate_service(document: Mapping[str, Any], path: Path) -> dict[str, Any]
     protocol = _string(document["protocol"], f"{location}.protocol")
     if protocol not in PROTOCOLS:
         raise ConfigRegistryError(f"{location}.protocol: unsupported protocol")
+    aws = (
+        _mapping(document["injection"], f"{location}.injection").get("action")
+        == _AWS_INJECTION
+    )
     hosts = validate_host_rules(
         document["hosts"],
         protocol=protocol,
         location=f"{location}.hosts",
         allow_empty=True,
+        carries_secret=not aws,
     )
     config_schema = _validate_config_schema(
         document["config_schema"], f"{location}.config_schema"
@@ -1408,7 +1424,6 @@ def _validate_service(document: Mapping[str, Any], path: Path) -> dict[str, Any]
         service_fields=set(fields),
         location=f"{location}.injection",
     )
-    aws = document["injection"]["action"] == _AWS_INJECTION
     credential_environment = _validate_credential_environment(
         document.get("credential_environment", []),
         f"{location}.credential_environment",

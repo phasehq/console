@@ -77,7 +77,12 @@
         "GetOpenIdTokenForDeveloperIdentity"
       ],
       "ec2": [
-        "CreateKeyPair"
+        "CreateKeyPair",
+        "ImportKeyPair"
+      ],
+      "ec2-instance-connect": [
+        "SendSSHPublicKey",
+        "SendSerialConsoleSSHPublicKey"
       ],
       "ecr": [
         "GetAuthorizationToken"
@@ -117,6 +122,13 @@
       ],
       "redshift-serverless": [
         "GetCredentials"
+      ],
+      "sagemaker": [
+        "CreatePresignedDomainUrl",
+        "CreatePresignedNotebookInstanceUrl",
+        "CreatePresignedMlflowTrackingServerUrl",
+        "CreatePresignedMlflowAppUrl",
+        "CreatePartnerAppPresignedUrl"
       ],
       "sts": [
         "AssumeRole",
@@ -170,6 +182,26 @@
         "method": "POST",
         "pattern": "/certificates",
         "operation": "iot:CreateCertificateFromCsr",
+        "services": [
+          "iot",
+          "execute-api"
+        ],
+        "host_label": "iot"
+      },
+      {
+        "method": "POST",
+        "pattern": "/certificate/register",
+        "operation": "iot:RegisterCertificate",
+        "services": [
+          "iot",
+          "execute-api"
+        ],
+        "host_label": "iot"
+      },
+      {
+        "method": "POST",
+        "pattern": "/certificate/register-no-ca",
+        "operation": "iot:RegisterCertificateWithoutCA",
         "services": [
           "iot",
           "execute-api"

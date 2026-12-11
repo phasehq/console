@@ -8,8 +8,10 @@ import json
 import re
 from uuid import uuid4
 
+from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
+from nacl.bindings import crypto_scalarmult_base
 
 from api.models import (
     AgentConnection,
@@ -21,8 +23,8 @@ from api.utils.agent_config.http_definition import (
     bound_hosts,
     compile_service,
     is_custom_service,
-    load_definition,
     secret_field_names,
+    upgrade_definition,
     validate_definition,
 )
 from api.utils.agent_runtime import connection_workflow_ids, move_config_generation
@@ -31,7 +33,6 @@ from api.utils.crypto import (
     ed25519_pk_to_kx,
     encrypt_asymmetric,
     get_server_keypair,
-    random_hex,
     validate_encrypted_string,
 )
 
@@ -43,6 +44,8 @@ MAX_SEALED_VALUE_LENGTH = 1_048_576
 MAX_WRAPPED_KEY_LENGTH = 512
 
 _KEY = re.compile(r"^[0-9a-f]{64}$")
+# Control characters other than tab, which no header or query value can carry.
+_UNSENDABLE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 
 
 class SealedValueError(ValueError):
@@ -69,19 +72,6 @@ def _open(ciphertext, private_key, public_key, failure):
     # Raised outside the handler so the error does not carry the original,
     # which can hold a reference to the plaintext.
     raise SealedValueError(failure)
-
-
-def _keys_match(private_key, public_key):
-    probe = random_hex(16)
-    try:
-        return (
-            decrypt_asymmetric(
-                encrypt_asymmetric(probe, public_key), private_key, public_key
-            )
-            == probe
-        )
-    except Exception:
-        return False
 
 
 def _checked_fields(payload, definition):
@@ -193,6 +183,23 @@ def sends_secret_somewhere_new(current, requested):
     return bool(places(requested) - places(current))
 
 
+def widens_host_rules(current, requested):
+    """Whether a definition has a host rule, path included, that the current one does not."""
+
+    def rules(definition):
+        return {
+            (
+                str(rule["value"]).lower().rstrip("."),
+                rule["match"],
+                rule.get("port"),
+                rule.get("path"),
+            )
+            for rule in definition["hosts"]
+        }
+
+    return bool(rules(requested) - rules(current))
+
+
 def _read_sealed_value(ciphertext, private_key, public_key, definition):
     plaintext = _open(
         ciphertext, private_key, public_key, "The sealed value does not open"
@@ -267,12 +274,17 @@ def _set_value(connection, sealed_value, definition, member, *, private_key=None
     if private_key is None and server_readable(connection):
         private_key = _connection_private_key(connection)
     if private_key is not None:
-        _refuse_agent_visible_secrets(
-            _read_sealed_value(
-                ciphertext, private_key, connection.encryption_public_key, definition
-            ),
-            definition,
+        fields = _read_sealed_value(
+            ciphertext, private_key, connection.encryption_public_key, definition
         )
+        # Checked on write only, so a value stored before still releases.
+        for name, value in fields.items():
+            if _UNSENDABLE.search(value):
+                raise SealedValueError(
+                    f"Secret field {name} must not contain line breaks or control "
+                    "characters"
+                )
+        _refuse_agent_visible_secrets(fields, definition)
     connection.sealed_value = ciphertext
     connection.value_revision += 1
     connection.value_updated_at = timezone.now()
@@ -281,6 +293,9 @@ def _set_value(connection, sealed_value, definition, member, *, private_key=None
 
 
 def _save(connection, member):
+    if connection.host_rules_authored_by_id is None:
+        # The author's account is gone; whoever keeps the hosts answers for them now.
+        connection.host_rules_authored_by = member
     connection.updated_by = member
     connection.full_clean()
     connection.save()
@@ -297,7 +312,8 @@ def activate_custom_connection(
 ):
     """Give a new custom Connection its definition, keys and first value.
 
-    Nothing is stored unless the wrapped key matches the public key and opens a valid value.
+    Nothing is stored unless the public key is no other Connection's, the wrapped key matches
+    it, and it opens a valid value.
     """
 
     definition = validate_definition(definition)
@@ -307,10 +323,18 @@ def activate_custom_connection(
         raise SealedValueError(
             "encryptionPublicKey must be a 32-byte key in lower-case hex"
         )
+    # Deleted rows count too: their key still opens every value sealed to it.
+    if (
+        AgentConnection.objects.filter(encryption_public_key=encryption_public_key)
+        .exclude(pk=connection.pk)
+        .exists()
+    ):
+        raise SealedValueError("encryptionPublicKey belongs to another Connection")
     private_key = _open_server_wrapped_key(
         _ciphertext(server_wrapped_key, "serverWrappedKey", MAX_WRAPPED_KEY_LENGTH)
     )
-    if not _keys_match(private_key, encryption_public_key):
+    # The exact derived key, so a copy with an ignored bit set is not a new key.
+    if crypto_scalarmult_base(bytes.fromhex(private_key)).hex() != encryption_public_key:
         raise SealedValueError(
             "serverWrappedKey does not hold the private half of encryptionPublicKey"
         )
@@ -346,11 +370,13 @@ def update_custom_connection(
 ):
     """Change a custom Connection's name, definition or value. Call with the Connection row locked.
 
-    A changed host or secret field set, a secret sent somewhere new, or new text the Agent can
-    read, needs a freshly sealed value. Returns what changed.
+    A changed host or secret field set, a secret sent somewhere new, new text the Agent can
+    read, or a host rule that reaches paths it did not, needs a freshly sealed value. Returns
+    what changed.
     """
 
-    current = load_definition(connection.config)
+    # Read for its shape only, so a definition a newer rule refuses can still be replaced.
+    current = upgrade_definition(connection.config)
     requested = current if definition is None else validate_definition(definition)
     hosts_rebound = bound_hosts(requested) != bound_hosts(current)
     fields_changed = set(secret_field_names(requested)) != set(
@@ -386,6 +412,11 @@ def update_custom_connection(
                 "this Connection, such as an identifier, a prefix, a header "
                 "name or a path"
             )
+        if widens_host_rules(current, requested):
+            raise SealedValueError(
+                "Enter the secret again to send it to paths this Connection "
+                "did not cover"
+            )
 
     changes = {
         "name_changed": name is not None and name != connection.name,
@@ -408,9 +439,23 @@ def update_custom_connection(
         connection.config = requested
     if name is not None:
         connection.name = name
+    if _exported_names(requested) != _exported_names(current):
+        from api.utils.agent_access import refuse_contested_names_on_grants
+
+        refuse_contested_names_on_grants(connection)
     _save(connection, member)
-    move_config_generation(connection_workflow_ids([connection.id]))
+    if hosts_rebound:
+        from api.utils.agent_access import end_temporary_allows
+
+        changes["temporary_allows_ended"] = end_temporary_allows(connection)
+    workflow_ids = connection_workflow_ids([connection.id])
+    # Event ingest locks a Workflow before its Connection.
+    transaction.on_commit(lambda: move_config_generation(workflow_ids))
     return changes
+
+
+def _exported_names(definition):
+    return {field["env"] for field in definition["fields"] if field.get("env")}
 
 
 def _agent_view(definition):
@@ -428,9 +473,11 @@ def _agent_view(definition):
 def write_custom_connection_value(connection, sealed_value, member):
     """Store a new sealed value. Call with the Connection row locked."""
 
-    _set_value(connection, sealed_value, load_definition(connection.config), member)
+    _set_value(connection, sealed_value, upgrade_definition(connection.config), member)
     _save(connection, member)
-    move_config_generation(connection_workflow_ids([connection.id]))
+    workflow_ids = connection_workflow_ids([connection.id])
+    # Event ingest locks a Workflow before its Connection.
+    transaction.on_commit(lambda: move_config_generation(workflow_ids))
 
 
 def ensure_agent_key_copy(connection, agent):

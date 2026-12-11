@@ -76,6 +76,6 @@ export const AGENT_TRY_PROMPTS: TryPrompt[] = [
     name: 'Connect third-party services',
     prompt: THIRD_PARTY_PROMPT,
     expect:
-      "The Agent sends a request and gives you a link to approve the Connection. Phase then adds the live credentials to the tool's calls; the tool itself only ever holds decoys.",
+      "The Agent sends a request and gives you a link to approve the Connection. Phase then adds the live credentials to the tool's calls; the tool is given decoys.",
   },
 ]

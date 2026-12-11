@@ -106,6 +106,19 @@ describe('custom Connection definitions', () => {
     )
   })
 
+  test('refuses a secret with line breaks or control characters, but not a tab', () => {
+    for (const secret of [
+      'abcdefgh\r\nX-Extra: 1',
+      'abcdefgh\n',
+      'abcd\u0001efgh',
+      'abcdefgh\u007f',
+    ])
+      expect(secretValueProblem(secret, definition)).toBe(
+        'The secret contains line breaks or control characters, which a request cannot carry.'
+      )
+    expect(secretValueProblem('abcd\tefgh', definition)).toBe('')
+  })
+
   test('counts secret length in bytes, not characters', () => {
     expect(utf8ByteLength('abc')).toBe(3)
     expect(utf8ByteLength('é')).toBe(2)

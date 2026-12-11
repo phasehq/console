@@ -1,6 +1,7 @@
 """An event names a grant only if that grant is of the caller's own Workflow."""
 
 from datetime import timedelta
+import json
 
 import pytest
 from django.db import transaction
@@ -163,3 +164,106 @@ def test_a_batch_with_a_field_the_console_does_not_know_is_refused(space):
 
     error = refused(_ship(space), "unknown_agent_event_field")
     assert error["details"] == {"field": "session_uid"}
+
+
+@pytest.mark.parametrize("field", ["bytesIn", "bytesOut"])
+def test_a_byte_count_sent_as_null_is_stored_as_zero(space, field):
+    response = post_events(space.client, [{**_event(space.grant.id), field: None}])
+
+    assert response.status_code == 202, response.content
+    recorded = AgentEvent.objects.get(event_id="event-0001")
+    assert (recorded.bytes_in, recorded.bytes_out) == (0, 0)
+
+
+def test_a_port_status_or_latency_sent_as_null_is_stored_as_none(space):
+    event = {
+        **_event(space.grant.id),
+        "port": None,
+        "statusCode": None,
+        "latencyMs": None,
+    }
+
+    response = post_events(space.client, [event])
+
+    assert response.status_code == 202, response.content
+    recorded = AgentEvent.objects.get(event_id="event-0001")
+    assert [recorded.port, recorded.status_code, recorded.latency_ms] == [None] * 3
+
+
+def _ship_json(space, event):
+    """Send the batch as ASCII JSON, which carries a lone surrogate as an escape."""
+
+    body = {**space.client.envelope, "batchId": "batch-event-0001", "events": [event]}
+    return space.client.post(
+        "/v1/agents/runtime/events/",
+        json.dumps(body),
+        content_type="application/json",
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides, field",
+    [
+        ({"path": "/v1/items\x00"}, "path"),
+        ({"reason": "connection\x00allowed"}, "reason"),
+        ({"detail": {"mode": "censor\x00"}}, "detail"),
+        ({"detail": {"rule": "default\x00"}}, "detail"),
+        ({"host": "api.example.com\ud800"}, "host"),
+        ({"path": "/v1/\ud800items"}, "path"),
+        ({"reason": "\udfff"}, "reason"),
+        ({"detail": {"mode": "\ud800"}}, "detail"),
+        (
+            {"detail": {"rule": {"effect": "deny", "match": {"path": "/\ud800"}}}},
+            "detail",
+        ),
+    ],
+)
+def test_an_event_with_text_the_database_cannot_store_is_refused(
+    space, overrides, field
+):
+    response = _ship_json(space, {**_event(space.grant.id), **overrides})
+
+    error = refused(response, "invalid_agent_event_batch")
+    assert error["details"] == {"eventIndex": 0, "field": field}
+    assert not AgentEvent.objects.filter(event_id="event-0001").exists()
+
+
+def test_a_query_string_is_dropped_whatever_it_holds(space):
+    event = {**_event(space.grant.id), "path": "/v1/items?x=\x00"}
+
+    response = post_events(space.client, [event])
+
+    assert response.status_code == 202, response.content
+    assert AgentEvent.objects.get(event_id="event-0001").path == "/v1/items"
+
+
+def test_a_refusal_names_the_event_that_cannot_be_stored(space):
+    events = [
+        _event(space.grant.id),
+        {**_event(space.grant.id, "event-0002"), "reason": "connection\x00allowed"},
+    ]
+
+    response = post_events(space.client, events)
+
+    error = refused(response, "invalid_agent_event_batch")
+    assert error["details"] == {"eventIndex": 1, "field": "reason"}
+    assert not AgentEvent.objects.filter(
+        event_id__in=["event-0001", "event-0002"]
+    ).exists()
+
+
+def test_an_unknown_field_is_refused_whatever_its_name_holds(space):
+    response = _ship_json(space, {**_event(space.grant.id), "\ud800": True})
+
+    error = refused(response, "unknown_agent_event_field")
+    assert error["details"] == {"eventIndex": 0}
+
+
+def test_a_path_or_reason_keeps_its_other_control_characters(space):
+    event = {**_event(space.grant.id), "path": "/a\tb", "reason": "one\ntwo"}
+
+    response = post_events(space.client, [event])
+
+    assert response.status_code == 202, response.content
+    recorded = AgentEvent.objects.get(event_id="event-0001")
+    assert (recorded.path, recorded.reason) == ("/a\tb", "one\ntwo")

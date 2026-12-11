@@ -4,8 +4,13 @@ import { useApolloClient, useMutation, useQuery } from '@apollo/client'
 import { AgentMembers } from '@/components/agents/AgentMembers'
 import { GetAgentGlobalAccessMembers } from '@/graphql/queries/agents/getAgentGlobalAccessMembers.gql'
 import { GetAgentMemberships } from '@/graphql/queries/agents/getAgentMemberships.gql'
-import { AssignAgentMemberOp } from '@/graphql/mutations/agents/manageAgents.gql'
+import {
+  AssignAgentMemberOp,
+  UpdateAgentMemberWorkflowsOp,
+} from '@/graphql/mutations/agents/manageAgents.gql'
+import { toast } from 'react-toastify'
 import { toastUnhandledError } from '@/utils/errors'
+import { buttonNamed, settle } from './customConnectionTestKit'
 
 jest.mock('@/graphql/queries/agents/getAgentMemberships.gql', () => ({
   GetAgentMemberships: Symbol('GetAgentMemberships'),
@@ -275,14 +280,17 @@ describe('AgentMembers', () => {
       expect(rows()[0].textContent).toContain('Ada Developer')
     })
 
-    test('says who has access by role and that creating an Agent assigns no one', async () => {
+    test('says who has access by role and that other members are assigned what they create', async () => {
       globalAccess = [owner]
       await renderTab()
 
       expect(container.textContent).toContain(
         'Organisation owners and admins can use every Workflow through their role.'
       )
-      expect(container.textContent).toContain('Creating an Agent does not assign its creator.')
+      expect(container.textContent).toContain(
+        'Other members can use only the Workflows they are assigned. They are assigned to any Agent or Workflow they create.'
+      )
+      expect(container.textContent).not.toContain('does not assign')
     })
   })
 
@@ -474,5 +482,67 @@ describe('AgentMembers', () => {
 
     await act(async () => (row.querySelector('span') as HTMLElement).click())
     expect(checkbox.getAttribute('aria-checked')).toBe('false')
+  })
+
+  describe('editing the Workflows of a member', () => {
+    let update: jest.Mock
+    let refetchQueries: jest.Mock
+
+    beforeEach(() => {
+      update = jest.fn().mockResolvedValue({})
+      refetchQueries = jest.fn().mockResolvedValue([])
+      ;(useApolloClient as jest.Mock).mockReturnValue({ refetchQueries })
+      ;(useMutation as jest.Mock).mockImplementation((document) =>
+        document === UpdateAgentMemberWorkflowsOp
+          ? [update, { loading: false }]
+          : [jest.fn(), { loading: false }]
+      )
+    })
+
+    const addDeploysAndSave = async () => {
+      await act(async () => {
+        root.render(
+          <AgentMembers
+            organisationId="org-1"
+            agentId="agent-1"
+            workflows={[
+              { id: 'workflow-1', name: 'Default' },
+              { id: 'workflow-2', name: 'Deploys' },
+            ]}
+            canReadMembers
+            canManageMembers
+          />
+        )
+      })
+      await act(async () => buttonNamed(container, 'Edit')!.click())
+      const deploys = Array.from(document.body.querySelectorAll('label')).find((label) =>
+        label.textContent?.includes('Deploys')
+      )!
+      await act(async () => (deploys.querySelector('span') as HTMLElement).click())
+      await act(async () => buttonNamed(document.body, 'Save access')!.click())
+      await settle(() => update.mock.calls.length > 0)
+    }
+
+    test('sends the Workflows the member had when the dialog opened', async () => {
+      await addDeploysAndSave()
+
+      expect(update.mock.calls[0][0].variables).toEqual({
+        membershipId: 'membership-1',
+        workflowIds: ['workflow-1', 'workflow-2'],
+        expectedWorkflowIds: ['workflow-1'],
+      })
+    })
+
+    test('a save refused because the Workflows changed says why, and the members are loaded again', async () => {
+      const reason = "This member's Workflows changed. Reload to see the current state."
+      update.mockRejectedValue(new Error(reason))
+
+      await addDeploysAndSave()
+      await settle(() => refetchQueries.mock.calls.length > 0)
+
+      expect(document.body.querySelector('[role="alert"]')!.textContent).toBe(reason)
+      expect(refetchQueries).toHaveBeenCalledWith({ include: ['GetAgentMemberships'] })
+      expect(toast.success).not.toHaveBeenCalled()
+    })
   })
 })

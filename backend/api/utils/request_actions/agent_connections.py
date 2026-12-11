@@ -4,6 +4,7 @@ A request can only name a Connection its Workflow is granted, and never carries 
 the approver enters one where needed.
 """
 
+from collections.abc import Mapping
 from contextlib import contextmanager
 import hashlib
 import json
@@ -13,7 +14,10 @@ from django.core.exceptions import ValidationError
 from django.db.models import F, Q
 
 from api.models import AgentConnection, AgentRequest, AgentWorkflowGrant
-from api.utils.access.permissions import role_has_permission
+from api.utils.access.permissions import (
+    account_can_access_workflow,
+    role_has_permission,
+)
 from api.utils.agent_access import (
     DurationError,
     access_record,
@@ -22,22 +26,27 @@ from api.utils.agent_access import (
     granted_duration,
 )
 from api.utils.agent_config import (
+    APP_SERVICE_TYPE,
     HTTP_SERVICE_TYPE,
     ConfigRegistryError,
     PresetError,
     expand_preset,
+    get_config_registry,
     is_app_service,
     is_custom_service,
     upgrade_definition,
     validate_definition,
 )
+from api.utils.agent_config.access_policy import full_policy
 from api.utils.agent_config.http_definition import bound_hosts, secret_field_names
+from api.utils.agent_config.registry import host_rules_overlap
 from api.utils.agent_connection_values import (
     SealedValueError,
     activate_custom_connection,
     adds_agent_visible_text,
     sends_secret_somewhere_new,
     update_custom_connection,
+    widens_host_rules,
     write_custom_connection_value,
 )
 from api.utils.agent_runtime import move_config_generation
@@ -48,6 +57,7 @@ from . import (
     AppliedAction,
     contains_credential_text,
     fit_title,
+    has_format_character,
     register,
 )
 
@@ -71,7 +81,7 @@ def _members(action, *, required=(), optional=()):
         raise ActionError(f"action.{missing[0]} is required for {action['type']}.")
 
 
-def _name(value):
+def _name(value, *, filing=False):
     name = value.strip() if isinstance(value, str) else ""
     if (
         not name
@@ -80,6 +90,11 @@ def _name(value):
     ):
         raise ActionError(
             f"action.name must contain 1-{_MAX_NAME_LENGTH} characters."
+        )
+    # An Agent's name heads the request; a member's edit at approval is theirs.
+    if filing and has_format_character(name):
+        raise ActionError(
+            "action.name must not contain invisible formatting characters."
         )
     return name
 
@@ -192,6 +207,17 @@ def _refuse_added_environments(request, connection):
         )
 
 
+def _environments_added(request):
+    connection = request.connection
+    if connection is None or not is_app_service(connection.service_type):
+        return False
+    try:
+        _refuse_added_environments(request, connection)
+    except ActionError:
+        return True
+    return False
+
+
 def _app_asset(request):
     connection = request.connection
     if connection is None or not is_app_service(connection.service_type):
@@ -223,6 +249,142 @@ def _current(connection):
         except ConfigRegistryError:
             current["definition"] = None
     return current
+
+
+def _granted_workflows(connection, member):
+    """The Workflows granted a Connection that ``member`` may read, each with
+    its Agent's name, and how many others are granted it."""
+
+    grants = list(
+        AgentWorkflowGrant.objects.active()
+        .filter(
+            connection=connection,
+            workflow__deleted_at__isnull=True,
+            workflow__agent__deleted_at__isnull=True,
+        )
+        .select_related("workflow__agent")
+        .order_by("workflow__agent__name", "workflow__name", "workflow_id")
+    )
+    shown = [
+        {"name": grant.workflow.name, "agentName": grant.workflow.agent.name}
+        for grant in grants
+        if account_can_access_workflow(member, grant.workflow, "read")
+    ]
+    return {"workflows": shown, "hiddenWorkflowCount": len(grants) - len(shown)}
+
+
+# What a viewer who may not read Connections is told of a rule approving gets around.
+_WITHHELD_OVERRIDE = {"connectionId": None, "name": None}
+
+
+def _may_read_connections(member):
+    return member is not None and role_has_permission(
+        member.role, "read", "AgentConnections"
+    )
+
+
+def _host_rules(hosts):
+    """Read for shape only, so a rule a newer check refuses still counts."""
+
+    if not isinstance(hosts, list):
+        return []
+    return [
+        {"match": rule["match"], "value": rule["value"].lower().rstrip(".")}
+        for rule in hosts
+        if isinstance(rule, Mapping)
+        and rule.get("match") in ("exact", "suffix")
+        and isinstance(rule.get("value"), str)
+        and rule["value"]
+    ]
+
+
+def _stored_hosts(connection):
+    config = connection.config if isinstance(connection.config, Mapping) else {}
+    if "hosts" in config or is_custom_service(connection.service_type):
+        return _host_rules(config.get("hosts"))
+    try:
+        service = get_config_registry().get_service(connection.service_type)
+    except ConfigRegistryError:
+        return []
+    return _host_rules(service["hosts"])
+
+
+def _shared_host(left, right):
+    """The names two overlapping host rules both take in, as the narrower rule."""
+
+    if left["match"] == "exact":
+        return left
+    if right["match"] == "exact":
+        return right
+    return left if len(left["value"]) >= len(right["value"]) else right
+
+
+def _restrictions(policy):
+    """Block and Ask rules as ``(rule, effect)``; rule None is the default."""
+
+    policy = full_policy(policy if isinstance(policy, Mapping) else None)
+    found = [
+        (
+            {key: rule[key] for key in ("class", "match") if key in rule},
+            rule["effect"],
+        )
+        for rule in policy["rules"]
+        if isinstance(rule, Mapping)
+        and rule.get("effect") in ("block", "ask")
+        and ("class" in rule or "match" in rule)
+    ]
+    if policy["default"] in ("block", "ask"):
+        found.append((None, policy["default"]))
+    return found
+
+
+def _http_overrides(request, hosts, member, exclude=None):
+    """The Agent picks a call's Connection, so another's rules are not met."""
+
+    hosts = _host_rules(hosts)
+    if not hosts or request.status != AgentRequest.PENDING:
+        return []
+    grants = (
+        AgentWorkflowGrant.objects.active()
+        .filter(
+            workflow_id=request.workflow_id,
+            organisation_id=request.organisation_id,
+            connection__deleted_at__isnull=True,
+            connection__state=AgentConnection.ACTIVE,
+        )
+        .exclude(connection__service_type=APP_SERVICE_TYPE)
+        .select_related("connection")
+        .order_by("connection__name", "connection_id")
+    )
+    if exclude is not None:
+        grants = grants.exclude(connection_id=exclude.id)
+    found = []
+    for grant in grants:
+        connection = grant.connection
+        restrictions = _restrictions(connection.policy)
+        if not restrictions:
+            continue
+        shared = []
+        for own in _stored_hosts(connection):
+            for asked in hosts:
+                where = _shared_host(asked, own)
+                if host_rules_overlap(asked, own) and where not in shared:
+                    shared.append(where)
+        if not shared:
+            continue
+        found.extend(
+            {
+                "connectionId": str(connection.id),
+                "name": connection.name,
+                "effect": effect,
+                "rule": rule,
+                "hosts": list(shared),
+            }
+            for rule, effect in restrictions
+        )
+    if found and not _may_read_connections(member):
+        return [dict(_WITHHELD_OVERRIDE)]
+    return found
 
 
 def _require(member, action, resource="AgentConnections"):
@@ -275,6 +437,23 @@ def _connection_errors():
         raise ActionError("; ".join(exc.messages)) from exc
 
 
+def _grant_changed(request):
+    """Whether the grant a filed request was made under has ended or been replaced."""
+
+    baseline_grant_id = (request.progress or {}).get("baseline_grant_id")
+    return bool(
+        not baseline_grant_id
+        or str(request.grant_id) != str(baseline_grant_id)
+        or not AgentWorkflowGrant.objects.active()
+        .filter(
+            id=request.grant_id,
+            workflow_id=request.workflow_id,
+            connection_id=request.connection_id,
+        )
+        .exists()
+    )
+
+
 def _locked_target(request):
     """Lock the Connection a filed request targets and recheck its grant."""
 
@@ -288,18 +467,7 @@ def _locked_target(request):
         raise ActionError(
             "The Agent Connection was deleted; start a new request"
         ) from exc
-    baseline_grant_id = (request.progress or {}).get("baseline_grant_id")
-    if (
-        not baseline_grant_id
-        or str(request.grant_id) != str(baseline_grant_id)
-        or not AgentWorkflowGrant.objects.active()
-        .filter(
-            id=request.grant_id,
-            workflow_id=request.workflow_id,
-            connection_id=connection.id,
-        )
-        .exists()
-    ):
+    if _grant_changed(request):
         raise ActionError("The Agent Workflow Grant changed; start a new request")
     return connection
 
@@ -331,6 +499,21 @@ def _refuse_removed_since(request, connection=None, **scope):
             "A member removed this access after this request was made; "
             "start a new request"
         )
+
+
+def _removed_since(request, **scope):
+    try:
+        _refuse_removed_since(request, **scope)
+    except ActionError:
+        return True
+    return False
+
+
+def _definition_changed(request):
+    connection = request.connection
+    return connection is None or _digest(connection.config) != (
+        request.progress or {}
+    ).get("baseline_definition")
 
 
 def _custom_target(request):
@@ -400,7 +583,7 @@ class CreateConnection(ActionHandler):
             "type": self.type,
             "version": action["version"],
             "serviceType": HTTP_SERVICE_TYPE,
-            "name": _name(action["name"]),
+            "name": _name(action["name"], filing=request._state.adding),
             "definition": definition,
         }
         _refuse_credential_text(checked)
@@ -421,7 +604,15 @@ class CreateConnection(ActionHandler):
                 "definition": action["definition"],
                 "durationSeconds": request.duration_seconds,
             },
+            # A new Connection starts with no access rules.
+            "overrides": _http_overrides(
+                request, (action.get("definition") or {}).get("hosts"), member
+            ),
         }
+
+    def current(self, request):
+        # Set once the request is approved and the Connection exists.
+        return _current(request.connection)
 
     def check_approver(self, request, member):
         _require(member, "create")
@@ -480,7 +671,7 @@ class UpdateConnection(ActionHandler):
             "connectionId": action["connectionId"],
         }
         if action.get("name") is not None:
-            checked["name"] = _name(action["name"])
+            checked["name"] = _name(action["name"], filing=request._state.adding)
         if action.get("definition") is not None:
             checked["definition"] = _definition(action["definition"])
         _refuse_credential_text(checked)
@@ -502,6 +693,7 @@ class UpdateConnection(ActionHandler):
                 "requiresSecret": False,
                 "current": None,
                 "requested": None,
+                "overrides": [],
             }
         requested = self._requested(action, current)
         before, after = current.get("definition"), requested["definition"]
@@ -518,6 +710,7 @@ class UpdateConnection(ActionHandler):
                 )
                 or moved
                 or adds_agent_visible_text(before, after)
+                or widens_host_rules(before, after)
             )
         )
         if before and after and before["hosts"] != after["hosts"]:
@@ -528,16 +721,38 @@ class UpdateConnection(ActionHandler):
             title = f"Change {current['name']}"
         else:
             title = f"Rename {current['name']}"
+        # The change reaches every Workflow granted the Connection, not only this one.
+        current.update(_granted_workflows(request.connection, member))
+        added = []
+        if action.get("definition") is not None:
+            reached = {
+                (rule["match"], rule["value"])
+                for rule in _stored_hosts(request.connection)
+            }
+            added = [
+                rule
+                for rule in _host_rules(action["definition"].get("hosts"))
+                if (rule["match"], rule["value"]) not in reached
+            ]
         return {
             "type": self.type,
             "title": fit_title(title),
             "requiresSecret": rebound,
             "current": current,
             "requested": requested,
+            "overrides": _http_overrides(
+                request, added, member, exclude=request.connection
+            ),
         }
+
+    def current(self, request):
+        return _current(request.connection)
 
     def check_approver(self, request, member):
         _require(member, "update")
+
+    def out_of_date(self, request):
+        return _grant_changed(request) or _definition_changed(request)
 
     def apply(self, request, action, member, inputs):
         self.check_approver(request, member)
@@ -552,12 +767,14 @@ class UpdateConnection(ActionHandler):
                 sealed_value=values.get("sealedValue"),
             )
         request.credential_name = connection.name[:_MAX_DISPLAY_NAME_LENGTH]
+        ended = changes.get("temporary_allows_ended")
         return AppliedAction(
             action=action,
             runtime_action=(
                 "restart_required" if changes["environment_changed"] else "retry"
             ),
             references=_references(connection.id, request.grant_id),
+            audit={} if ended is None else {"temporary_allows_ended": ended},
         )
 
 
@@ -588,8 +805,14 @@ class UpdateConnectionSecret(ActionHandler):
             "requested": None,
         }
 
+    def current(self, request):
+        return _current(request.connection)
+
     def check_approver(self, request, member):
         _require(member, "update")
+
+    def out_of_date(self, request):
+        return _grant_changed(request) or _definition_changed(request)
 
     def apply(self, request, action, member, inputs):
         self.check_approver(request, member)
@@ -633,9 +856,22 @@ class RemoveConnection(ActionHandler):
             "requested": None,
         }
 
+    def current(self, request):
+        return _current(request.connection)
+
     def check_approver(self, request, member):
         # What revoking the grant directly needs.
         _require(member, "read")
+
+    def out_of_date(self, request):
+        # ``apply`` ends the grant even past its expiry, so only an ended one counts.
+        return str(request.grant_id) != str(
+            (request.progress or {}).get("baseline_grant_id")
+        ) or not AgentWorkflowGrant.objects.not_ended().filter(
+            id=request.grant_id,
+            workflow_id=request.workflow_id,
+            connection_id=request.connection_id,
+        ).exists()
 
     def apply(self, request, action, member, inputs):
         self.check_approver(request, member)
