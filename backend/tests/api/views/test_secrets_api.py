@@ -658,6 +658,8 @@ class TestPublicSecretsResponseAccount:
         ), patch(
             "api.views.secrets.log_secret_events_bulk"
         ), patch(
+            "api.views.secrets.log_secret_read"
+        ) as self.log_read, patch(
             "api.views.secrets.get_environment_keys", return_value=(b"pub", b"priv")
         ), patch(
             "api.views.secrets.get_environment_crypto_context",
@@ -682,6 +684,8 @@ class TestPublicSecretsResponseAccount:
 
         assert response.status_code == status.HTTP_200_OK
         assert serializer.call_args.kwargs["context"]["account"] is account
+        # One call for the whole fetch, however many secrets it returned
+        self.log_read.assert_called_once()
 
     def test_post(self, principal):
         secret_model = MagicMock(SECRET_TYPE_CHOICES=Secret.SECRET_TYPE_CHOICES)

@@ -11,6 +11,7 @@ from api.models import AuditEvent
 from api.utils.syncing.azure.key_vault import AzureKeyVaultSecretType
 from api.utils.syncing.gcp.secret_manager import GCPSecretType
 from api.utils.database import get_approximate_count
+from api.utils.secret_read_log import parse_event_ref
 from ee.integrations.secrets.dynamic.graphene.mutations import (
     DeleteDynamicSecretMutation,
     LeaseDynamicSecret,
@@ -362,6 +363,9 @@ from .graphene.types import (
     SecretTagType,
     SecretType,
     SecretLogsResponseType,
+    ReadEventSecretType,
+    read_event_secrets,
+    read_log_entries,
     ServiceAccountHandlerType,
     ServiceAccountType,
     ServiceType,
@@ -387,6 +391,7 @@ from api.models import (
     Secret,
     SecretEvent,
     SecretFolder,
+    SecretReadEvent,
     SecretTag,
     ServiceAccount,
     TeamAppEnvironment,
@@ -488,6 +493,14 @@ class Query(graphene.ObjectType):
         member_id=graphene.ID(),
         member_type=MemberType(),
         environment_id=graphene.ID(),
+    )
+
+    # The secrets one fetch in `secret_logs` returned
+    secret_read_event_secrets = graphene.List(
+        graphene.NonNull(ReadEventSecretType),
+        app_id=graphene.ID(required=True),
+        environment_id=graphene.ID(required=True),
+        log_id=graphene.ID(required=True),
     )
 
     audit_logs = graphene.Field(
@@ -1435,34 +1448,55 @@ class Query(graphene.ObjectType):
             elif member_type == MemberType.SERVICE:
                 base_filter["service_account_id"] = member_id
 
-        if len(env_ids) == 1:
-            # Single environment → simple fast path
-            logs_qs = list(
-                SecretEvent.objects.filter(environment_id=env_ids[0], **base_filter)
-                .select_related("secret")
-                .order_by("-timestamp", "-id")[:PAGE_SIZE]
-            )
-
-        else:
-            # Multiple environments — always do per-env small scans + merge
-            per_env_qs = [
-                SecretEvent.objects.filter(environment_id=env_id, **base_filter)
-                .select_related("secret")
-                .order_by("-timestamp", "-id")[:PAGE_SIZE]
-                for env_id in env_ids
-            ]
-            combined = list(
-                chain.from_iterable(per_env_qs)
-            )  # Flatten all per-env querysets into one list of events (evaluate them)
-            logs_qs = heapq.nlargest(
-                PAGE_SIZE, combined, key=lambda e: e.timestamp
-            )  # Efficiently select the newest 25 events overall
-
-        attach_keys_when_read(logs_qs)
+        # Per-env small scans: each walks its environment's index in order
+        per_env_qs = [
+            SecretEvent.objects.filter(environment_id=env_id, **base_filter)
+            .select_related("secret")
+            .order_by("-timestamp", "-id")[:PAGE_SIZE]
+            for env_id in env_ids
+        ]
+        # Flatten all per-env querysets into one list of events (evaluate them)
+        combined = list(chain.from_iterable(per_env_qs))
 
         # Approximate count (on combined filter)
         count_qs = SecretEvent.objects.filter(environment_id__in=env_ids, **base_filter)
         count = get_approximate_count(count_qs)
+
+        # Reads are logged per fetch in their own table. SecretEvent still
+        # holds the reads from before that, so the page shows both.
+        if not event_types or SecretEvent.READ in event_types:
+            read_filter = {
+                key: value
+                for key, value in base_filter.items()
+                if key != "event_type__in"
+            }
+            per_env_reads = [
+                SecretReadEvent.objects.filter(environment_id=env_id, **read_filter)
+                .select_related(
+                    "environment",
+                    "user__user",
+                    "service_account",
+                    "service_account_token",
+                )
+                .order_by("-timestamp", "-id")[:PAGE_SIZE]
+                for env_id in env_ids
+            ]
+            newest_reads = heapq.nlargest(
+                PAGE_SIZE,
+                chain.from_iterable(per_env_reads),
+                key=lambda e: e.timestamp,
+            )
+            combined += read_log_entries(newest_reads)
+            count += get_approximate_count(
+                SecretReadEvent.objects.filter(
+                    environment_id__in=env_ids, **read_filter
+                )
+            )
+
+        # Efficiently select the newest 25 events overall
+        logs_qs = heapq.nlargest(PAGE_SIZE, combined, key=lambda e: e.timestamp)
+
+        attach_keys_when_read(logs_qs)
 
         # --- Timing log ---
         elapsed = (time.time() - start_time) * 1000
@@ -1475,6 +1509,41 @@ class Query(graphene.ObjectType):
 
         return SecretLogsResponseType(logs=logs_qs, count=count)
 
+
+    def resolve_secret_read_event_secrets(root, info, app_id, environment_id, log_id):
+        user = info.context.user
+
+        # The same checks as the list the entry was taken from
+        if not user_can_access_app(user.userId, app_id):
+            raise GraphQLError("You don't have access to this app")
+
+        app = App.objects.get(id=app_id)
+        org_member = OrganisationMember.objects.get(
+            user=user, organisation=app.organisation, deleted_at=None
+        )
+        can_read_environment = EnvironmentKey.objects.filter(
+            environment_id=environment_id,
+            environment__app=app,
+            environment__deleted_at=None,
+            user=org_member,
+            deleted_at=None,
+        ).exists()
+        if not can_read_environment or not user_has_permission(
+            user, "read", "Logs", app.organisation, True, app=app
+        ):
+            return []
+
+        parts = parse_event_ref(log_id)
+        if parts is None:
+            return []
+        timestamp, row_id = parts
+        # By the table's primary key: one index probe per plan partition
+        event = SecretReadEvent.objects.filter(
+            environment_id=environment_id, timestamp=timestamp, id=row_id
+        ).first()
+        if event is None:
+            return []
+        return read_event_secrets(event) or []
 
     resolve_stripe_checkout_details = resolve_stripe_checkout_details
     resolve_stripe_subscription_details = resolve_stripe_subscription_details
