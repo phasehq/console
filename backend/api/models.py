@@ -1450,6 +1450,61 @@ class SecretEvent(models.Model):
     user_agent = models.TextField(null=True, blank=True)
 
 
+class SecretReadEvent(models.Model):
+    """One fetch of secrets from one environment. Unmanaged: the table is
+    partitioned, and created with SQL in migration 0150. Its primary key is
+    (environment, timestamp, id, retention_class), and it has no foreign keys:
+    load relations with `select_related`, which gives None for a missing row.
+    """
+
+    id = models.BigAutoField(primary_key=True)
+    environment = models.ForeignKey(
+        Environment,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        db_index=False,
+        related_name="+",
+    )
+    digest = models.BinaryField()
+    secret_count = models.PositiveIntegerField()
+    user = models.ForeignKey(
+        OrganisationMember,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        db_index=False,
+        related_name="+",
+        blank=True,
+        null=True,
+    )
+    service_account = models.ForeignKey(
+        ServiceAccount,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        db_index=False,
+        related_name="+",
+        blank=True,
+        null=True,
+    )
+    service_account_token = models.ForeignKey(
+        ServiceAccountToken,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        db_index=False,
+        related_name="+",
+        blank=True,
+        null=True,
+    )
+    timestamp = models.DateTimeField()
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.TextField(null=True, blank=True)
+    # The organisation's plan at the time
+    retention_class = models.CharField(max_length=2)
+
+    class Meta:
+        managed = False
+        db_table = "api_secretreadevent"
+
+
 class AuditEvent(models.Model):
     """
     Generic audit log for organisation-level events (Apps, Environments, Roles,

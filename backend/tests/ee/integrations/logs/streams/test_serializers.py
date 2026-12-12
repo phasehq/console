@@ -212,3 +212,144 @@ def test_secret_envelope_root_path_omitted_from_description():
         envelope["phase"]["description"]
         == "Secret read in backend / Production by Dev Eloper"
     )
+
+
+
+from ee.integrations.logs.streams import serializers  # noqa: E402
+from ee.integrations.logs.streams.serializers import (  # noqa: E402
+    secret_read_event_to_envelope,
+)
+
+
+def _read_event(**overrides):
+    environment = SimpleNamespace(
+        id="env-1",
+        name="Production",
+        env_type="PROD",
+        app=SimpleNamespace(id="app-1", name="backend"),
+    )
+    account = SimpleNamespace(name="ci-deploy")
+    defaults = dict(
+        id=42,
+        timestamp=_TS,
+        environment=environment,
+        secret_count=3,
+        secret_ids=["s-1", "s-2", "s-3"],
+        user_id=None,
+        user=None,
+        service_account_id="sa-1",
+        service_account=account,
+        service_account_token_id="tok-1",
+        service_account_token=SimpleNamespace(name="gh-actions"),
+        ip_address="203.0.113.7",
+        user_agent="phase-cli/1.18",
+    )
+    defaults.update(overrides)
+    return SimpleNamespace(**defaults)
+
+
+def test_a_fetch_is_one_read_event_listing_its_secrets():
+    envelope = secret_read_event_to_envelope(_read_event(), _org())
+
+    assert envelope["event"]["category"] == "secrets"
+    assert envelope["event"]["type"] == "read"
+    assert envelope["schema_version"] == 1
+    assert envelope["phase"]["secrets"] == {
+        "count": 3,
+        "ids": ["s-1", "s-2", "s-3"],
+        "truncated": False,
+    }
+    assert "secret" not in envelope["phase"]
+    assert envelope["phase"]["environment"] == {
+        "id": "env-1",
+        "name": "Production",
+        "type": "PROD",
+    }
+    assert envelope["phase"]["description"] == (
+        "3 secrets read in backend / Production by ci-deploy"
+    )
+    assert envelope["client"] == {"address": "203.0.113.7"}
+
+
+def test_a_fetch_is_known_by_the_id_the_console_shows():
+    envelope = secret_read_event_to_envelope(_read_event(), _org())
+
+    assert envelope["event"]["id"].startswith("re-")
+    assert envelope["event"]["id"].endswith("-42")
+
+
+def test_a_fetch_by_a_service_account_names_its_token():
+    envelope = secret_read_event_to_envelope(_read_event(), _org())
+
+    assert envelope["actor"] == {
+        "type": "service_account",
+        "id": "sa-1",
+        "name": "ci-deploy",
+        "token": {"id": "tok-1", "name": "gh-actions", "type": "sa_token"},
+    }
+    assert "user" not in envelope
+
+
+def test_a_fetch_by_a_member_carries_the_user_block():
+    member = SimpleNamespace(
+        user=SimpleNamespace(full_name="Dev One", email="dev@example.com")
+    )
+    envelope = secret_read_event_to_envelope(
+        _read_event(
+            user_id="member-1",
+            user=member,
+            service_account_id=None,
+            service_account_token_id=None,
+        ),
+        _org(),
+    )
+
+    assert envelope["actor"] == {"type": "user", "id": "member-1", "name": "Dev One"}
+    assert envelope["user"]["email"] == "dev@example.com"
+
+
+def test_an_actor_deleted_since_ships_by_id():
+    envelope = secret_read_event_to_envelope(
+        _read_event(service_account=None, service_account_token=None), _org()
+    )
+
+    assert envelope["actor"]["id"] == "sa-1"
+    assert envelope["actor"]["name"] == ""
+    assert envelope["actor"]["token"]["id"] == "tok-1"
+    assert envelope["phase"]["description"].endswith("by sa-1")
+
+
+def test_a_very_large_fetch_keeps_its_count_and_cuts_its_list():
+    ids = [f"s-{i}" for i in range(serializers.MAX_SECRET_IDS + 5)]
+    envelope = secret_read_event_to_envelope(
+        _read_event(secret_count=len(ids), secret_ids=ids), _org()
+    )
+
+    secrets = envelope["phase"]["secrets"]
+    assert secrets["count"] == len(ids)
+    assert len(secrets["ids"]) == serializers.MAX_SECRET_IDS
+    assert secrets["truncated"] is True
+
+
+def test_one_secret_is_not_secrets():
+    envelope = secret_read_event_to_envelope(
+        _read_event(secret_count=1, secret_ids=["s-1"]), _org()
+    )
+
+    assert envelope["phase"]["description"].startswith("1 secret read in")
+
+
+def test_a_fetch_whose_list_is_gone_still_ships():
+    event = _read_event()
+    del event.secret_ids
+
+    secrets = secret_read_event_to_envelope(event, _org())["phase"]["secrets"]
+
+    assert secrets == {"count": 3, "ids": [], "truncated": False}
+
+
+def test_a_fetch_carries_no_secret_name_or_value():
+    payload = json.dumps(secret_read_event_to_envelope(_read_event(), _org()))
+
+    for forbidden in ("ph:v1", "key_digest", '"key"', '"value"', '"comment"'):
+        assert forbidden not in payload

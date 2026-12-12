@@ -658,6 +658,8 @@ class TestPublicSecretsResponseAccount:
         ), patch(
             "api.views.secrets.log_secret_events_bulk"
         ), patch(
+            "api.views.secrets.log_secret_read"
+        ) as self.log_read, patch(
             "api.views.secrets.get_environment_keys", return_value=(b"pub", b"priv")
         ), patch(
             "api.views.secrets.get_environment_crypto_context",
@@ -682,6 +684,7 @@ class TestPublicSecretsResponseAccount:
 
         assert response.status_code == status.HTTP_200_OK
         assert serializer.call_args.kwargs["context"]["account"] is account
+        self.log_read.assert_called_once()
 
     def test_post(self, principal):
         secret_model = MagicMock(SECRET_TYPE_CHOICES=Secret.SECRET_TYPE_CHOICES)
@@ -741,3 +744,41 @@ class TestSecretSerializerAccount:
         with patch("api.serializers.decrypt_secret_value") as decrypt:
             assert serializer_class(context={}).get_value(obj) == "ph:v1:value"
         decrypt.assert_not_called()
+
+
+@pytest.mark.parametrize("view_class", [E2EESecretsView, PublicSecretsView])
+def test_a_fetch_is_logged_once_with_everything_it_returned(view_class):
+    env = _make_env()
+    user, auth = _make_legacy_auth(env, "ServiceAccount")
+    request = APIRequestFactory().get("/secrets/")
+    force_authenticate(request, user=user, token=auth)
+    secrets = [Mock(), Mock()]
+
+    with patch(
+        "api.views.secrets.IsIPAllowed.has_permission", return_value=True
+    ), patch(
+        "api.views.secrets.PlanBasedRateThrottle.allow_request", return_value=True
+    ), patch(
+        "api.views.secrets.Secret.objects.filter"
+    ) as secret_filter, patch(
+        "api.views.secrets.log_secret_read"
+    ) as log_read, patch(
+        "api.views.secrets.log_secret_events_bulk"
+    ) as log_per_secret, patch(
+        "api.views.secrets.SecretSerializer"
+    ) as serializer, patch(
+        "api.views.secrets.get_environment_crypto_context",
+        return_value=(b"salt", b"pub", b"priv"),
+    ), patch(
+        "api.views.secrets.get_resolver_request_meta",
+        return_value=("203.0.113.7", "phase-cli"),
+    ):
+        secret_filter.return_value.prefetch_related.return_value = secrets
+        serializer.return_value.data = []
+        response = view_class.as_view()(request)
+
+    assert response.status_code == status.HTTP_200_OK
+    log_read.assert_called_once_with(
+        secrets, None, auth["service_account_token"], "203.0.113.7", "phase-cli"
+    )
+    log_per_secret.assert_not_called()

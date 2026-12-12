@@ -23,6 +23,7 @@ from api.utils.access.permissions import (
     user_has_permission,
 )
 from api.utils.audit_logging import log_secret_event, log_secret_events_bulk
+from api.utils.secret_read_log import log_secret_read
 
 from api.utils.crypto import encrypt_asymmetric, validate_encrypted_string
 from api.utils.rest import (
@@ -210,9 +211,8 @@ class E2EESecretsView(APIView):
             Secret.objects.filter(**secrets_filter).prefetch_related('tags')
         )
 
-        log_secret_events_bulk(
+        log_secret_read(
             secrets,
-            SecretEvent.READ,
             request.auth["org_member"],
             request.auth["service_account_token"],
             ip_address,
@@ -718,9 +718,8 @@ class PublicSecretsView(APIView):
             Secret.objects.filter(**secrets_filter).prefetch_related('tags')
         )
 
-        log_secret_events_bulk(
+        log_secret_read(
             secrets,
-            SecretEvent.READ,
             request.auth["org_member"],
             request.auth["service_account_token"],
             ip_address,

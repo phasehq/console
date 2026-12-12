@@ -1760,7 +1760,10 @@ class TestScopedPurgeSteps:
             Environment=environment_model, SecretEvent=event_model
         ), patch.object(
             purge, "delete_secret_events", return_value=(10, True)
-        ) as delete:
+        ) as delete, patch(
+            "api.utils.secret_read_log.delete_environment_read_logs",
+            return_value=(0, True),
+        ) as delete_read_logs:
             assert purge.delete_environment_secret_events({"id": "env-1"}) is True
 
         environment_model.all_objects.filter.assert_called_once_with(id="env-1")
@@ -1768,6 +1771,9 @@ class TestScopedPurgeSteps:
         assert options["batch_size"] == 10_000
         assert options["sleep_ms"] == 500
         assert options["deadline"] is not None
+        delete_read_logs.assert_called_once_with(
+            "env-1", batch_size=10_000, sleep_ms=500, deadline=options["deadline"]
+        )
 
     def test_late_events_are_deleted_at_once_for_the_scope_only(self):
         environment_model, event_model = MagicMock(), MagicMock()
@@ -1780,8 +1786,15 @@ class TestScopedPurgeSteps:
             Environment=environment_model, SecretEvent=event_model
         ), patch.object(
             purge, "delete_secret_events", return_value=(1, True)
-        ) as delete:
+        ) as delete, patch(
+            "api.utils.secret_read_log.delete_environment_read_logs"
+        ) as delete_read_logs:
             assert purge.delete_late_secret_events({"app": "app-1"}) is True
+
+        assert delete_read_logs.call_args_list == [
+            call("env-1", batch_size=10_000, sleep_ms=0),
+            call("env-2", batch_size=10_000, sleep_ms=0),
+        ]
 
         # all_objects: an environment pending deletion has events too.
         environment_model.all_objects.filter.assert_called_once_with(app="app-1")
@@ -1808,7 +1821,7 @@ class TestScopedPurgeSteps:
             Environment=environment_model, SecretEvent=event_model
         ), patch.object(
             purge, "delete_secret_events", side_effect=[(2, True), (0, False)]
-        ):
+        ), patch("api.utils.secret_read_log.delete_environment_read_logs"):
             assert purge.delete_late_secret_events({"app": "app-1"}) is False
 
     def test_the_cascade_can_be_looked_at_before_it_deletes(self):

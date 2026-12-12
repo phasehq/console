@@ -22,6 +22,7 @@ from django.utils import timezone
 from api.tasks.purge import (
     PurgeBlockedError,
     delete_environment_secret_events,
+    delete_late_read_logs,
     delete_with_cascade,
     enqueue_purges,
     notify as _notify,
@@ -231,6 +232,7 @@ def _delete_secret_events(organisation):
 
 
 def _delete_organisation(organisation):
+    delete_late_read_logs(_environments_of(organisation))
     delete_with_cascade(organisation)
 
 

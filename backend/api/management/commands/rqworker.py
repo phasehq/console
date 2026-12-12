@@ -163,6 +163,17 @@ class Command(BaseCommand):
                 "Failed to register expired session purge at worker startup"
             )
 
+    def bootstrap_log_partition_schedule(self):
+        """Schedule log partition maintenance, as the sweeps above."""
+        try:
+            from api.tasks.log_partitions import init_log_partition_maintenance
+
+            init_log_partition_maintenance()
+        except Exception:
+            logger.exception(
+                "Failed to register log partition maintenance at worker startup"
+            )
+
     def handle(self, *args, **options):
         queue = options["queue"]
         num_workers = options["num_workers"]
@@ -171,6 +182,7 @@ class Command(BaseCommand):
         self.bootstrap_org_deletion_schedule()
         self.bootstrap_resource_deletion_schedule()
         self.bootstrap_session_purge_schedule()
+        self.bootstrap_log_partition_schedule()
 
         processes = [
             multiprocessing.Process(

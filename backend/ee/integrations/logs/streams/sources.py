@@ -22,7 +22,11 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from .serializers import audit_event_to_envelope, secret_event_to_envelope
+from .serializers import (
+    audit_event_to_envelope,
+    secret_event_to_envelope,
+    secret_read_event_to_envelope,
+)
 
 # Events are timestamped inside the writing transaction, so a slow
 # transaction can COMMIT an older-timestamped event after a newer one was
@@ -44,9 +48,12 @@ class LogSource:
     def serialize(self, event, organisation):
         raise NotImplementedError
 
+    def _cursor_id(self, cursor):
+        return cursor.get("id") or ""
+
     def _cursor_filter(self, cursor):
         ts = parse_datetime(cursor["ts"]) if isinstance(cursor["ts"], str) else cursor["ts"]
-        last_id = cursor.get("id") or ""
+        last_id = self._cursor_id(cursor)
         # Redundant but load-bearing: Postgres derives no lower scan bound
         # across the OR arms.
         return (Q(timestamp__gt=ts) | (Q(timestamp=ts) & Q(id__gt=last_id))) & Q(
@@ -125,7 +132,7 @@ class OrgAuditLogSource(LogSource):
 class SecretEventLogSource(LogSource):
     id = "secrets"
     name = "App secret logs"
-    description = "Create, read, update and delete events for secrets across all apps."
+    description = "Create, update and delete events for secrets across all apps."
 
     def _queryset(self, organisation):
         SecretEvent = apps.get_model("api", "SecretEvent")
@@ -146,11 +153,58 @@ class SecretEventLogSource(LogSource):
         return secret_event_to_envelope(event, organisation)
 
 
+class SecretReadLogSource(LogSource):
+    id = "secret_reads"
+    name = "App secret reads"
+    description = "One event for each fetch of secrets, across all apps."
+
+    def _queryset(self, organisation):
+        SecretReadEvent = apps.get_model("api", "SecretReadEvent")
+        return SecretReadEvent.objects.filter(
+            environment__app__organisation=organisation
+        ).select_related(
+            "environment",
+            "environment__app",
+            "user",
+            "user__user",
+            "service_account",
+            "service_account_token",
+        )
+
+    def _cursor_id(self, cursor):
+        # A new stream's cursor has "" for an id
+        return int(cursor.get("id") or 0)
+
+    def cursor_of(self, event):
+        # Padded: the engine compares cursor ids as text
+        return {"ts": event.timestamp.isoformat(), "id": f"{event.id:020d}"}
+
+    def fetch(self, organisation, cursor, limit):
+        return self._with_secrets(super().fetch(organisation, cursor, limit))
+
+    def fetch_range(self, organisation, ts_from, ts_to, limit=None):
+        return self._with_secrets(
+            super().fetch_range(organisation, ts_from, ts_to, limit)
+        )
+
+    def _with_secrets(self, events):
+        from api.utils.secret_read_log import read_sets, set_key
+
+        sets = read_sets(events)
+        for event in events:
+            event.secret_ids, _ = sets.get(set_key(event), ([], []))
+        return events
+
+    def serialize(self, event, organisation):
+        return secret_read_event_to_envelope(event, organisation)
+
+
 SOURCES = {
     source.id: source
     for source in (
         OrgAuditLogSource(),
         SecretEventLogSource(),
+        SecretReadLogSource(),
     )
 }
 

@@ -1,9 +1,9 @@
-"""ReadSecretMutation records a read for each secret a user reveals.
+"""ReadSecretMutation records that a user revealed secrets.
 
 Revealing a whole grid sends every id in view at once, so the secrets are
-fetched together and access is checked once per environment, with the result
-unchanged: a read per id sent, or nothing at all if the caller lacks one of
-the environments.
+fetched together, access is checked once per environment, and the read log
+gets them in one call: everything that was found, or nothing at all if the
+caller lacks one of the environments.
 """
 
 from contextlib import ExitStack
@@ -49,7 +49,7 @@ class _Read:
                 )
             )
             self.members = stack.enter_context(patch(f"{_M}.OrganisationMember"))
-            self.log = stack.enter_context(patch(f"{_M}.log_secret_events_bulk"))
+            self.log = stack.enter_context(patch(f"{_M}.log_secret_read"))
             stack.enter_context(
                 patch(f"{_M}.get_resolver_request_meta", return_value=("127.0.0.1", "pytest"))
             )
@@ -65,17 +65,17 @@ class _Read:
         return [secret.id for secret in self.log.call_args.args[0]]
 
 
-def test_logs_a_read_for_each_id_as_sent():
+def test_logs_the_secrets_that_were_found_in_one_call():
     dev, prod = _secret("s-dev"), _secret("s-prod", "env-prod")
     read = _Read([dev, prod])
 
     result = read(["s-prod", "s-gone", "s-dev", "s-prod"])
 
     assert result.ok is True
-    # In the order sent, a repeat counted again, an id that matches nothing skipped
     assert read.logged() == ["s-prod", "s-dev", "s-prod"]
-    secrets, event_type, member = read.log.call_args.args[:3]
-    assert event_type == "R"
+    read.log.assert_called_once()
+    secrets, member, token = read.log.call_args.args[:3]
+    assert token is None
     assert member is read.members.objects.get.return_value
 
 

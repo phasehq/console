@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from api.models import Organisation, SecretEvent
 from api.utils.secret_logs import delete_secret_events
+from api.utils.secret_read_log import delete_environment_read_logs
 
 
 class Command(BaseCommand):
@@ -37,6 +38,18 @@ class Command(BaseCommand):
             help="Pause between batches in ms. Gives autovacuum and replication "
             "headroom; raise if replicas lag (default: 500)",
         )
+        parser.add_argument(
+            "--skip-read-log",
+            action="store_true",
+            help="Leave the read log alone, for when its partitions are "
+            "dropped instead (ee/scripts/cull_log_retention.py)",
+        )
+
+    def _purge_read_log(self, env_id, cutoff, batch_size, sleep_ms):
+        deleted, _ = delete_environment_read_logs(
+            str(env_id), before=cutoff, batch_size=batch_size, sleep_ms=sleep_ms
+        )
+        return deleted
 
     def _purge_env(self, env_id, env_name, cutoff, batch_size, sleep_ms):
         # Per-environment range scan exploits the
@@ -61,6 +74,7 @@ class Command(BaseCommand):
         app_id = options.get("app_id")
         batch_size = options["batch_size"]
         sleep_ms = options["sleep_ms"]
+        skip_read_log = options.get("skip_read_log", False)
 
         if retain_days < 0:
             raise CommandError("The --retain argument must be a non-negative integer.")
@@ -93,6 +107,7 @@ class Command(BaseCommand):
             )
 
         grand_total = 0
+        fetch_total = 0
         grand_start = time.monotonic()
         for app in apps:
             app_total = 0
@@ -103,6 +118,13 @@ class Command(BaseCommand):
                 self.stdout.write(
                     f"  env '{env.name}' ({env.id}): deleted {n} READ events"
                 )
+                if not skip_read_log:
+                    fetches = self._purge_read_log(env.id, cutoff, batch_size, sleep_ms)
+                    fetch_total += fetches
+                    self.stdout.write(
+                        f"  env '{env.name}' ({env.id}): deleted {fetches} "
+                        "fetches from the read log"
+                    )
             elapsed = time.monotonic() - app_start
             self.stdout.write(
                 f"Deleted {app_total} logs for app '{app.name}' (id: {app.id}) "
@@ -114,5 +136,6 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"Log deletion completed: {grand_total} rows in {elapsed:.1f}s."
+                + ("" if skip_read_log else f" Read log: {fetch_total} fetches.")
             )
         )

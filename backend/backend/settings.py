@@ -491,6 +491,13 @@ try:
 except:
     APP_HOST = "self"
 
+# "false" logs a secret read as one SecretEvent per secret, as before the
+# read log, and stops partitions being created or dropped. Logical
+# replication does not carry new partitions to a replica.
+SECRET_READ_LOG_PARTITIONING = os.getenv(
+    "SECRET_READ_LOG_PARTITIONING", "True"
+).lower() in ("true", "1")
+
 
 PHASE_LICENSE = check_license(get_secret("PHASE_LICENSE_OFFLINE"))
 

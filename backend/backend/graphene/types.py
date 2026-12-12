@@ -51,8 +51,10 @@ from api.models import (
     SCIMToken,
     SCIMEvent,
 )
+from types import SimpleNamespace
 from django.db.models import Count
 from django.utils import timezone
+from api.utils.secret_read_log import event_ref, read_sets, set_key
 from api.utils.access.roles import OWNER_ROLE_KEY, get_default_role_template, prune_retired_permissions
 from graphql import GraphQLError
 from itertools import chain
@@ -631,6 +633,162 @@ class SecretEventType(DjangoObjectType):
         ):
             return self.service_account_token.service_account
         return self.service_account
+
+
+class ReadLogEntry:
+    """A SecretReadEvent, shaped like the SecretEvent rows it is listed with.
+    Carries its secret only when the fetch returned exactly one."""
+
+    event_type = SecretEvent.READ
+    key = ""
+    value = ""
+    comment = ""
+    service_token = None
+
+    def __init__(self, event):
+        self.event = event
+        self.id = event_ref(event)
+        self.timestamp = event.timestamp
+        self.ip_address = event.ip_address
+        self.user_agent = event.user_agent
+        self.environment = event.environment
+        self.secret_count = event.secret_count
+        self.user = event.user
+        self.service_account = event.service_account
+        self.service_account_token = event.service_account_token
+        # An id with no row: the actor was deleted
+        self.actor_deleted = (event.user_id is not None and event.user is None) or (
+            event.service_account_id is not None and event.service_account is None
+        )
+        self.secret = None
+        self.secret_id = None
+        self.version = None
+        self.path = None
+
+
+def log_entry_order(entry):
+    """Sort key of the logs list, the order `page_after` continues: by time,
+    then a fetch ahead of a secret event, then by id."""
+    if isinstance(entry, ReadLogEntry):
+        return (entry.timestamp, True, entry.event.id)
+    return (entry.timestamp, False, entry.id)
+
+
+def read_log_entries(events):
+    """ReadLogEntry for each read event, with the secret of every
+    single-secret fetch attached."""
+    entries = [ReadLogEntry(event) for event in events]
+    single = [entry for entry in entries if entry.secret_count == 1]
+    if single:
+        sets = read_sets([entry.event for entry in single])
+        for entry in single:
+            secret_ids, versions = sets.get(set_key(entry.event), ([], []))
+            if secret_ids:
+                entry.secret_id, entry.version = secret_ids[0], versions[0]
+        secrets = Secret.objects.in_bulk(
+            [entry.secret_id for entry in single if entry.secret_id]
+        )
+        for entry in single:
+            entry.secret = secrets.get(entry.secret_id)
+            if entry.secret is not None:
+                entry.path = entry.secret.path
+    return entries
+
+
+def read_event_secrets(event):
+    """The secrets a fetch returned, each with its key at the version read.
+    None if the list is no longer stored."""
+    stored = read_sets([event]).get(set_key(event))
+    if stored is None:
+        return None
+    secret_ids, versions = stored
+    secrets = Secret.objects.in_bulk(secret_ids)
+    reads = [
+        SimpleNamespace(
+            event_type=SecretEvent.READ, key="", secret_id=secret_id, version=version
+        )
+        for secret_id, version in zip(secret_ids, versions)
+    ]
+    attach_keys_when_read(reads)
+    found = []
+    for read in reads:
+        secret = secrets.get(read.secret_id)
+        found.append(
+            ReadEventSecretType(
+                secret_id=read.secret_id,
+                version=read.version,
+                key=getattr(read, "_key_when_read", None)
+                or (secret.key if secret is not None else ""),
+                path=secret.path if secret is not None else None,
+                deleted=secret is None or secret.deleted_at is not None,
+            )
+        )
+    return found
+
+
+class ReadEventSecretType(ObjectType):
+    """A secret that a fetch returned."""
+
+    # Not `id`: a client cache would merge two fetches' entries for one secret
+    secret_id = graphene.ID(required=True)
+    key = graphene.String(required=True)
+    path = graphene.String()
+    version = graphene.Int(required=True)
+    deleted = graphene.Boolean(required=True)
+
+
+def _secret_event_type_enum():
+    field = SecretEventType._meta.fields["event_type"].type
+    return getattr(field, "of_type", field)
+
+
+class SecretLogEntryType(ObjectType):
+    """An entry of an app's secret logs: a SecretEvent, or a ReadLogEntry."""
+
+    id = graphene.String(required=True)
+    secret = graphene.Field(lambda: SecretType)
+    environment = graphene.Field(lambda: EnvironmentType, required=True)
+    path = graphene.String()
+    user = graphene.Field(lambda: OrganisationMemberType)
+    service_token = graphene.Field(lambda: LegacyServiceTokenActorType)
+    service_account = graphene.Field(lambda: ServiceAccountType)
+    service_account_token = graphene.Field(lambda: ServiceAccountTokenType)
+    key = graphene.String(required=True)
+    value = graphene.String(required=True)
+    version = graphene.Int()
+    comment = graphene.String(required=True)
+    event_type = graphene.Field(_secret_event_type_enum, required=True)
+    timestamp = graphene.DateTime(required=True)
+    ip_address = graphene.String()
+    user_agent = graphene.String()
+    actor_deleted = graphene.Boolean()
+    secret_count = graphene.Int(required=True)
+
+    def resolve_key(self, info):
+        if isinstance(self, ReadLogEntry) and self.secret is None:
+            return getattr(self, "_key_when_read", None) or ""
+        return SecretEventType.resolve_key(self, info)
+
+    def resolve_value(self, info):
+        if isinstance(self, ReadLogEntry):
+            return ""
+        return SecretEventType.resolve_value(self, info)
+
+    def resolve_user(self, info):
+        return SecretEventType.resolve_user(self, info)
+
+    def resolve_actor_deleted(self, info):
+        if isinstance(self, ReadLogEntry):
+            return self.actor_deleted
+        return SecretEventType.resolve_actor_deleted(self, info)
+
+    def resolve_service_account(self, info):
+        if isinstance(self, ReadLogEntry):
+            return self.service_account
+        return SecretEventType.resolve_service_account(self, info)
+
+    def resolve_secret_count(self, info):
+        return getattr(self, "secret_count", 1)
 
 
 class OrgKeyringInput(graphene.InputObjectType):
@@ -1484,7 +1642,7 @@ class SecretTagType(DjangoObjectType):
 
 
 class SecretLogsResponseType(ObjectType):
-    logs = graphene.List(SecretEventType)
+    logs = graphene.List(SecretLogEntryType)
     count = graphene.Int()
 
 

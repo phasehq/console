@@ -42,3 +42,72 @@ def test_cursor_filter_carries_redundant_sargable_lower_bound():
         {"ts": "2026-07-30T12:00:00+00:00", "id": "e-5"}
     )
     assert "timestamp__gte" in str(q)
+
+
+class TestSecretReadLogSource:
+    source = sources_mod.SecretReadLogSource()
+
+    def test_it_is_registered(self):
+        assert sources_mod.get_source("secret_reads") is sources_mod.SOURCES["secret_reads"]
+        assert isinstance(sources_mod.SOURCES["secret_reads"], sources_mod.SecretReadLogSource)
+
+    def test_a_stream_that_has_shipped_none_starts_from_zero(self):
+        q = self.source._cursor_filter({"ts": "2026-12-11T12:00:00+00:00", "id": ""})
+
+        assert "('id__gt', 0)" in str(q)
+
+    def test_it_resumes_after_the_last_id_shipped(self):
+        cursor = self.source.cursor_of(
+            MagicMock(id=42, timestamp=timezone.now())
+        )
+        q = self.source._cursor_filter(cursor)
+
+        assert cursor["id"] == "00000000000000000042"
+        assert "('id__gt', 42)" in str(q)
+        assert "timestamp__gte" in str(q)
+
+    def test_cursor_ids_compare_as_text_in_id_order(self):
+        ids = [self.source.cursor_of(MagicMock(id=n, timestamp=timezone.now()))["id"]
+               for n in (9, 10, 99, 100)]
+
+        assert ids == sorted(ids)
+
+    def test_the_secrets_of_a_chunk_are_loaded_in_one_query(self):
+        events = [MagicMock(name="a"), MagicMock(name="b")]
+        qs = MagicMock()
+        qs.filter.return_value.order_by.return_value.__getitem__.return_value = events
+        with patch.object(
+            sources_mod.SecretReadLogSource, "_queryset", return_value=qs
+        ), patch(
+            "api.utils.secret_read_log.read_sets", return_value={"key-a": (["s-1"], [3])}
+        ) as read_sets, patch(
+            "api.utils.secret_read_log.set_key", side_effect=["key-a", "key-b"]
+        ):
+            fetched = self.source.fetch(
+                MagicMock(), {"ts": timezone.now().isoformat(), "id": ""}, 500
+            )
+
+        read_sets.assert_called_once_with(events)
+        assert fetched[0].secret_ids == ["s-1"]
+        assert fetched[1].secret_ids == []
+
+    def test_a_retry_of_a_range_loads_them_too(self):
+        events = [MagicMock()]
+        qs = MagicMock()
+        qs.filter.return_value.order_by.return_value = events
+        with patch.object(
+            sources_mod.SecretReadLogSource, "_queryset", return_value=qs
+        ), patch("api.utils.secret_read_log.read_sets", return_value={}) as read_sets:
+            self.source.fetch_range(MagicMock(), timezone.now(), timezone.now())
+
+        read_sets.assert_called_once_with(events)
+
+    def test_it_reads_only_the_organisations_environments(self):
+        model = MagicMock()
+        organisation = MagicMock()
+        with patch.object(sources_mod.apps, "get_model", return_value=model):
+            self.source._queryset(organisation)
+
+        model.objects.filter.assert_called_once_with(
+            environment__app__organisation=organisation
+        )

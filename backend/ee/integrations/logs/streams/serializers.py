@@ -15,6 +15,8 @@ URLs — a baked hostname rots in the destination's records when a self-hosted
 console moves or serves multiple origins.
 """
 
+from api.utils.secret_read_log import event_ref
+
 SCHEMA_VERSION = 1
 
 EVENT_TYPE_NAMES = {
@@ -193,6 +195,92 @@ def _secret_event_actor(event):
         actor = {"type": "phase", "id": "", "name": "Phase"}
 
     return actor, user_block
+
+
+# Ids listed per read event; the count is always exact
+MAX_SECRET_IDS = 1000
+
+
+def _read_event_actor(event):
+    """As `_secret_event_actor`, for a SecretReadEvent. An actor deleted
+    since has an id and no row."""
+    user_block = None
+    if event.user_id:
+        user = event.user.user if event.user else None
+        name = getattr(user, "full_name", "") or getattr(user, "email", "")
+        actor = {"type": "user", "id": str(event.user_id), "name": name}
+        user_block = {
+            "id": str(event.user_id),
+            "email": getattr(user, "email", ""),
+            "name": name,
+        }
+    elif event.service_account_id:
+        account = event.service_account
+        actor = {
+            "type": "service_account",
+            "id": str(event.service_account_id),
+            "name": account.name if account else "",
+        }
+        if event.service_account_token_id:
+            token = event.service_account_token
+            actor["token"] = {
+                "id": str(event.service_account_token_id),
+                "name": token.name if token else "",
+                "type": "sa_token",
+            }
+    else:
+        actor = {"type": "phase", "id": "", "name": "Phase"}
+
+    return actor, user_block
+
+
+def secret_read_event_to_envelope(event, organisation):
+    """`event.secret_ids` is attached by the source."""
+    environment = event.environment
+    app = environment.app
+
+    actor, user_block = _read_event_actor(event)
+
+    count = event.secret_count
+    noun = "secret" if count == 1 else "secrets"
+    description = (
+        f"{count} {noun} read in {app.name} / {environment.name} "
+        f"by {actor['name'] or actor['id']}"
+    )
+    secret_ids = [str(secret_id) for secret_id in getattr(event, "secret_ids", [])]
+
+    envelope = {
+        "schema_version": SCHEMA_VERSION,
+        "event": {
+            "id": event_ref(event),
+            "category": "secrets",
+            "type": EVENT_TYPE_NAMES["R"],
+        },
+        "timestamp": event.timestamp.isoformat(),
+        "actor": actor,
+        "client": {"address": event.ip_address},
+        "user_agent": {"original": event.user_agent or ""},
+        "phase": {
+            "organisation": _organisation_block(organisation),
+            "app": {"id": str(app.id), "name": app.name},
+            "environment": {
+                "id": str(environment.id),
+                "name": environment.name,
+                "type": environment.env_type,
+            },
+            "secrets": {
+                "count": count,
+                "ids": secret_ids[:MAX_SECRET_IDS],
+                "truncated": len(secret_ids) > MAX_SECRET_IDS,
+            },
+            "description": description[:2000],
+        },
+    }
+
+    if user_block:
+        envelope["user"] = user_block
+
+    return envelope
 
 
 def secret_event_to_envelope(event, organisation):
