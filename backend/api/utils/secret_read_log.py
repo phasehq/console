@@ -9,6 +9,7 @@ from collections import OrderedDict
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
+from django.conf import settings
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -167,8 +168,9 @@ def log_secret_read(
     ip_address=None,
     user_agent=None,
 ):
-    """Log one read event per environment the secrets belong to. Falls back
-    to one SecretEvent per secret if the read log can't be written."""
+    """Log one read event per environment the secrets belong to. Logs one
+    SecretEvent per secret instead if SECRET_READ_LOG_PARTITIONING is off,
+    or if the read log can't be written."""
     secrets = list(secrets)
     if not secrets:
         return
@@ -177,6 +179,10 @@ def log_secret_read(
         log_secret_events_bulk(
             some, SecretEvent.READ, user, service_account_token, ip_address, user_agent
         )
+
+    if not settings.SECRET_READ_LOG_PARTITIONING:
+        log_per_secret(secrets)
+        return
 
     token = service_account_token
     actor = {

@@ -416,6 +416,9 @@ def cull_partitions(args):
     if args.org_id:
         print("\nRead log partitions are not culled with --org-id.")
         return True
+    if not settings.SECRET_READ_LOG_PARTITIONING:
+        print("\nSECRET_READ_LOG_PARTITIONING is off: no partitions are dropped.")
+        return True
     pairs = expired_partitions(args, timezone.now())
     leftovers = leftover_leaves()
     report_partitions(pairs, leftovers, args)

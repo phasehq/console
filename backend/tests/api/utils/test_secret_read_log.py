@@ -92,7 +92,8 @@ class _Log:
     """Runs log_secret_read with the database stood in for. `plan` is what
     the environment lookup returns; `create` can be made to fail."""
 
-    def __init__(self, plan="FR", in_atomic_block=False):
+    def __init__(self, plan="FR", partitioning=True, in_atomic_block=False):
+        self.partitioning = partitioning
         self.plan = plan
         self.in_atomic_block = in_atomic_block
         self.cursor = MagicMock()
@@ -108,6 +109,11 @@ class _Log:
             stack.enter_context(patch.object(srl, "_failure_logged_at", None))
             stack.enter_context(
                 patch.object(srl.timezone, "now", return_value=_NOW)
+            )
+            stack.enter_context(
+                patch.object(
+                    srl.settings, "SECRET_READ_LOG_PARTITIONING", self.partitioning
+                )
             )
             stack.enter_context(patch.object(srl, "_stored_sets", self.stored))
             self.events = stack.enter_context(patch.object(srl, "SecretReadEvent"))
@@ -277,6 +283,21 @@ class TestLogSecretRead:
 
 
 class TestFallback:
+    def test_with_partitioning_off_reads_are_logged_per_secret_as_before(self):
+        secrets = [_secret(S1), _secret(S2, environment_id=OTHER_ENV)]
+        token = SimpleNamespace(id="token-1", service_account_id="account-1")
+        log = _log(partitioning=False)(
+            secrets, service_account_token=token, ip_address="10.0.0.1"
+        )
+
+        log.per_secret.assert_called_once_with(
+            secrets, "R", None, token, "10.0.0.1", None
+        )
+        # Nothing touches the read log, and no partition is created
+        log.cursor.execute.assert_not_called()
+        log.events.objects.create.assert_not_called()
+        log.ensure.assert_not_called()
+
     def test_the_fallback_logs_per_secret_as_before(self):
         secrets = [_secret(S1), _secret(S2)]
         token = SimpleNamespace(id="token-1", service_account_id="account-1")

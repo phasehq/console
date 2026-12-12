@@ -23,6 +23,15 @@ def test_it_is_scheduled_every_six_hours_on_the_maintenance_queue():
     assert ":" not in jobs.MAINTENANCE_JOB_ID
 
 
+def test_with_partitioning_off_it_creates_nothing():
+    with patch.object(jobs.settings, "SECRET_READ_LOG_PARTITIONING", False), patch.object(
+        jobs, "ensure_partitions"
+    ) as ensure:
+        jobs.create_upcoming_partitions()
+
+    ensure.assert_not_called()
+
+
 def test_it_creates_partitions_for_every_group():
     groups = (
         (SimpleNamespace(name="events"), SimpleNamespace(name="sets")),

@@ -229,6 +229,15 @@ class TestCullPartitions:
         expired.assert_not_called()
         drop.assert_not_called()
 
+    def test_with_partitioning_off_nothing_is_dropped_or_looked_up(self):
+        with patch.object(cull.settings, "SECRET_READ_LOG_PARTITIONING", False):
+            expired, report, drop = self._cull("--apply")
+
+        expired.assert_not_called()
+        report.assert_not_called()
+        drop.assert_not_called()
+        assert self.ok is True
+
     def test_nothing_expired_takes_no_lock(self):
         _, _, drop = self._cull("--apply", pairs=())
 
