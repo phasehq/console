@@ -9,7 +9,6 @@ from collections import OrderedDict
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
-from django.conf import settings
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -178,10 +177,6 @@ def log_secret_read(
         log_secret_events_bulk(
             some, SecretEvent.READ, user, service_account_token, ip_address, user_agent
         )
-
-    if not settings.SECRET_READ_LOG_ENABLED:
-        log_per_secret(secrets)
-        return
 
     token = service_account_token
     actor = {

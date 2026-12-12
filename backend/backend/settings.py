@@ -491,12 +491,6 @@ try:
 except:
     APP_HOST = "self"
 
-# "false" logs a secret read as one SecretEvent per secret, as before
-SECRET_READ_LOG_ENABLED = os.getenv("SECRET_READ_LOG_ENABLED", "True").lower() in (
-    "true",
-    "1",
-)
-
 
 PHASE_LICENSE = check_license(get_secret("PHASE_LICENSE_OFFLINE"))
 

@@ -92,9 +92,8 @@ class _Log:
     """Runs log_secret_read with the database stood in for. `plan` is what
     the environment lookup returns; `create` can be made to fail."""
 
-    def __init__(self, plan="FR", enabled=True, in_atomic_block=False):
+    def __init__(self, plan="FR", in_atomic_block=False):
         self.plan = plan
-        self.enabled = enabled
         self.in_atomic_block = in_atomic_block
         self.cursor = MagicMock()
         self.cursor.fetchone.side_effect = lambda: (self.plan,) if self.plan else None
@@ -109,9 +108,6 @@ class _Log:
             stack.enter_context(patch.object(srl, "_failure_logged_at", None))
             stack.enter_context(
                 patch.object(srl.timezone, "now", return_value=_NOW)
-            )
-            stack.enter_context(
-                patch.object(srl.settings, "SECRET_READ_LOG_ENABLED", self.enabled)
             )
             stack.enter_context(patch.object(srl, "_stored_sets", self.stored))
             self.events = stack.enter_context(patch.object(srl, "SecretReadEvent"))
@@ -281,17 +277,16 @@ class TestLogSecretRead:
 
 
 class TestFallback:
-    def test_switched_off_logs_per_secret_as_before(self):
+    def test_the_fallback_logs_per_secret_as_before(self):
         secrets = [_secret(S1), _secret(S2)]
         token = SimpleNamespace(id="token-1", service_account_id="account-1")
-        log = _log(enabled=False)(
-            secrets, service_account_token=token, ip_address="10.0.0.1"
-        )
+        log = _log()
+        log.create_effect = RuntimeError("lock timeout")
+        log(secrets, service_account_token=token, ip_address="10.0.0.1")
 
         log.per_secret.assert_called_once_with(
             secrets, "R", None, token, "10.0.0.1", None
         )
-        log.cursor.execute.assert_not_called()
 
     def test_an_id_that_is_not_a_uuid_logs_per_secret(self):
         odd = _secret("not-a-uuid")
